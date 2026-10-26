@@ -32,7 +32,7 @@ All three must pass before a module is considered done.
   `effect/sql`, `effect/encoding`, `effect/testing`). Platform packages
   (`@effect/platform-*`, `@effect/sql-*`) are dev dependencies used in tests
   and by consumers, never by `src/` at runtime.
-- `@noble/*` imports use the subpath form, e.g. `@noble/hashes/sha2`,
+- `@noble/*` imports use the subpath form with the `.js` suffix the v2 exports maps require, e.g. `@noble/hashes/sha2.js`,
   `@noble/curves/ed25519`. Check the installed `.d.ts` for the exact API.
 
 ## Effect conventions
