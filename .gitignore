@@ -30,3 +30,6 @@ Thumbs.db
 # Turborepo
 .turbo/
 .claude/settings.local.json
+
+# Vitest cache
+.vitest/
