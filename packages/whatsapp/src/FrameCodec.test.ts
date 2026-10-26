@@ -75,3 +75,14 @@ describe('FrameCodec', () => {
     )
   })
 })
+
+describe('FrameCodec server encoder', () => {
+  it('sends bare frames when the intro header is disabled', () => {
+    const encoder = makeEncoder({ introHeader: false })
+    assert.deepStrictEqual(
+      toArray(encoder.encode(bytes(1, 2))),
+      [0, 0, 2, 1, 2],
+    )
+    assert.deepStrictEqual(toArray(encoder.encode(bytes(3))), [0, 0, 1, 3])
+  })
+})

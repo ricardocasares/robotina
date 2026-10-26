@@ -38,10 +38,18 @@ export const introHeader = (routingInfo?: Uint8Array): Uint8Array => {
   return header
 }
 
+/**
+ * Client encoders send the intro header once; a server (or a test standing in
+ * for one) passes `introHeader: false` and sends bare frames only.
+ */
 export const makeEncoder = (options?: {
   readonly routingInfo?: Uint8Array | undefined
+  readonly introHeader?: boolean | undefined
 }): FrameEncoder => {
-  let intro: Uint8Array | undefined = introHeader(options?.routingInfo)
+  let intro: Uint8Array | undefined =
+    options?.introHeader === false
+      ? undefined
+      : introHeader(options?.routingInfo)
   return {
     encode: payload => {
       if (payload.length > MAX_FRAME_LENGTH) {
