@@ -4,6 +4,7 @@ This is a Bun workspaces monorepo orchestrated by Turborepo.
 
 - `apps/web`: the Foldkit app. Read [`apps/web/AGENTS.md`](./apps/web/AGENTS.md) and [`apps/web/FOLDKIT.md`](./apps/web/FOLDKIT.md) before touching it.
 - `packages/tsconfig`: shared TypeScript config (`@whatsabi/tsconfig/base.json`), extended by each workspace's `tsconfig.json`.
+- `.repos`: vendored upstream sources (Foldkit, Effect v4, Baileys) as git subtrees. They're read-only references and must never be imported. Read [`.repos/AGENTS.md`](./.repos/AGENTS.md) before using them.
 
 ## Conventions
 
@@ -12,3 +13,34 @@ This is a Bun workspaces monorepo orchestrated by Turborepo.
 - Add a dependency to a workspace with `bun add <pkg> --cwd apps/web`. Reference workspace packages with `"workspace:*"`.
 - Formatting (`oxfmt`) is configured and run once at the root; linting (`oxlint`) is per workspace.
 - New workspaces go in `apps/*` (deployables) or `packages/*` (shared code), and get a task entry in `turbo.json` only if they need one beyond the shared defaults.
+
+## Commit Messages
+
+Use scoped commit messages:
+
+```
+<scope>: <description>
+
+[optional body]
+
+[optional trailer(s)]
+```
+
+The scope names the area the commit touches and always comes first. Pick it from the paths changed:
+
+| Scope          | Covers                                                                              |
+| -------------- | ----------------------------------------------------------------------------------- |
+| `web`          | `apps/web` (go narrower when it fits: `web/auth`, `web/chat`)                       |
+| `tsconfig`     | `packages/tsconfig`; new workspaces use their directory name the same way           |
+| `repos/<name>` | the `.repos/<name>` subtree and its pin (`repos/effect`); `repos` for `.repos` docs |
+| `build`        | root tooling: `turbo.json`, root `package.json`, `bun.lock`, `.oxfmtrc.json`        |
+| `agents`       | agent instructions: `AGENTS.md` files outside `.repos`                              |
+| `treewide`     | changes that cut across the whole tree                                              |
+
+- A commit that spans areas uses the narrowest scope covering all of them, or lists two with a comma (`web, tsconfig: ...`). If neither fits, use `treewide`.
+- Write the description in lowercase and the imperative mood (`add`, `fix`, `bump`), with no trailing period. Keep the subject line within 72 characters.
+- The body explains why the change was made, not what changed; the diff already shows that. Wrap it at 72 columns.
+- Put references in trailers (`Refs: #12`, `Co-authored-by: ...`), not in the subject.
+- Mark breaking changes with a `BREAKING CHANGE:` trailer that describes the migration.
+- Special commits keep Git's own message: `git subtree` merges and squashes, merges, and reverts (`Revert "<original subject>"`).
+- Don't generate changelogs from the commit log.
