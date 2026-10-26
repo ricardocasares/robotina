@@ -139,6 +139,26 @@ export const normalizeUser = (jid: string): string =>
       format(user, server === 'c.us' ? S_WHATSAPP_NET : server),
   })
 
+const ACCOUNT_SERVER: Readonly<Record<string, string>> = {
+  'c.us': S_WHATSAPP_NET,
+  hosted: S_WHATSAPP_NET,
+  'hosted.lid': 'lid',
+}
+
+/**
+ * The account a JID belongs to, the way chats and senders are filed (Baileys'
+ * `cleanMessage`): device and agent stripped, and hosted and legacy servers
+ * mapped to the regular ones (`@hosted` → `@s.whatsapp.net`, `@hosted.lid` →
+ * `@lid`). Groups, broadcasts and the like come back unchanged, and so does a
+ * JID that does not parse.
+ */
+export const accountOf = (jid: string): string =>
+  Option.match(decodeLoose(jid), {
+    onNone: () => jid,
+    onSome: ({ user, server }) =>
+      format(user, ACCOUNT_SERVER[server] ?? server),
+  })
+
 /** Compares only the user part, so `1@s.whatsapp.net` equals `1:5@lid`. */
 export const sameUser = (a: string, b: string): boolean => {
   const left = decodeLoose(a)

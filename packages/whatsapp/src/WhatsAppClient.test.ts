@@ -48,6 +48,7 @@ const ME = '15551230001:7@s.whatsapp.net'
 const ME_USER = '15551230001@s.whatsapp.net'
 const ME_LID = '99887766@lid'
 const PEER = '15551230002@s.whatsapp.net'
+const PEER_DEVICE_2 = '15551230002:2@s.whatsapp.net'
 const GROUP = '120363000000000001@g.us'
 
 /** 2023-11-14T22:13:20Z, the clock of every test. */
@@ -412,6 +413,40 @@ layer(Fixtures.layer.pipe(Layer.provideMerge(layerTestCrypto)))(
     )
 
     // -- receiving ---------------------------------------------------------------
+
+    it.effect(
+      "files a message from one of the peer's devices under the peer",
+      () =>
+        Effect.gen(function* () {
+          // The peer writes from device 2, as from a linked WhatsApp Web.
+          const h = yield* scenario({ peerDevices: [2] })
+          const upsert = yield* peerSays(h, 'from my laptop', 'PEER-D1')
+          const [stored] = upsert.messages
+          if (stored === undefined) return assert.fail('no message')
+          assert.deepStrictEqual(stored.key, {
+            remoteJid: PEER,
+            fromMe: false,
+            id: 'PEER-D1',
+          })
+          assert.strictEqual(textOfStored(stored), 'from my laptop')
+
+          // One chat per person: the store lists it under the peer.
+          const chat = yield* h.stores.messages.list(PEER)
+          assert.deepStrictEqual(
+            chat.map(message => message.key.id),
+            ['PEER-D1'],
+          )
+
+          // The ack and the receipt still answer the device that wrote.
+          const ack = yield* expectNode(h.server, withId('ack', 'PEER-D1'))
+          assert.strictEqual(ack.attrs.to, PEER_DEVICE_2)
+          const receipt = yield* expectNode(
+            h.server,
+            withId('receipt', 'PEER-D1'),
+          )
+          assert.strictEqual(receipt.attrs.to, PEER_DEVICE_2)
+        }),
+    )
 
     it.effect(
       'receives a 1:1 text, stores it, acks it and sends a delivery receipt',
@@ -1221,6 +1256,41 @@ layer(Fixtures.layer.pipe(Layer.provideMerge(layerTestCrypto)))(
           kept.filter(stored => !stored.key.fromMe),
           1,
         )
+      }),
+    )
+
+    it.effect("files a group member's device under the member", () =>
+      Effect.gen(function* () {
+        const h = yield* scenario({ peerDevices: [2] })
+        h.peer.groups.set(GROUP, [PEER, ME_USER])
+        const { stanza } = yield* clientSays(h, 'hello group', GROUP)
+        yield* h.peer.decryptIncoming(stanza)
+
+        const { distribution, message } = yield* h.peer.encryptGroupFor(
+          GROUP,
+          ME,
+          textMessage('from my laptop'),
+        )
+        assert.strictEqual(message.attrs.participant, PEER_DEVICE_2)
+        yield* h.server.send(distribution)
+        yield* h.server.send(message)
+        const upsert = yield* h.next('MessagesUpsert', e => e.type === 'notify')
+        const [received] = upsert.messages
+        if (received === undefined) return assert.fail('no message')
+        assert.deepStrictEqual(received.key, {
+          remoteJid: GROUP,
+          fromMe: false,
+          id: message.attrs.id ?? '',
+          participant: PEER,
+        })
+        assert.strictEqual(textOfStored(received), 'from my laptop')
+
+        // The receipt still names the device that wrote.
+        const receipt = yield* expectNode(
+          h.server,
+          withId('receipt', message.attrs.id ?? ''),
+        )
+        assert.strictEqual(receipt.attrs.participant, PEER_DEVICE_2)
       }),
     )
 
