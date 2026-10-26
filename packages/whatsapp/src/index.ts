@@ -57,3 +57,13 @@ export type { ConnectionService, Disconnect, QueryOptions } from './Connection'
 export * as Login from './Login'
 export * as Pairing from './Pairing'
 export * as PreKeys from './PreKeys'
+
+// Messaging
+export * as Groups from './Groups'
+export * as Messages from './Messages'
+export { SendError, WhatsAppClient } from './WhatsAppClient'
+export type {
+  SendMessageOptions,
+  SendTextOptions,
+  WhatsAppClientService,
+} from './WhatsAppClient'
