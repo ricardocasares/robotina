@@ -721,7 +721,7 @@ layer(Fixtures.layer.pipe(Layer.provideMerge(layerTestCrypto)))(
 
           assert.strictEqual(stanza.attrs.to, PEER)
           assert.strictEqual(stanza.attrs.type, 'text')
-          assert.match(stanza.attrs.phash ?? '', /^2:/)
+          assert.isUndefined(stanza.attrs.phash)
           assert.deepStrictEqual(participantsOf(stanza), [PEER])
           assert.deepStrictEqual(encTypes(stanza), ['msg'])
           assert.isFalse(hasDeviceIdentity(stanza))
