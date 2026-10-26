@@ -1,0 +1,35 @@
+{
+  "name": "@whatsabi/whatsapp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./testing": "./src/testing/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "lint": "oxlint src && effect-tsgo patch --no-typescript --oxlint && oxlint --config .oxlintrc.effect.json --deny-warnings src"
+  },
+  "dependencies": {
+    "@noble/ciphers": "^2.4.0",
+    "@noble/curves": "^2.4.0",
+    "@noble/hashes": "^2.4.0",
+    "effect": "4.0.0"
+  },
+  "devDependencies": {
+    "@effect/platform-node": "4.0.0",
+    "@effect/sql-pglite": "4.0.0",
+    "@effect/tsgo": "0.50.0",
+    "@effect/vitest": "4.0.0",
+    "@electric-sql/pglite": "^0.5.12",
+    "@whatsabi/tsconfig": "workspace:*",
+    "curve25519-js": "^0.0.4",
+    "libsignal": "^6",
+    "oxlint": "1.85.0",
+    "oxlint-tsgolint": "7.0.2003",
+    "typescript": "^7.0.2",
+    "vitest": "^5.0.2"
+  }
+}

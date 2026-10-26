@@ -4,6 +4,7 @@ This is a Bun workspaces monorepo orchestrated by Turborepo.
 
 - `apps/web`: the Foldkit app. Read [`apps/web/AGENTS.md`](./apps/web/AGENTS.md) and [`apps/web/FOLDKIT.md`](./apps/web/FOLDKIT.md) before touching it.
 - `packages/tsconfig`: shared TypeScript config (`@whatsabi/tsconfig/base.json`), extended by each workspace's `tsconfig.json`.
+- `packages/whatsapp`: the Effect WhatsApp client library. Read [`packages/whatsapp/AGENTS.md`](./packages/whatsapp/AGENTS.md) and [`packages/whatsapp/DESIGN.md`](./packages/whatsapp/DESIGN.md) before touching it.
 - `.repos`: vendored upstream sources (Foldkit, Effect v4, Baileys) as git subtrees. They're read-only references and must never be imported. Read [`.repos/AGENTS.md`](./.repos/AGENTS.md) before using them.
 
 ## Conventions
@@ -32,6 +33,7 @@ The scope names the area the commit touches and always comes first. Pick it from
 | -------------- | ----------------------------------------------------------------------------------- |
 | `web`          | `apps/web` (go narrower when it fits: `web/auth`, `web/chat`)                       |
 | `tsconfig`     | `packages/tsconfig`; new workspaces use their directory name the same way           |
+| `whatsapp`     | `packages/whatsapp` (go narrower when it fits: `whatsapp/signal`, `whatsapp/noise`) |
 | `repos/<name>` | the `.repos/<name>` subtree and its pin (`repos/effect`); `repos` for `.repos` docs |
 | `build`        | root tooling: `turbo.json`, root `package.json`, `bun.lock`, `.oxfmtrc.json`        |
 | `agents`       | agent instructions: `AGENTS.md` files outside `.repos`                              |

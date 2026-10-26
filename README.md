@@ -2,10 +2,11 @@
 
 A Bun + Turborepo monorepo.
 
-| Workspace           | Description                           |
-| ------------------- | ------------------------------------- |
-| `apps/web`          | Foldkit application built with Effect |
-| `packages/tsconfig` | Shared TypeScript config              |
+| Workspace           | Description                                     |
+| ------------------- | ----------------------------------------------- |
+| `apps/web`          | Foldkit application built with Effect           |
+| `packages/tsconfig` | Shared TypeScript config                        |
+| `packages/whatsapp` | Effect WhatsApp Web client (browser, Node, Bun) |
 
 ## Getting Started
 
