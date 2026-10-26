@@ -689,6 +689,8 @@ const relayDirect = Effect.fn('WhatsAppClient.relayDirect')(function* (
   const deviceIdentity = fanOut.shouldIncludeDeviceIdentity
     ? yield* deviceIdentityOf(creds)
     : undefined
+  // No `phash` here: the gateway rejects 1:1 stanzas carrying one with ack
+  // error 479, and Baileys never sends it for direct messages either.
   yield* send(
     env,
     messageStanza({
@@ -696,7 +698,6 @@ const relayDirect = Effect.fn('WhatsAppClient.relayDirect')(function* (
       to: jid,
       type: stanzaTypeOf(message),
       participants: fanOut.nodes,
-      phash: participantHash(devices),
       ...(deviceIdentity === undefined ? {} : { deviceIdentity }),
     }),
   )
