@@ -23,22 +23,23 @@ const client = WhatsAppClient.layer.pipe(
 Phases are the order modules can be built; modules in the same phase have no
 dependency on each other and are developed in parallel.
 
-| Phase | Module            | File(s)                                                                   | Depends on                     |
-| ----- | ----------------- | ------------------------------------------------------------------------- | ------------------------------ |
-| 1     | JIDs              | `Jid.ts`                                                                  | –                              |
-| 1     | Binary nodes      | `BinaryNode.ts`, `BinaryCodec.ts`, `internal/binaryTokens.ts`             | `Jid`                          |
-| 1     | Protobuf          | `Protobuf.ts`, `proto/*.ts`                                               | –                              |
-| 1     | Crypto primitives | `Crypto.ts`                                                               | `Types`                        |
-| 1     | Stores            | `AuthStore.ts`, `MessageStore.ts`, `AuthCreds.ts`, `internal/sqlStore.ts` | `Types`                        |
-| 2     | Noise             | `Noise.ts`, `FrameCodec.ts`                                               | `Crypto`, `proto`              |
-| 2     | Signal            | `Signal.ts`, `SignalSession.ts`, `SenderKey.ts`, `SignalRepository.ts`    | `Crypto`, `proto`, `AuthStore` |
-| 2     | Test sockets      | `testing/MemorySocket.ts`                                                 | –                              |
-| 3     | Connection        | `Connection.ts`, `Pairing.ts`, `PreKeys.ts`, `testing/FakeServer.ts`      | phases 1–2                     |
-| 4     | Messaging         | `Messages.ts`, `WhatsAppClient.ts`, `Events.ts`                           | phase 3                        |
+| Phase | Module            | File(s)                                                                   | Depends on                      |
+| ----- | ----------------- | ------------------------------------------------------------------------- | ------------------------------- |
+| 1     | JIDs              | `Jid.ts`                                                                  | –                               |
+| 1     | Binary nodes      | `BinaryNode.ts`, `BinaryCodec.ts`, `internal/binaryTokens.ts`             | `Jid`                           |
+| 1     | Protobuf          | `Protobuf.ts`, `proto/*.ts`                                               | –                               |
+| 1     | Crypto primitives | `Crypto.ts`                                                               | `Types`                         |
+| 1     | Stores            | `AuthStore.ts`, `MessageStore.ts`, `AuthCreds.ts`, `internal/sqlStore.ts` | `Types`                         |
+| 2     | Noise             | `Noise.ts`                                                                | `Crypto`, `proto`, `FrameCodec` |
+| 2     | Signal            | `SignalSession.ts`, `SenderKey.ts`, `SignalRepository.ts`                 | `Crypto`, `proto`, `AuthStore`  |
+| 3     | Connection        | `Connection.ts`, `Pairing.ts`, `PreKeys.ts`, `testing/FakeServer.ts`      | phases 1–2                      |
+| 4     | Messaging         | `Messages.ts`, `WhatsAppClient.ts`, `Events.ts`                           | phase 3                         |
 
-`Types.ts` (`Bytes`, `KeyPair`, `SignedKeyPair`) already exists and is shared.
-`Config.ts` (`WhatsAppConfig`, a `Context.Reference`) is written with the
-Connection module but its shape is fixed below.
+Already written and shared by every phase: `Types.ts` (`Bytes`, `KeyPair`,
+`SignedKeyPair`), `Config.ts` (`WhatsAppConfig` reference, `withConfig`,
+`defaultConfig`, `WA_ROOT_PUBLIC_KEY`), `FrameCodec.ts` (`makeEncoder`,
+`makeDecoder`, `introHeader`, `stripIntroHeader`, `NOISE_HEADER`) and
+`testing/MemorySocket.ts` (`makePair`).
 
 ## Byte conventions
 
@@ -458,7 +459,7 @@ export class WhatsAppClient extends Context.Service<
 
 Every protocol layer is tested from both sides so a test can play WhatsApp:
 
-- `testing/MemorySocket.ts`: `makePair(): Effect<{ client: Socket.Socket; server: Socket.Socket }, never, Scope>` built with `Socket.make`, two `Queue`s and a close signal. A `pull` on a closed side fails with `SocketError` (`SocketCloseError`), exactly like the WebSocket implementation, and `write` after close fails. Frames are delivered one per `pull` batch in order.
+- `testing/MemorySocket.ts`: `makePair: Effect<{ client: Socket.Socket; server: Socket.Socket; close }, never, Scope>` built with `Socket.make`, two `Queue`s and a close signal. A `pull` on a closed side fails with `SocketError` (`SocketCloseError`), exactly like the WebSocket implementation, and `write` after close fails. Frames written before the next pull are coalesced into one batch, so consumers must run them through `FrameCodec.makeDecoder`.
 - `testing/FakeServer.ts`: owns the server socket, runs the Noise responder with a self-signed certificate chain (root key pair generated per server; the client under test is configured with its public key), decodes/encodes frames and binary nodes, and exposes `nodes: Stream<BinaryNode>` / `send(node)` plus scripted flows: `expectClientHello`, `completeHandshake(decodeClientPayload)`, `pairDevice({ refs })`, `pairSuccess({ phoneIdentity })`, `loginSuccess({ lid })`, `deliverMessage(from, encFn)`. It also hosts a simulated remote peer (`FakeServer.peer(jid)`) with its own identity, signed pre-key and one-time pre-keys so tests exercise the real Signal flow in both directions: the peer answers `usync` and `encrypt` IQs and decrypts what the client sends.
 - Unit tests for codecs use fixtures generated from the reference implementations.
 - Integration tests (`WhatsAppClient.test.ts`) drive the whole stack through `MemorySocket` + `FakeServer`: fresh install → QR → pair → restart → login → receive a message → reply → receipts, all with `TestClock` for timers where possible.
