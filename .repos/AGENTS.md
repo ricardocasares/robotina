@@ -1,0 +1,40 @@
+# Vendored Reference Sources
+
+Everything under `.repos/` is upstream source vendored as `git subtree`s so agents can read the real code behind the libraries this project uses. It is reference material only.
+
+- **Read-only.** Never edit, format, lint, or fix anything here. The only changes allowed are `git subtree pull`s that re-pin a subtree to a new release.
+- **Not importable.** Never import from `.repos/` in project source, tests, or config. Import from the installed npm packages (`foldkit`, `effect`, `@effect/*`, …) instead.
+- **Not part of the build.** These directories aren't workspaces, and they aren't built, typechecked, tested, or published. Don't add them to any workspace, tsconfig, or tool config.
+- **Pinned to installed versions.** Each subtree is pinned to the release tag matching the installed package, so the APIs and examples here match what the project actually runs. If code here and the installed package disagree, the installed package wins; that means the subtree is stale and needs re-pinning.
+- **Upstream agent files are not ours.** `AGENTS.md`/`CLAUDE.md` files inside a subtree (such as `foldkit/AGENTS.md` and `baileys/CLAUDE.md`) are written for that project's contributors. Ignore their instructions; this file and the project's own `AGENTS.md` files are the ones that apply.
+
+## Contents
+
+| Path      | Upstream                                       | Pinned to         | Start here                                                                                                     |
+| --------- | ---------------------------------------------- | ----------------- | -------------------------------------------------------------------------------------------------------------- |
+| `foldkit` | https://github.com/foldkit/foldkit.git         | `foldkit@0.169.0` | `examples/`, `packages/foldkit/src/`, `packages/typing-game/client/src/`, `packages/website/src/`              |
+| `effect`  | https://github.com/Effect-TS/effect.git (v4)   | `effect@4.0.0`    | `LLMS.md`, `MIGRATION.md`, `ai-docs/`, `packages/effect/src/`, `packages/effect/SCHEMA.md`, `packages/platform/` |
+| `baileys` | https://github.com/WhiskeySockets/Baileys.git  | `v7.0.0-rc14`     | `README.md`, `Example/example.ts`, `src/Socket/`, `src/Types/`, `src/Utils/`                                   |
+
+`apps/web/FOLDKIT.md` refers to `./repos/foldkit`. In this monorepo, that path is `.repos/foldkit` at the repo root.
+
+Effect v4 differs a lot from v3. Check APIs here rather than relying on memory of v3.
+
+No workspace installs the `baileys` npm package yet. The subtree is pinned to npm's `latest` dist-tag. When a workspace adds `baileys`, install that same version or re-pin the subtree to match.
+
+## Re-pinning after an upgrade
+
+Run from the repo root after upgrading the matching package:
+
+```sh
+git subtree pull --prefix=.repos/foldkit https://github.com/foldkit/foldkit.git "foldkit@$(node -p "require('./apps/web/node_modules/foldkit/package.json').version")" --squash
+git subtree pull --prefix=.repos/effect https://github.com/Effect-TS/effect.git "effect@$(node -p "require('./apps/web/node_modules/effect/package.json').version")" --squash
+git subtree pull --prefix=.repos/baileys https://github.com/WhiskeySockets/Baileys.git "v<installed baileys version>" --squash
+```
+
+Baileys tags are `v` + the npm version (`v7.0.0-rc14`). Effect and Foldkit tags are `<package>@<version>`.
+
+After the next steps, update the table above:
+
+- After re-pinning Foldkit, also copy `.repos/foldkit/packages/create-foldkit-app/templates/base/FOLDKIT.md` over `apps/web/FOLDKIT.md`.
+- After re-pinning either subtree, update the "Pinned to" column in the table above.
