@@ -45,3 +45,15 @@ export {
   WhatsAppEvent,
   isLoggedOutCode,
 } from './Events'
+
+// The live connection and the pieces of the login flow
+export {
+  Connection,
+  ConnectionError,
+  IqError,
+  webSocketUrl,
+} from './Connection'
+export type { ConnectionService, Disconnect, QueryOptions } from './Connection'
+export * as Login from './Login'
+export * as Pairing from './Pairing'
+export * as PreKeys from './PreKeys'
