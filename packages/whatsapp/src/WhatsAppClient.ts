@@ -77,7 +77,6 @@ import {
   messageStanza,
   parsePreKeyBundles,
   parseUsyncDevices,
-  participantHash,
   receiptStanza,
   retryReceipt,
   stanzaTypeOf,
@@ -644,6 +643,11 @@ const rememberRecipients = (
         })
         .pipe(Effect.mapError(toSendError))
 
+const forgetSenderKeyRecipients = (env: Env, groupJid: string) =>
+  env.store
+    .setKeys({ 'sender-key-memory': { [groupJid]: null } })
+    .pipe(Effect.mapError(toSendError))
+
 const recipientsOf = (
   nodes: ReadonlyArray<BinaryNode>,
 ): ReadonlyArray<string> =>
@@ -757,7 +761,6 @@ const relayGroup = Effect.fn('WhatsAppClient.relayGroup')(function* (
       type: stanzaTypeOf(message),
       enc,
       participants: fanOut.nodes,
-      phash: participantHash(devices),
       extraAttrs: { addressing_mode: group.addressingMode },
       ...(deviceIdentity === undefined ? {} : { deviceIdentity }),
     }),
@@ -1528,6 +1531,14 @@ const handleAck = Effect.fn('WhatsAppClient.handleAck')(function* (
   }
   if (error !== undefined) {
     yield* Effect.logWarning(`message ${id} was rejected: error ${error}`)
+    // A rejected group stanza reached nobody, so the sender key it carried
+    // was not delivered either: forget who holds it so the next send
+    // distributes it again.
+    if (Jid.isGroup(chat)) {
+      yield* forgetSenderKeyRecipients(env, chat).pipe(
+        logged('forgetting sender key recipients'),
+      )
+    }
   }
   yield* applyStatus(
     env,
