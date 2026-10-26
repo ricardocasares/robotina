@@ -1,1 +1,5 @@
-export {}
+export { makePair } from './MemorySocket'
+export type { MemorySocketPair } from './MemorySocket'
+export { makeCertificateChain, makeTestAuthority } from './NoiseCertificate'
+export type { CertificateChainOptions, TestAuthority } from './NoiseCertificate'
+export { layerTestCrypto } from './TestCrypto'

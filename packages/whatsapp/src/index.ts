@@ -1,1 +1,47 @@
-export * from './Types'
+// Shared schemas and configuration
+export { Bytes, KeyPair, SignedKeyPair } from './Types'
+export {
+  WA_ROOT_PUBLIC_KEY,
+  WhatsAppConfig,
+  defaultConfig,
+  withConfig,
+} from './Config'
+export type {
+  BrowserDescription,
+  Version,
+  WhatsAppConfigService,
+} from './Config'
+
+// Wire protocol building blocks, exported as namespaces (`Jid.decode`,
+// `BinaryNode.child`, `BinaryCodec.encode`, ...)
+export * as BinaryCodec from './BinaryCodec'
+export * as BinaryNode from './BinaryNode'
+export * as Crypto from './Crypto'
+export * as FrameCodec from './FrameCodec'
+export * as Jid from './Jid'
+export * as Noise from './Noise'
+export * as Proto from './proto'
+export * as Protobuf from './Protobuf'
+export * as SenderKey from './SenderKey'
+export * as SignalSession from './SignalSession'
+
+// Credentials, storage and the Signal repository
+export { Account, AuthCreds, Me, MessageKey, SignalIdentity } from './AuthCreds'
+export { AuthStore, AuthStoreError, KeyKind } from './AuthStore'
+export type { KeyData, KeyValue } from './AuthStore'
+export { MessageStore, MessageStoreError, StoredMessage } from './MessageStore'
+export {
+  SignalError,
+  SignalRepository,
+  senderKeyName,
+  signalAddress,
+} from './SignalRepository'
+export type { PreKeyBundle, SignalAddress } from './SignalRepository'
+
+// Events and connection state
+export {
+  ConnectionState,
+  DisconnectReason,
+  WhatsAppEvent,
+  isLoggedOutCode,
+} from './Events'
