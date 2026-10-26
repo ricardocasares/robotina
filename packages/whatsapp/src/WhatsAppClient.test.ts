@@ -1042,7 +1042,7 @@ layer(Fixtures.layer.pipe(Layer.provideMerge(layerTestCrypto)))(
         assert.strictEqual(stored.key.remoteJid, GROUP)
         assert.strictEqual(stanza.attrs.to, GROUP)
         assert.strictEqual(stanza.attrs.addressing_mode, 'pn')
-        assert.match(stanza.attrs.phash ?? '', /^2:/)
+        assert.isUndefined(stanza.attrs.phash)
         assert.deepStrictEqual(encTypes(stanza), ['skmsg', 'pkmsg'])
         assert.deepStrictEqual(participantsOf(stanza), [PEER])
         assert.isTrue(hasDeviceIdentity(stanza))
@@ -1087,6 +1087,86 @@ layer(Fixtures.layer.pipe(Layer.provideMerge(layerTestCrypto)))(
         const status = yield* h.next('MessageStatusUpdate')
         assert.strictEqual(status.status, WebMessageInfoStatus.READ)
       }),
+    )
+
+    it.effect('distributes the sender key again after a rejection', () =>
+      Effect.gen(function* () {
+        const h = yield* scenario()
+        h.peer.groups.set(GROUP, [PEER, ME_USER])
+
+        const { stored } = yield* clientSays(h, 'rejected', GROUP)
+        yield* h.server.send(
+          node('ack', {
+            id: stored.key.id,
+            class: 'message',
+            from: GROUP,
+            error: '479',
+          }),
+        )
+        const update = yield* h.next('MessageStatusUpdate')
+        assert.strictEqual(update.status, WebMessageInfoStatus.ERROR)
+        const memory = yield* h.stores.auth.getKeys('sender-key-memory', [
+          GROUP,
+        ])
+        assert.isUndefined(memory[GROUP])
+
+        const { stanza } = yield* clientSays(h, 'again', GROUP)
+        assert.deepStrictEqual(participantsOf(stanza), [PEER])
+        assert.deepStrictEqual(encTypes(stanza), ['skmsg', 'pkmsg'])
+        assert.strictEqual(
+          textOf((yield* h.peer.decryptIncoming(stanza)).message),
+          'again',
+        )
+      }),
+    )
+
+    it.effect(
+      'keeps the sender key memory when a group message is accepted',
+      () =>
+        Effect.gen(function* () {
+          const h = yield* scenario()
+          h.peer.groups.set(GROUP, [PEER, ME_USER])
+
+          const { stored } = yield* clientSays(h, 'accepted', GROUP)
+          yield* h.server.send(
+            node('ack', { id: stored.key.id, class: 'message', from: GROUP }),
+          )
+          const update = yield* h.next('MessageStatusUpdate')
+          assert.strictEqual(update.status, WebMessageInfoStatus.SERVER_ACK)
+          const memory = yield* h.stores.auth.getKeys('sender-key-memory', [
+            GROUP,
+          ])
+          assert.deepStrictEqual(memory[GROUP], { [PEER]: true })
+
+          const { stanza } = yield* clientSays(h, 'next', GROUP)
+          assert.deepStrictEqual(encTypes(stanza), ['skmsg'])
+        }),
+    )
+
+    it.effect(
+      'leaves group sender keys alone when a direct message is rejected',
+      () =>
+        Effect.gen(function* () {
+          const h = yield* scenario()
+          h.peer.groups.set(GROUP, [PEER, ME_USER])
+          yield* clientSays(h, 'to the group', GROUP)
+
+          const { stored } = yield* clientSays(h, 'direct')
+          yield* h.server.send(
+            node('ack', {
+              id: stored.key.id,
+              class: 'message',
+              from: PEER,
+              error: '479',
+            }),
+          )
+          const update = yield* h.next('MessageStatusUpdate')
+          assert.strictEqual(update.status, WebMessageInfoStatus.ERROR)
+          const memory = yield* h.stores.auth.getKeys('sender-key-memory', [
+            GROUP,
+          ])
+          assert.deepStrictEqual(memory[GROUP], { [PEER]: true })
+        }),
     )
 
     it.effect('reads a group message once the sender key has arrived', () =>
@@ -1491,6 +1571,49 @@ layer(Fixtures.layer.pipe(Layer.provideMerge(layerTestCrypto)))(
           )
           const read = yield* h.peer.decryptIncoming(again)
           assert.strictEqual(textOf(read.message), 'with keys')
+        }),
+    )
+
+    it.effect(
+      'resends a group message with the sender key to a member who lacks it',
+      () =>
+        Effect.gen(function* () {
+          const h = yield* scenario()
+          h.peer.groups.set(GROUP, [PEER, ME_USER])
+          // A stale memory claims the peer holds our sender key, so the
+          // message goes out as a bare skmsg the peer cannot read.
+          yield* h.stores.auth.setKeys({
+            'sender-key-memory': { [GROUP]: { [PEER]: true } },
+          })
+          const { stored, stanza } = yield* clientSays(h, 'read me', GROUP)
+          assert.deepStrictEqual(encTypes(stanza), ['skmsg'])
+
+          yield* h.server.send(
+            h.peer.retryReceipt(stored.key, h.peer.creds.registrationId, {
+              count: 1,
+            }),
+          )
+          const again = yield* expectNode(
+            h.server,
+            withId('message', stored.key.id),
+          )
+          assert.strictEqual(again.attrs.to, GROUP)
+          assert.strictEqual(again.attrs.participant, PEER)
+          const enc = child(again, 'enc').pipe(Option.getOrThrow)
+          assert.strictEqual(enc.attrs.type, 'pkmsg')
+          assert.strictEqual(enc.attrs.count, '1')
+          assert.strictEqual(
+            textOf((yield* h.peer.decryptIncoming(again)).message),
+            'read me',
+          )
+
+          // The resend carried the sender key: later messages are readable.
+          const { stanza: next } = yield* clientSays(h, 'and me', GROUP)
+          assert.deepStrictEqual(encTypes(next), ['skmsg'])
+          assert.strictEqual(
+            textOf((yield* h.peer.decryptIncoming(next)).message),
+            'and me',
+          )
         }),
     )
 
