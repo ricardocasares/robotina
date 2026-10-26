@@ -2192,7 +2192,12 @@ describe('encryptForDevices and decryptStanza, 1:1', () => {
       assert.deepStrictEqual(
         { ...stored, message: undefined },
         {
-          key: { remoteJid: alice.jid, fromMe: false, id: 'MSG-1' },
+          // Filed under Alice's account, not the device she wrote from.
+          key: {
+            remoteJid: '15551230001@s.whatsapp.net',
+            fromMe: false,
+            id: 'MSG-1',
+          },
           timestamp: 1_700_000_000,
           status: WebMessageInfoStatus.PENDING,
           pushName: 'Alice',
@@ -2811,7 +2816,7 @@ describe('encryptForGroup, encryptForDevices and decryptStanza, groups', () => {
           remoteJid: GROUP,
           fromMe: false,
           id: 'GRP-1',
-          participant: alice.jid,
+          participant: '15551230001@s.whatsapp.net',
         })
         assert.strictEqual(stored.pushName, 'Alice')
         assert.deepStrictEqual(
@@ -2999,7 +3004,12 @@ describe('toStoredMessage', () => {
       const message = textMessage('mine')
       const stored = toStoredMessage(decoded, message)
       assert.deepStrictEqual(stored, {
-        key: { remoteJid: GROUP, fromMe: true, id: 'S1', participant: ME.id },
+        key: {
+          remoteJid: GROUP,
+          fromMe: true,
+          id: 'S1',
+          participant: '15551230001@s.whatsapp.net',
+        },
         timestamp: 1_700_000_123,
         status: WebMessageInfoStatus.SERVER_ACK,
         pushName: 'Me',

@@ -829,13 +829,18 @@ export const toStoredMessage = (
   message: Message | undefined,
   stub?: { readonly type: number; readonly parameters: ReadonlyArray<string> },
 ): StoredMessage => {
+  // The decoded key names the sending device, which acks, receipts and
+  // retries need; the stored message is filed under the account instead, so
+  // one person is one chat whichever of their devices wrote.
   const { remoteJid, fromMe, id, participant } = decoded.key
   return {
     key: {
-      remoteJid,
+      remoteJid: Jid.accountOf(remoteJid),
       fromMe,
       id,
-      ...(participant === undefined ? {} : { participant }),
+      ...(participant === undefined
+        ? {}
+        : { participant: Jid.accountOf(participant) }),
     },
     timestamp: decoded.timestamp,
     status: fromMe

@@ -176,6 +176,40 @@ describe('Jid.normalizeUser', () => {
   })
 })
 
+describe('Jid.accountOf', () => {
+  it('strips the device and agent', () => {
+    assert.strictEqual(
+      Jid.accountOf('123_1:4@s.whatsapp.net'),
+      '123@s.whatsapp.net',
+    )
+    assert.strictEqual(
+      Jid.accountOf('170291225460798:63@lid'),
+      '170291225460798@lid',
+    )
+    assert.strictEqual(Jid.accountOf('123@lid'), '123@lid')
+  })
+
+  it('maps hosted and legacy servers to the regular ones', () => {
+    assert.strictEqual(Jid.accountOf('123:99@hosted'), '123@s.whatsapp.net')
+    assert.strictEqual(Jid.accountOf('123:99@hosted.lid'), '123@lid')
+    assert.strictEqual(Jid.accountOf('123@c.us'), '123@s.whatsapp.net')
+  })
+
+  it('keeps groups, broadcasts and newsletters', () => {
+    assert.strictEqual(Jid.accountOf('1-2@g.us'), '1-2@g.us')
+    assert.strictEqual(
+      Jid.accountOf('120363236428145013@g.us'),
+      '120363236428145013@g.us',
+    )
+    assert.strictEqual(Jid.accountOf('status@broadcast'), 'status@broadcast')
+    assert.strictEqual(Jid.accountOf('123@newsletter'), '123@newsletter')
+  })
+
+  it('returns a non-JID unchanged', () => {
+    assert.strictEqual(Jid.accountOf('nope'), 'nope')
+  })
+})
+
 describe('Jid.sameUser', () => {
   it('ignores device, agent and server', () => {
     assert.isTrue(Jid.sameUser('1@s.whatsapp.net', '1:5@s.whatsapp.net'))
