@@ -1,0 +1,74 @@
+{
+  "name": "@browser-ai/core",
+  "version": "3.0.4",
+  "description": "Browser AI model provider for Vercel AI SDK (Chrome & Edge)",
+  "author": {
+    "name": "Jakob Hoeg Mørk",
+    "url": "https://jakobhoeg.dev"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/jakobhoeg/browser-ai.git",
+    "directory": "packages/vercel/browser-ai"
+  },
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.mjs",
+      "require": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist/**/*"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "build": "npm run clean && tsup",
+    "build:prod": "tsup",
+    "build:test": "npm run test:run && tsup",
+    "dev": "tsup --watch",
+    "clean": "rimraf dist",
+    "test": "vitest",
+    "test:watch": "vitest --watch",
+    "test:coverage": "vitest --coverage",
+    "test:run": "vitest run",
+    "dev:example": "npm run build && npm run -w examples/next-hybrid dev"
+  },
+  "keywords": [
+    "ai",
+    "ai-sdk",
+    "vercel",
+    "browser-ai",
+    "built-in-ai",
+    "chrome",
+    "edge",
+    "prompt-api",
+    "language-model",
+    "tool-calling",
+    "function-calling"
+  ],
+  "license": "Apache-2.0",
+  "dependencies": {
+    "@mediapipe/tasks-text": "^0.10.22-rc.20250304"
+  },
+  "peerDependencies": {
+    "ai": "^7.0.0"
+  },
+  "devDependencies": {
+    "@browser-ai/shared": "*",
+    "@types/dom-chromium-ai": "^0.0.16",
+    "@types/node": "^25.2.3",
+    "@vitest/coverage-v8": "^4.0.18",
+    "jsdom": "^28.1.0",
+    "rimraf": "^6.1.2",
+    "tsup": "^8.5.1",
+    "typescript": "^5.9.3",
+    "vitest": "^5.0.3",
+    "zod": "^4.3.6"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

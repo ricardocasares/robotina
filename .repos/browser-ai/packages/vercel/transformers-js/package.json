@@ -1,0 +1,73 @@
+{
+  "name": "@browser-ai/transformers-js",
+  "version": "3.0.4",
+  "description": "Transformers.js provider for Vercel AI SDK - Run 🤗 Transformers directly in the browser.",
+  "author": {
+    "name": "Jakob Hoeg Mørk",
+    "url": "https://jakobhoeg.dev"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/jakobhoeg/browser-ai.git",
+    "directory": "packages/vercel/transformers-js"
+  },
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.mjs",
+      "require": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist/**/*"
+  ],
+  "scripts": {
+    "build": "npm run clean && tsup",
+    "build:prod": "tsup",
+    "build:test": "npm run test:run && tsup",
+    "dev": "tsup --watch",
+    "clean": "rimraf dist",
+    "test": "vitest",
+    "test:watch": "vitest --watch",
+    "test:coverage": "vitest --coverage",
+    "test:run": "vitest run"
+  },
+  "keywords": [
+    "ai",
+    "ai-sdk",
+    "vercel",
+    "transformers",
+    "transformers.js",
+    "huggingface",
+    "onnx",
+    "webgpu",
+    "browser",
+    "machine-learning",
+    "language-model",
+    "embedding",
+    "text-generation",
+    "browser-ai",
+    "built-in-ai"
+  ],
+  "license": "Apache-2.0",
+  "peerDependencies": {
+    "@huggingface/transformers": "^3.7.0 || ^4.0.0-next || ^4.0.0",
+    "ai": "^7.0.0"
+  },
+  "devDependencies": {
+    "@browser-ai/shared": "*",
+    "@types/node": "^25.2.3",
+    "@vitest/coverage-v8": "^4.0.18",
+    "jsdom": "^28.1.0",
+    "rimraf": "^6.1.2",
+    "tsup": "^8.5.1",
+    "typescript": "^5.9.3",
+    "vitest": "^5.0.3",
+    "zod": "^4.3.6"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
