@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link href="./styles.css" rel="stylesheet" />
+    <title>browser-ai harness</title>
+  </head>
+  <body>
+    <header>
+      <h1>browser-ai harness</h1>
+      <p id="runtime">probing runtime…</p>
+    </header>
+    <main>
+      <section id="engine">
+        <h2>Engine</h2>
+        <label>
+          Transport
+          <select id="transport">
+            <option value="main">main thread</option>
+            <option value="worker" selected>dedicated worker</option>
+            <option value="service-worker">service worker</option>
+          </select>
+        </label>
+        <label>
+          Model
+          <input
+            id="model"
+            list="models"
+            value="HuggingFaceTB/SmolLM2-360M-Instruct"
+          />
+          <datalist id="models"></datalist>
+        </label>
+        <label>
+          dtype
+          <select id="dtype">
+            <option value="auto">auto</option>
+            <option value="q4f16" selected>q4f16</option>
+            <option value="q4">q4</option>
+            <option value="q8">q8</option>
+            <option value="fp16">fp16</option>
+            <option value="fp32">fp32</option>
+          </select>
+        </label>
+        <label><input id="thinking" type="checkbox" /> enable thinking</label>
+        <button id="load">Load model</button>
+        <div id="progress"></div>
+      </section>
+
+      <section id="chat">
+        <h2>Chat</h2>
+        <div id="messages"></div>
+        <form id="prompt-form">
+          <textarea
+            id="prompt"
+            rows="3"
+            placeholder="Ask something…"
+          ></textarea>
+          <div class="row">
+            <label
+              >Image <input id="image" type="file" accept="image/*"
+            /></label>
+            <label
+              >Audio <input id="audio" type="file" accept="audio/*"
+            /></label>
+            <label
+              ><input id="tools" type="checkbox" /> tools (weather, time)</label
+            >
+            <button type="submit" id="send">Send</button>
+            <button type="button" id="stop" disabled>Stop</button>
+          </div>
+        </form>
+      </section>
+
+      <section id="embeddings">
+        <h2>Embeddings</h2>
+        <label>
+          Model
+          <input id="embedding-model" value="Xenova/all-MiniLM-L6-v2" />
+        </label>
+        <textarea id="embedding-inputs" rows="4">
+The cat sits on the mat
+A kitten rests on a rug
+Quarterly revenue grew 12%</textarea>
+        <button id="embed">Embed and compare</button>
+        <pre id="embedding-output"></pre>
+      </section>
+
+      <section id="cache">
+        <h2>Cache</h2>
+        <button id="refresh-cache">Refresh</button>
+        <button id="clear-cache">Clear all</button>
+        <ul id="cache-list"></ul>
+      </section>
+
+      <section id="log">
+        <h2>Log</h2>
+        <pre id="log-output"></pre>
+      </section>
+    </main>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>
