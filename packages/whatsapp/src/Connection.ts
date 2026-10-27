@@ -219,7 +219,7 @@ export interface ConnectionService {
 // ---------------------------------------------------------------------------
 
 /** Marks the end of a PubSub-backed stream; see {@link streamOf}. */
-const END: unique symbol = Symbol('@whatsabi/whatsapp/Connection/End')
+const END: unique symbol = Symbol('@robotina/whatsapp/Connection/End')
 type End = typeof END
 
 /** Events kept for subscribers that arrive late. */
@@ -1145,7 +1145,7 @@ const webSocketLayer = Effect.gen(function* () {
 export class Connection extends Context.Service<
   Connection,
   ConnectionService
->()('@whatsabi/whatsapp/Connection') {
+>()('@robotina/whatsapp/Connection') {
   /**
    * Connects over the `Socket` in the environment. Building the layer opens
    * the socket and finishes the Noise handshake; it fails with

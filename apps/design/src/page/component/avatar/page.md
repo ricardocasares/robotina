@@ -28,7 +28,7 @@ In a group chat header the group takes the first four members and counts the res
 
 ```ts
 import { Option } from 'effect'
-import { Avatar } from '@whatsabi/ui'
+import { Avatar } from '@robotina/ui'
 
 // in a Foldkit view
 Avatar.group(

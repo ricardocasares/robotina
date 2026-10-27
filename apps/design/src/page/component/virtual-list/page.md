@@ -24,7 +24,7 @@ Keep the list Model in yours, fold its Messages with `Update.foldChild`, and emb
 
 ```ts
 import { Update } from 'foldkit'
-import { Item, VirtualList } from '@whatsabi/ui'
+import { Item, VirtualList } from '@robotina/ui'
 
 // the parent fold
 const foldThreadList = Update.foldChild({

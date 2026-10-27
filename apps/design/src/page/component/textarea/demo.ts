@@ -11,7 +11,7 @@ import type { Html, HtmlBuilder } from 'foldkit/html'
 import { defineMessageUnion } from 'foldkit/message'
 import { modifyFields } from 'foldkit/struct'
 
-import { Button, Card, Textarea } from '@whatsabi/ui'
+import { Button, Card, Textarea } from '@robotina/ui'
 
 // MODEL
 
@@ -162,7 +162,7 @@ const statesDemo = (model: Model, h: HtmlBuilder<Message>): Html =>
       Textarea.view(
         {
           id: 'textarea-states-read-only',
-          value: 'You are the Whatsabi agent. Reply on behalf of the owner.',
+          value: 'You are the Robotina agent. Reply on behalf of the owner.',
           isReadOnly: true,
           label: ['Default instructions'],
           description: ['Select to copy. Duplicate the agent to change them.'],

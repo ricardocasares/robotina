@@ -17,7 +17,7 @@ import {
   Textarea,
   Toggle,
   cn,
-} from '@whatsabi/ui'
+} from '@robotina/ui'
 
 // DOMAIN
 
@@ -324,7 +324,7 @@ export const view = Submodel.defineView<Model, Message>((model, h) =>
             children: [
               Card.title({ children: ['Message composer'] }, h),
               Card.description(
-                { children: ['Reply to Ana Ruiz from Whatsabi.'] },
+                { children: ['Reply to Ana Ruiz from Robotina.'] },
                 h,
               ),
             ],

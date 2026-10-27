@@ -20,7 +20,7 @@ import {
   FocusItems,
   PortalMenuBackdrop,
 } from '@foldkit/ui/menu'
-import { Menu, Tabs } from '@whatsabi/ui'
+import { Menu, Tabs } from '@robotina/ui'
 
 import { init, update, view } from './dashboard'
 

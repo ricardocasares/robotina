@@ -33,7 +33,7 @@ The composed example is a chat list. The Model holds a `ChatsStatus`; pressing R
 Render the skeleton from the same branch of your Model that tells you the data is not here yet. The container carries `aria-busy`; the skeleton itself is decorative.
 
 ```ts
-import { Skeleton } from '@whatsabi/ui'
+import { Skeleton } from '@robotina/ui'
 
 h.div(
   [h.AriaBusy(isLoading)],

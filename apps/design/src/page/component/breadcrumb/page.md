@@ -1,6 +1,6 @@
 # Breadcrumb
 
-The path to the current page, as a trail of links. Foldkit UI has no Breadcrumb, so this one is built in `@whatsabi/ui` from presentational parts: a landmark, a list, items, links, the current page, separators and an ellipsis. It holds no state. Use it to show where a page sits in a hierarchy and to jump back up. For switching between siblings use Nav or Tabs.
+The path to the current page, as a trail of links. Foldkit UI has no Breadcrumb, so this one is built in `@robotina/ui` from presentational parts: a landmark, a list, items, links, the current page, separators and an ellipsis. It holds no state. Use it to show where a page sits in a hierarchy and to jump back up. For switching between siblings use Nav or Tabs.
 
 ## Examples
 

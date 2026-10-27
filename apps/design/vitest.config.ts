@@ -12,7 +12,7 @@ export default defineConfig({
     setupFiles: ['./src/vitest-setup.ts'],
     server: {
       deps: {
-        inline: ['foldkit', '@foldkit/ui', '@foldkit/devtools', '@whatsabi/ui'],
+        inline: ['foldkit', '@foldkit/ui', '@foldkit/devtools', '@robotina/ui'],
       },
     },
   },

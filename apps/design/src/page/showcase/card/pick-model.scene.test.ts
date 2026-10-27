@@ -20,7 +20,7 @@ import {
   FocusInput,
   PortalComboboxBackdrop,
 } from '@foldkit/ui/combobox'
-import { Combobox } from '@whatsabi/ui'
+import { Combobox } from '@robotina/ui'
 
 import { Message, WaitForModelLoad, init, update, view } from './pick-model'
 

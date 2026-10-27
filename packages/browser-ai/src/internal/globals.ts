@@ -11,10 +11,10 @@
 import { Predicate } from 'effect'
 
 /** The `type` of the message that hands a `MessagePort` to a service worker. */
-export const connectMessageType = '@whatsabi/browser-ai/connect'
+export const connectMessageType = '@robotina/browser-ai/connect'
 
 /** The `type` of the message the page sends to keep a service worker running. */
-export const pingMessageType = '@whatsabi/browser-ai/ping'
+export const pingMessageType = '@robotina/browser-ai/ping'
 
 /** The members of `ServiceWorkerGlobalScope` the runner uses. */
 export interface ServiceWorkerScope extends EventTarget {

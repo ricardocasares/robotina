@@ -2,7 +2,7 @@
 
 Enter and leave transitions coordinated through data attributes.
 
-Animation is the lifecycle behind every floating panel in Whatsabi. It keeps content mounted while it leaves, stages the first paint of an entering panel and tells you when the exit has finished, so a CSS transition can run on both sides. Menu, Dialog, Popover, Listbox and Combobox already use it when you pass `isAnimated: true`. Reach for Animation yourself when your own content, such as a notice, a draft or a details panel, needs the same motion. This page documents the Mira recipe the wrapper applies.
+Animation is the lifecycle behind every floating panel in Robotina. It keeps content mounted while it leaves, stages the first paint of an entering panel and tells you when the exit has finished, so a CSS transition can run on both sides. Menu, Dialog, Popover, Listbox and Combobox already use it when you pass `isAnimated: true`. Reach for Animation yourself when your own content, such as a notice, a draft or a details panel, needs the same motion. This page documents the Mira recipe the wrapper applies.
 
 The recipe is one class string:
 
@@ -45,7 +45,7 @@ Keep the Animation Model in yours. Fold `Animation.update` for its own Messages,
 ```ts
 import { Option } from 'effect'
 import { Update } from 'foldkit'
-import { Animation } from '@whatsabi/ui'
+import { Animation } from '@robotina/ui'
 
 // the parent folds
 const foldReply = Update.foldChild({

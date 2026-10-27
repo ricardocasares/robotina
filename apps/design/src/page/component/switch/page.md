@@ -39,7 +39,7 @@ Switches usually come in groups where one decides about the others. Turning on "
 Keep the switch state in your Model, render `Switch.view` and store the new state when `onToggle` fires. This is the basic demo.
 
 ```ts
-import { Switch } from '@whatsabi/ui'
+import { Switch } from '@robotina/ui'
 
 // In view
 Switch.view(

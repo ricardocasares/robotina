@@ -4,7 +4,7 @@ import type { Html, HtmlBuilder } from 'foldkit/html'
 import { defineMessageUnion } from 'foldkit/message'
 import { modifyFields } from 'foldkit/struct'
 
-import { Card, RadioGroup } from '@whatsabi/ui'
+import { Card, RadioGroup } from '@robotina/ui'
 
 // DOMAIN
 

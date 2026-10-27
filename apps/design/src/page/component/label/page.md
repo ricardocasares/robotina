@@ -2,7 +2,7 @@
 
 A caption for a control, dimmed when the control is disabled.
 
-Label is the `<label>` element in the Mira text style: `text-xs/relaxed`, medium weight, no text selection. Foldkit UI has no label of its own, so Whatsabi builds one. Input, Textarea and Select already render it for their `label` slot; reach for Label directly when you lay out a control yourself, such as a bare `<input>` styled with `Input.className`, or a label with a badge or a key hint beside it.
+Label is the `<label>` element in the Mira text style: `text-xs/relaxed`, medium weight, no text selection. Foldkit UI has no label of its own, so Robotina builds one. Input, Textarea and Select already render it for their `label` slot; reach for Label directly when you lay out a control yourself, such as a bare `<input>` styled with `Input.className`, or a label with a badge or a key hint beside it.
 
 ## Examples
 
@@ -35,7 +35,7 @@ Labels in a card, one with a `Kbd` hint. The inputs are bare elements styled wit
 Build the label with `Label.view` and pass the control's id through `attributes`.
 
 ```ts
-import { Input, Label } from '@whatsabi/ui'
+import { Input, Label } from '@robotina/ui'
 
 h.div(
   [h.Class('flex flex-col gap-2')],

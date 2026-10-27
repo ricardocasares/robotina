@@ -33,7 +33,7 @@ The composed example is a connection banner with three states. Offline is destru
 Build the alert from the Model state it describes. Create the action button with the same `h` and the Message it should send.
 
 ```ts
-import { Alert, Button, Icon } from '@whatsabi/ui'
+import { Alert, Button, Icon } from '@robotina/ui'
 
 Alert.view(
   {

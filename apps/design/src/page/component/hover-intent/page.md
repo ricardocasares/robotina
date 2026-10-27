@@ -47,7 +47,7 @@ import type { HtmlBuilder } from 'foldkit/html'
 import { defineMessageUnion } from 'foldkit/message'
 import { modifyFields } from 'foldkit/struct'
 
-import { HoverCard } from '@whatsabi/ui'
+import { HoverCard } from '@robotina/ui'
 
 const Model = Schema.Struct({ contactCard: HoverCard.Model })
 type Model = typeof Model.Type

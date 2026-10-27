@@ -1,6 +1,6 @@
 # Design
 
-`@whatsabi/browser-ai` implements the `effect/ai` provider contract for
+`@robotina/browser-ai` implements the `effect/ai` provider contract for
 language models that run inside the browser through
 [Transformers.js](https://github.com/huggingface/transformers.js) (ONNX Runtime
 on WebGPU or WASM). Programs use it exactly like `@effect/ai-openai`:
@@ -11,7 +11,7 @@ import { LanguageModel } from 'effect/ai'
 import {
   TransformersEngine,
   TransformersLanguageModel,
-} from '@whatsabi/browser-ai'
+} from '@robotina/browser-ai'
 
 const Qwen = TransformersLanguageModel.model('onnx-community/Qwen3-0.6B-ONNX', {
   dtype: 'q4f16',
@@ -462,7 +462,7 @@ export class ModelCache extends Context.Service<
     readonly remove: (modelId: string) => Effect.Effect<void, TransformersError>
     readonly clear: Effect.Effect<void, TransformersError>
   }
->()('@whatsabi/browser-ai/ModelCache') {
+>()('@robotina/browser-ai/ModelCache') {
   static readonly layer: Layer.Layer<ModelCache>
 }
 ```
@@ -501,7 +501,7 @@ export interface ConfigService {
   /** Grammar-constrain JSON output. Default `true`; falls back to prompting when the schema is unsupported. */
   readonly constrainedOutput?: boolean
 }
-export class Config extends Context.Service<Config, ConfigService>()('@whatsabi/browser-ai/TransformersLanguageModel/Config') {}
+export class Config extends Context.Service<Config, ConfigService>()('@robotina/browser-ai/TransformersLanguageModel/Config') {}
 
 export const make: (options: { readonly model: string; readonly config?: ConfigService }) => Effect.Effect<LanguageModel.LanguageModel, never, TransformersClient | Scope.Scope>
 export const layer: (options: { readonly model: string; readonly config?: ConfigService }) => Layer.Layer<LanguageModel.LanguageModel, never, TransformersClient>
@@ -693,9 +693,9 @@ RPC client to `TransformersClientService`:
 
 `layerServiceWorker` obtains the registration with `register()`, waits for
 the worker (`active ?? installing ?? waiting`) to reach `activated`, creates a
-`MessageChannel`, posts `{ type: '@whatsabi/browser-ai/connect' }` with
+`MessageChannel`, posts `{ type: '@robotina/browser-ai/connect' }` with
 `port2` to the worker, and uses `port1` with `layer`. While the layer lives it
-posts `{ type: '@whatsabi/browser-ai/ping' }` every `keepAliveInterval`.
+posts `{ type: '@robotina/browser-ai/ping' }` every `keepAliveInterval`.
 Registration and activation failures are `Transport` errors. A worker the
 browser terminates loses its models and the channel; the page rebuilds the
 layer to reconnect.

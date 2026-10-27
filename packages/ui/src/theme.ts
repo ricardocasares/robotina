@@ -27,7 +27,7 @@ export type Preference = typeof Preference.Type
 export const Resolved = Schema.Literals(['Light', 'Dark'])
 export type Resolved = typeof Resolved.Type
 
-export const STORAGE_KEY = 'whatsabi:theme'
+export const STORAGE_KEY = 'robotina:theme'
 export const DARK_COLOR_SCHEME_QUERY = '(prefers-color-scheme: dark)'
 export const ATTRIBUTE = 'data-theme'
 

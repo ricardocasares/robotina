@@ -2,7 +2,7 @@ import { Option } from 'effect'
 import { expect, given, role, scene, text } from 'foldkit/scene'
 import { describe, expect as expectValue, test } from 'vitest'
 
-import { Menu } from '@whatsabi/ui'
+import { Menu } from '@robotina/ui'
 
 import { Model } from './model'
 import { AppRoute } from './route'
@@ -23,7 +23,7 @@ describe('routes', () => {
     scene(
       { update, view },
       given(homeModel),
-      expect(role('heading', { name: 'The Whatsabi design system' })).toExist(),
+      expect(role('heading', { name: 'The Robotina design system' })).toExist(),
       expect(role('navigation', { name: 'Main' })).toExist(),
       expect(role('button', { name: 'Theme' })).toExist(),
     )

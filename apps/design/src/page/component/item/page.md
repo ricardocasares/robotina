@@ -36,7 +36,7 @@ Put together, a contact list is a group of outlined items with an avatar, a name
 
 ```ts
 import { Array, Option } from 'effect'
-import { Avatar, Button, Item } from '@whatsabi/ui'
+import { Avatar, Button, Item } from '@robotina/ui'
 
 // in a Foldkit view
 Item.group(

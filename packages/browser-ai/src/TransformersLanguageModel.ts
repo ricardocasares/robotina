@@ -97,7 +97,7 @@ export interface ConfigService extends SpecConfig {
  * settings; every other option is replaced.
  */
 export class Config extends Context.Service<Config, ConfigService>()(
-  '@whatsabi/browser-ai/TransformersLanguageModel/Config',
+  '@robotina/browser-ai/TransformersLanguageModel/Config',
 ) {}
 
 /** What `make`, `layer` and `load` need to know about the model. */

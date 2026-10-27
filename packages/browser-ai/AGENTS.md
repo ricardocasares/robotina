@@ -1,6 +1,6 @@
 # Agent Development Notes
 
-`@whatsabi/browser-ai` is an Effect v4 provider for `effect/ai` that runs
+`@robotina/browser-ai` is an Effect v4 provider for `effect/ai` that runs
 language, embedding and tokenizer models in the browser with Transformers.js.
 Read [`DESIGN.md`](./DESIGN.md) before writing code: it holds the module map,
 the contracts every module codes against and the behaviour each module must
@@ -18,7 +18,7 @@ from `.repos/`. The Effect provider to imitate is
 ## Commands
 
 Run from this directory or scope from the root with
-`--filter=@whatsabi/browser-ai`.
+`--filter=@robotina/browser-ai`.
 
 - `bun run typecheck`: `tsc --noEmit` over `src`, `test` and `harness`.
 - `bun run test`: vitest in Node over `src/**/*.test.ts`. One file:
@@ -67,7 +67,7 @@ Effect v4 differs a lot from v3. Look APIs up in
 `.repos/effect/packages/effect/src` rather than relying on memory; `MIGRATION.md`
 there lists the renames and `.repos/effect/LLMS.md` the style.
 
-- Services: `class Foo extends Context.Service<Foo, Shape>()('@whatsabi/browser-ai/Foo')`
+- Services: `class Foo extends Context.Service<Foo, Shape>()('@robotina/browser-ai/Foo')`
   with `static readonly layer…` members; implementations return `Foo.of({...})`.
   Configuration with defaults: `Context.Reference`.
 - Errors: `Schema.TaggedError` classes. Below the provider modules everything
@@ -109,7 +109,7 @@ there lists the renames and `.repos/effect/LLMS.md` the style.
   may use plain `vitest` plus `Effect.runPromise`. Fixtures (sample model
   outputs, WAV bytes) live in `src/fixtures/*.ts` as plain strings or arrays
   with a comment saying where they came from.
-- `src/testing/` is the public test support (`@whatsabi/browser-ai/testing`).
+- `src/testing/` is the public test support (`@robotina/browser-ai/testing`).
 - `src/index.ts` is assembled by the integrator; do not edit it from a module
   task.
 

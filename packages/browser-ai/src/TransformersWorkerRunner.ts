@@ -26,7 +26,7 @@ import * as ServiceWorkerRunner from './internal/serviceWorkerRunner'
  *
  * ```ts
  * // worker.ts
- * import { TransformersEngine, TransformersWorkerRunner } from '@whatsabi/browser-ai'
+ * import { TransformersEngine, TransformersWorkerRunner } from '@robotina/browser-ai'
  *
  * TransformersWorkerRunner.run(TransformersEngine.layer)
  * ```

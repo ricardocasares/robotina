@@ -33,7 +33,7 @@ A badge is only a class string away from any element. `Badge.className` puts the
 Call `Badge.view` for a static badge. For something clickable, put `Badge.className` on the element you need and keep the Message in your Model, as the filters demo does.
 
 ```ts
-import { Badge } from '@whatsabi/ui'
+import { Badge } from '@robotina/ui'
 
 // A static badge
 Badge.view({ variant: 'secondary', children: ['Group'] }, h)

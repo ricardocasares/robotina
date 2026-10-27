@@ -1,5 +1,5 @@
 {
-  "extends": "@whatsabi/tsconfig/base.json",
+  "extends": "@robotina/tsconfig/base.json",
   "compilerOptions": {
     "types": ["vite/client", "@foldkit/markdown/content"]
   },

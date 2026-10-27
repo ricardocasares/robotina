@@ -73,4 +73,4 @@ export interface TransformersClientService {
 export class TransformersClient extends Context.Service<
   TransformersClient,
   TransformersClientService
->()('@whatsabi/browser-ai/TransformersClient') {}
+>()('@robotina/browser-ai/TransformersClient') {}

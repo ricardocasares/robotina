@@ -17,7 +17,7 @@ import {
 import { describe, test } from 'vitest'
 
 import { Animation } from '@foldkit/ui'
-import { Dialog, Tabs, VirtualList } from '@whatsabi/ui'
+import { Dialog, Tabs, VirtualList } from '@robotina/ui'
 
 import {
   DetermineSendTime,

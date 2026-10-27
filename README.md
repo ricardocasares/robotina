@@ -1,4 +1,4 @@
-# whatsabi
+# robotina
 
 A Bun + Turborepo monorepo.
 
@@ -30,7 +30,7 @@ bun run lint
 bun run format
 ```
 
-Target a single workspace with `bunx turbo run <task> --filter=@whatsabi/web`.
+Target a single workspace with `bunx turbo run <task> --filter=@robotina/web`.
 
 ## Learn More
 

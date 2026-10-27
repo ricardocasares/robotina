@@ -1,6 +1,6 @@
 import type { Html, HtmlBuilder } from 'foldkit/html'
 
-import { Button, Typography } from '@whatsabi/ui'
+import { Button, Typography } from '@robotina/ui'
 
 import { mark } from '../layout/logo'
 import type { Message } from '../message'
@@ -15,7 +15,7 @@ export const view = (h: HtmlBuilder<Message>): Html =>
     ],
     [
       mark('size-12 text-brand', h),
-      h.h1([h.Class(Typography.h1)], ['The Whatsabi design system']),
+      h.h1([h.Class(Typography.h1)], ['The Robotina design system']),
       h.p(
         [h.Class(Typography.lead)],
         [

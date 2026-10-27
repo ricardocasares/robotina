@@ -3,7 +3,7 @@ import { Submodel } from 'foldkit'
 import type { Html, HtmlBuilder } from 'foldkit/html'
 
 import * as Markdown from '@foldkit/markdown'
-import { Badge, Button } from '@whatsabi/ui'
+import { Badge, Button } from '@robotina/ui'
 
 import { COMPONENTS, type ComponentEntry } from '../../catalogue'
 import { islandAttributes } from '../../islands'
@@ -62,9 +62,9 @@ const pageHeader = (entry: ComponentEntry, h: HtmlBuilder<Message>): Html =>
     [
       Badge.view(
         {
-          variant: entry.kind === 'Whatsabi' ? 'outline' : 'secondary',
+          variant: entry.kind === 'Robotina' ? 'outline' : 'secondary',
           children: [
-            entry.kind === 'Whatsabi' ? 'Built in @whatsabi/ui' : 'Foldkit UI',
+            entry.kind === 'Robotina' ? 'Built in @robotina/ui' : 'Foldkit UI',
           ],
         },
         h,

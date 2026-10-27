@@ -10,13 +10,13 @@ subtree_prompted: true
 
 ## Project Notes
 
-`@whatsabi/design` is the design-system site: the live reference for
-[`@whatsabi/ui`](../../packages/ui/AGENTS.md). It has three parts, all under
+`@robotina/design` is the design-system site: the live reference for
+[`@robotina/ui`](../../packages/ui/AGENTS.md). It has three parts, all under
 `src/page/`:
 
 | Route                | What it shows                                          | Lives in                                                  |
 | -------------------- | ------------------------------------------------------ | --------------------------------------------------------- |
-| `/showcase`          | A masonry of cards, each an everyday Whatsabi task     | `showcase/card/<slug>.ts`                                 |
+| `/showcase`          | A masonry of cards, each an everyday Robotina task     | `showcase/card/<slug>.ts`                                 |
 | `/components/<slug>` | One page per component: prose, live demos, source, API | `component/<slug>/page.md` and `component/<slug>/demo.ts` |
 | `/blocks/<slug>`     | A whole screen assembled from the components           | `block/block/<slug>.ts`                                   |
 
@@ -73,7 +73,7 @@ directive, so an unknown name or attribute fails `vite build`.
 2. **Examples**: three or more demos, each introduced by a sentence. Always
    `basic`; then the variants and sizes side by side; then every state hook
    (disabled, invalid, read-only, open, indeterminate…); then one composed
-   example that reads like product UI, with Whatsabi content (contacts,
+   example that reads like product UI, with Robotina content (contacts,
    chats, the agent, models, devices), never lorem ipsum or "Item 1".
 3. **Usage**: a fenced `ts` code block showing the call from a Foldkit view,
    copied from the demo, with the Message it dispatches.
@@ -107,7 +107,7 @@ cd apps/design && bunx tsc --noEmit && bunx oxlint src
 ```
 
 ```bash
-cd apps/design && bunx vite build --outDir /private/tmp/claude-501/-Users-rick-Code-whatsabi/ac223ce2-30bd-4cb6-b754-ed9da3214bdb/scratchpad/design-build-$RANDOM
+cd apps/design && bunx vite build --outDir /private/tmp/claude-501/-Users-rick-Code-robotina/ac223ce2-30bd-4cb6-b754-ed9da3214bdb/scratchpad/design-build-$RANDOM
 ```
 
 The build is what validates the markdown directives and the `?raw` imports,

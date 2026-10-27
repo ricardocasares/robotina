@@ -39,7 +39,7 @@ A checkbox list in a card, the way a settings screen would offer it. "Send repli
 Keep the checked state in your Model, render `Checkbox.view` and store the new state when `onToggle` fires. This is the basic demo.
 
 ```ts
-import { Checkbox } from '@whatsabi/ui'
+import { Checkbox } from '@robotina/ui'
 
 // In view
 Checkbox.view(

@@ -1,7 +1,7 @@
 import { Array, pipe } from 'effect'
 import type { Html, HtmlBuilder } from 'foldkit/html'
 
-import { Badge, Card, Typography } from '@whatsabi/ui'
+import { Badge, Card, Typography } from '@robotina/ui'
 
 import {
   COMPONENTS,
@@ -37,7 +37,7 @@ const componentCard = (entry: ComponentEntry, h: HtmlBuilder<Message>): Html =>
                         Badge.view(
                           {
                             variant:
-                              entry.kind === 'Whatsabi'
+                              entry.kind === 'Robotina'
                                 ? 'outline'
                                 : 'secondary',
                             children: [entry.kind],

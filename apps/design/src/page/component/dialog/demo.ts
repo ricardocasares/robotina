@@ -4,7 +4,7 @@ import type { Html, HtmlBuilder } from 'foldkit/html'
 import { defineMessageUnion } from 'foldkit/message'
 import { modifyFields } from 'foldkit/struct'
 
-import { Button, Dialog, Switch } from '@whatsabi/ui'
+import { Button, Dialog, Switch } from '@robotina/ui'
 
 // MODEL
 
@@ -214,7 +214,7 @@ const linkDeviceContent =
             {
               attributes: description,
               children: [
-                'Open Whatsabi on your phone, choose Linked devices and scan the code.',
+                'Open Robotina on your phone, choose Linked devices and scan the code.',
               ],
             },
             h,

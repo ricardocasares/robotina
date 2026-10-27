@@ -22,7 +22,7 @@ import {
   InputGroup,
   Item,
   Separator,
-} from '@whatsabi/ui'
+} from '@robotina/ui'
 
 // DOMAIN
 

@@ -4,7 +4,7 @@ import type { Html, HtmlBuilder } from 'foldkit/html'
 import { defineMessageUnion } from 'foldkit/message'
 import { modifyFields } from 'foldkit/struct'
 
-import { Icon, Nav } from '@whatsabi/ui'
+import { Icon, Nav } from '@robotina/ui'
 
 // MODEL
 
@@ -102,7 +102,7 @@ const settingsSummary = (section: SettingsSection): string =>
     Match.withReturnType<string>(),
     Match.when('Appearance', () => 'Light, dark or follow your system.'),
     Match.when('Linked devices', () => 'Your phone and this laptop.'),
-    Match.when('About', () => 'Whatsabi 0.1, built on Foldkit.'),
+    Match.when('About', () => 'Robotina 0.1, built on Foldkit.'),
     Match.exhaustive,
   )
 

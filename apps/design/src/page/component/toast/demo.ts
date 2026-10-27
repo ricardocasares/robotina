@@ -4,7 +4,7 @@ import type { Html, HtmlBuilder } from 'foldkit/html'
 import { defineMessageUnion } from 'foldkit/message'
 import { modifyFields } from 'foldkit/struct'
 
-import { Button, Toast as ToastKit } from '@whatsabi/ui'
+import { Button, Toast as ToastKit } from '@robotina/ui'
 
 import { type Payload, Toast, ToastAction } from './toastModule'
 

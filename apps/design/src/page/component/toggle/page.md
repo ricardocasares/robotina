@@ -39,7 +39,7 @@ A joined group of multiple toggles, as a composer would offer it. Every format i
 Foldkit has no toggle of its own, so `Toggle.view` builds on its `Button` and adds `aria-pressed` and `data-pressed`. Keep the pressed state in your Model and store the new state when `onToggle` fires. This is the basic demo.
 
 ```ts
-import { Toggle } from '@whatsabi/ui'
+import { Toggle } from '@robotina/ui'
 
 // In view
 Toggle.view(

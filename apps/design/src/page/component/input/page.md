@@ -35,7 +35,7 @@ A field that validates as you type. The number must be in the international form
 Keep the value in your Model and handle `onInput` with a Message that says what happened.
 
 ```ts
-import { Input } from '@whatsabi/ui'
+import { Input } from '@robotina/ui'
 
 const Message = defineMessageUnion({
   UpdatedContactName: { value: Schema.String },

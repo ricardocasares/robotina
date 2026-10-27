@@ -1,6 +1,6 @@
 # Agent Development Notes
 
-`@whatsabi/ui` is the Whatsabi design system: Foldkit UI components dressed in
+`@robotina/ui` is the Robotina design system: Foldkit UI components dressed in
 the shadcn **Mira** style, plus the presentational primitives Foldkit UI leaves
 to the application. Read [`../../apps/web/FOLDKIT.md`](../../apps/web/FOLDKIT.md)
 first: every convention there (Elm architecture, naming, `Option`, no `switch`,
@@ -14,7 +14,7 @@ base layer. Never add a stylesheet, a `<style>`, or a keyframe.
 
 | Question                                                | Where the answer is                                                                                                                                                                                                                   |
 | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| What does the Mira version of this component look like? | The shadcn registry sources saved under `/private/tmp/claude-501/-Users-rick-Code-whatsabi/ac223ce2-30bd-4cb6-b754-ed9da3214bdb/scratchpad/downloads/shadcn-mira/src/<name>.tsx`                                                      |
+| What does the Mira version of this component look like? | The shadcn registry sources saved under `/private/tmp/claude-501/-Users-rick-Code-robotina/ac223ce2-30bd-4cb6-b754-ed9da3214bdb/scratchpad/downloads/shadcn-mira/src/<name>.tsx`                                                      |
 | Which attributes does the Foldkit component give me?    | `.repos/foldkit/packages/ui/src/<name>/index.ts` (`ViewConfig`, `ViewInputs`, the `*Attributes` bundle) and `public.ts` (what the package exports)                                                                                    |
 | Which `data-*` hooks does it set, and when?             | The **Styling** table in `.repos/foldkit/packages/website/src/page/ui/<name>Page.md`                                                                                                                                                  |
 | How is it wired into a Foldkit app?                     | `.repos/foldkit/packages/website/src/page/ui/demo/<name>.ts` and `.repos/foldkit/examples/ui-showcase/src/ui/view/<name>.ts`                                                                                                          |
@@ -130,7 +130,7 @@ cd packages/ui && bunx tsc --noEmit && bunx oxlint src && bunx vitest run
 ```
 
 (The same checks run through Turborepo as `bunx turbo run typecheck test
---filter=@whatsabi/ui`; call the tools directly while other agents share the
+--filter=@robotina/ui`; call the tools directly while other agents share the
 checkout, so concurrent runs never contend for Turborepo's cache.)
 
 Format only the files you touched: `bunx oxfmt --disable-nested-config

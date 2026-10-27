@@ -13,7 +13,7 @@ import { defineMessageUnion } from 'foldkit/message'
 import { defineTaggedUnion } from 'foldkit/schema'
 import { modifyFields } from 'foldkit/struct'
 
-import { Button, Card, Input } from '@whatsabi/ui'
+import { Button, Card, Input } from '@robotina/ui'
 
 // MODEL
 
@@ -258,7 +258,7 @@ const composedDemo = (model: Model, h: HtmlBuilder<Message>): Html =>
             children: [
               Card.title({ children: ['Link a device'] }, h),
               Card.description(
-                { children: ['Pair Whatsabi with your WhatsApp account.'] },
+                { children: ['Pair Robotina with your WhatsApp account.'] },
                 h,
               ),
             ],

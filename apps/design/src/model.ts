@@ -1,6 +1,6 @@
 import { Schema } from 'effect'
 
-import { Menu, Theme } from '@whatsabi/ui'
+import { Menu, Theme } from '@robotina/ui'
 
 import * as Blocks from './page/block/registry'
 import * as ComponentPage from './page/component/registry'

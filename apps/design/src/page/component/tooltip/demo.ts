@@ -5,7 +5,7 @@ import { defineMessageUnion } from 'foldkit/message'
 import { modifyFields } from 'foldkit/struct'
 
 import { Clipboard } from '@effect/platform-browser'
-import { Icon, Tooltip } from '@whatsabi/ui'
+import { Icon, Tooltip } from '@robotina/ui'
 
 // MODEL
 

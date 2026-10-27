@@ -1,7 +1,7 @@
 import { Array, Match, pipe } from 'effect'
 import type { Html, HtmlBuilder } from 'foldkit/html'
 
-import { cn } from '@whatsabi/ui'
+import { cn } from '@robotina/ui'
 
 import { Message } from '../message'
 import type { Model } from '../model'

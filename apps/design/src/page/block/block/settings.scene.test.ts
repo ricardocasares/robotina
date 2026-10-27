@@ -12,7 +12,7 @@ import {
 import { describe, test } from 'vitest'
 
 import { Animation } from '@foldkit/ui'
-import { RadioGroup, Toast } from '@whatsabi/ui'
+import { RadioGroup, Toast } from '@robotina/ui'
 
 import {
   Message,

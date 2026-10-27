@@ -33,7 +33,7 @@ A stepped slider with named levels. `formatValue` gives the thumb an `aria-value
 The slider is a Submodel. Keep its Model next to the value, fold its Messages with `Update.foldChild`, and store the value when it emits `ChangedValue`. Mount the slider's `subscriptions` as well: they follow the pointer while a drag is running, and without them a drag never ends. The demo keeps several sliders in an array and finds each by id; `findEntry` and `modifyEntry` are small helpers over that array.
 
 ```ts
-import { Slider } from '@whatsabi/ui'
+import { Slider } from '@robotina/ui'
 
 // In the Model, next to each slider's value
 const Entry = Schema.Struct({ slider: Slider.Model, value: Schema.Number })

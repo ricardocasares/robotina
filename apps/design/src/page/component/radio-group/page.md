@@ -33,7 +33,7 @@ Pass `optionToDescription` and each option gets a line of helper text, linked wi
 The group is a Submodel. Keep its Model next to the selected value, fold its Messages with `Update.foldChild`, and store the value when it emits `Selected`. The demo keeps several groups in an array and finds each by id; `findGroup` and `modifyGroup` are small helpers over that array.
 
 ```ts
-import { RadioGroup } from '@whatsabi/ui'
+import { RadioGroup } from '@robotina/ui'
 
 const Choice = RadioGroup.create()
 

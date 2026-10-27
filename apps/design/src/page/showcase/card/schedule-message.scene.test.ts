@@ -22,7 +22,7 @@ import {
   Message as ListboxMessage,
   PortalListboxBackdrop,
 } from '@foldkit/ui/listbox'
-import { Listbox } from '@whatsabi/ui'
+import { Listbox } from '@robotina/ui'
 
 import { init, update, view } from './schedule-message'
 

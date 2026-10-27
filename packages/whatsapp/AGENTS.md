@@ -1,6 +1,6 @@
 # Agent Development Notes
 
-`@whatsabi/whatsapp` is an Effect v4 implementation of the WhatsApp Web
+`@robotina/whatsapp` is an Effect v4 implementation of the WhatsApp Web
 multi-device client protocol. It runs unchanged in the browser, Node and Bun.
 Read [`DESIGN.md`](./DESIGN.md) before writing code: it holds the module map,
 the service contracts every module codes against, and the protocol facts.
@@ -12,7 +12,7 @@ protocol is specified publicly and `DESIGN.md` carries every constant needed.
 
 ## Commands
 
-Run from this directory or scope from the root with `--filter=@whatsabi/whatsapp`.
+Run from this directory or scope from the root with `--filter=@robotina/whatsapp`.
 
 - `bun run typecheck`: `tsc --noEmit`.
 - `bun run test`: vitest over `src/**/*.test.ts`. Run a single file with
@@ -42,7 +42,7 @@ rather than relying on memory. `.repos/effect/LLMS.md` and
 `.repos/effect/ai-docs/src` are the canonical style guide; `MIGRATION.md`
 lists the renames.
 
-- Services: `class Foo extends Context.Service<Foo, { ... }>()('@whatsabi/whatsapp/Foo')`
+- Services: `class Foo extends Context.Service<Foo, { ... }>()('@robotina/whatsapp/Foo')`
   with `static readonly layer...` members. Service implementations return
   `Foo.of({...})`.
 - Configuration with defaults: `Context.Reference`.
@@ -76,7 +76,7 @@ lists the renames.
   implementations live in `src/fixtures/*.ts` as plain hex strings with a
   comment saying how they were generated.
 - `src/testing/` holds the simulated server and in-memory sockets that tests
-  and consumers use. It is part of the public API (`@whatsabi/whatsapp/testing`).
+  and consumers use. It is part of the public API (`@robotina/whatsapp/testing`).
 - `src/index.ts` is assembled by the integrator; do not edit it from a module
   task unless told to.
 

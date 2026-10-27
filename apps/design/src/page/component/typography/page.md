@@ -2,7 +2,7 @@
 
 Headings, paragraphs, lists, quotes and inline code for page copy.
 
-Typography is a set of class strings, not a component: shadcn publishes its typography guide as plain Tailwind classes, and so does Whatsabi. Reach for it when you write copy around the components, such as a settings page, a release note or an empty state. Components keep their own text sizes (Mira runs on `text-xs/relaxed`), so never use these inside a button or a menu.
+Typography is a set of class strings, not a component: shadcn publishes its typography guide as plain Tailwind classes, and so does Robotina. Reach for it when you write copy around the components, such as a settings page, a release note or an empty state. Components keep their own text sizes (Mira runs on `text-xs/relaxed`), so never use these inside a button or a menu.
 
 ## Examples
 
@@ -31,14 +31,14 @@ Put together, a release note reads like product copy. This one keeps its own sta
 Each export is a class string. Put it on the matching element and keep the element semantic: a `h2` for a section title, a `p` for a paragraph, a `ul` with `li` children for a list.
 
 ```ts
-import { Typography } from '@whatsabi/ui'
+import { Typography } from '@robotina/ui'
 
 // in a Foldkit view
 h.article(
   [h.Class('w-full max-w-prose')],
   [
     h.h1([h.Class(Typography.h1)], ['Your chats, one place']),
-    h.p([h.Class(Typography.lead)], ['Whatsabi answers for you.']),
+    h.p([h.Class(Typography.lead)], ['Robotina answers for you.']),
     h.p(
       [h.Class(Typography.p)],
       [

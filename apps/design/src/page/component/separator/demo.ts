@@ -4,7 +4,7 @@ import type { Html, HtmlBuilder } from 'foldkit/html'
 import { defineMessageUnion } from 'foldkit/message'
 import { modifyFields } from 'foldkit/struct'
 
-import { Card, Separator, Switch } from '@whatsabi/ui'
+import { Card, Separator, Switch } from '@robotina/ui'
 
 // MODEL
 
@@ -46,7 +46,7 @@ const basicDemo = (h: HtmlBuilder<Message>): Html =>
       h.div(
         [h.Class('flex flex-col gap-1')],
         [
-          h.h4([h.Class('text-sm font-medium')], ['Whatsabi']),
+          h.h4([h.Class('text-sm font-medium')], ['Robotina']),
           h.p(
             [h.Class('text-xs/relaxed text-muted-foreground')],
             ['Your chats, with an agent that helps.'],
@@ -90,7 +90,7 @@ const composedDemo = (model: Model, h: HtmlBuilder<Message>): Html =>
             children: [
               Card.title({ children: ['Notifications'] }, h),
               Card.description(
-                { children: ['Choose how Whatsabi gets your attention.'] },
+                { children: ['Choose how Robotina gets your attention.'] },
                 h,
               ),
             ],

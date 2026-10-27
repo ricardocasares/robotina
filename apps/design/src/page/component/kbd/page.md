@@ -33,7 +33,7 @@ A cheat sheet in a card: a search field with a `/` hint, and a list that filters
 ## Usage
 
 ```ts
-import { Kbd } from '@whatsabi/ui'
+import { Kbd } from '@robotina/ui'
 
 Kbd.group(
   {

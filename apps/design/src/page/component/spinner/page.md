@@ -33,7 +33,7 @@ The composed example below syncs contacts. The Model holds a `SyncStatus`, a Com
 Keep the status in your Model and render the spinner when it is `Syncing`. Disable the button too, so the work cannot start twice.
 
 ```ts
-import { Button, Spinner } from '@whatsabi/ui'
+import { Button, Spinner } from '@robotina/ui'
 
 SyncStatus.match<Html>(model.syncStatus, {
   Idle: () =>

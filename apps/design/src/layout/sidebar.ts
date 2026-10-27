@@ -1,7 +1,7 @@
 import { Array, pipe } from 'effect'
 import type { Html, HtmlBuilder } from 'foldkit/html'
 
-import { Badge, Button } from '@whatsabi/ui'
+import { Badge, Button } from '@robotina/ui'
 
 import {
   COMPONENTS,
@@ -34,7 +34,7 @@ const componentLink = (
         ],
         [
           h.span([], [entry.name]),
-          entry.kind === 'Whatsabi'
+          entry.kind === 'Robotina'
             ? Badge.view({ variant: 'outline', children: ['new'] }, h)
             : h.empty,
         ],

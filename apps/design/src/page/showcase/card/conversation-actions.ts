@@ -14,7 +14,7 @@ import {
   Icon,
   Menu,
   Toast as ToastKit,
-} from '@whatsabi/ui'
+} from '@robotina/ui'
 
 import {
   type Payload,

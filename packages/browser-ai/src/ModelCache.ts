@@ -245,7 +245,7 @@ const make = Effect.gen(function* () {
 export class ModelCache extends Context.Service<
   ModelCache,
   ModelCacheService
->()('@whatsabi/browser-ai/ModelCache') {
+>()('@robotina/browser-ai/ModelCache') {
   /**
    * Reads `TransformersConfig` (cache name, host and path template) when
    * built; never fails, the operations report a missing Cache API.

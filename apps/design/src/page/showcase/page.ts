@@ -1,7 +1,7 @@
 import { Array, pipe } from 'effect'
 import { Submodel } from 'foldkit'
 
-import { Typography } from '@whatsabi/ui'
+import { Typography } from '@robotina/ui'
 
 import { type Message, type Model, cards } from './registry'
 
@@ -19,7 +19,7 @@ export const view = Submodel.defineView<Model, Message>((model, h) =>
           h.h1([h.Class(Typography.h3)], ['Showcase']),
           h.p(
             [h.Class(Typography.muted)],
-            ['Everyday Whatsabi tasks, each composed from the components.'],
+            ['Everyday Robotina tasks, each composed from the components.'],
           ),
         ],
       ),

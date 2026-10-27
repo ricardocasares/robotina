@@ -18,7 +18,7 @@ import {
   Menu,
   Nav,
   Separator,
-} from '@whatsabi/ui'
+} from '@robotina/ui'
 
 import { mark } from '../../../layout/logo'
 
@@ -70,7 +70,7 @@ const Session = defineTaggedUnion({
 type Session = typeof Session.Type
 
 const ACCOUNT_NAME = 'Ricardo Alves'
-const ACCOUNT_HANDLE = 'ricardo@whatsabi.app'
+const ACCOUNT_HANDLE = 'ricardo@robotina.app'
 
 const AccountMenu = Menu.create<AccountAction>()
 
@@ -466,7 +466,7 @@ const brand = (h: HtmlBuilder<Message>) =>
             'truncate text-sm font-semibold tracking-tight group-data-collapsed/rail:hidden',
           ),
         ],
-        ['Whatsabi'],
+        ['Robotina'],
       ),
     ],
   )

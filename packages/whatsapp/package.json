@@ -1,5 +1,5 @@
 {
-  "name": "@whatsabi/whatsapp",
+  "name": "@robotina/whatsapp",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -24,7 +24,7 @@
     "@effect/tsgo": "0.50.0",
     "@effect/vitest": "4.0.0",
     "@electric-sql/pglite": "^0.5.12",
-    "@whatsabi/tsconfig": "workspace:*",
+    "@robotina/tsconfig": "workspace:*",
     "curve25519-js": "^0.0.4",
     "libsignal": "^6",
     "oxlint": "1.85.0",

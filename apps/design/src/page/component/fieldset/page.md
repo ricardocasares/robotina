@@ -35,7 +35,7 @@ A fieldset inside a card. The controls keep their own labels and state; the fiel
 Keep the controls' values in your Model and let the fieldset only group them. Disabling the group is one flag.
 
 ```ts
-import { Fieldset, Input } from '@whatsabi/ui'
+import { Fieldset, Input } from '@robotina/ui'
 
 Fieldset.view(
   {

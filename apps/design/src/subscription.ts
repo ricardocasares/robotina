@@ -1,7 +1,7 @@
 import { Effect, Schema, Stream } from 'effect'
 import { Subscription } from 'foldkit'
 
-import { Theme } from '@whatsabi/ui'
+import { Theme } from '@robotina/ui'
 
 import { Message } from './message'
 import type { Model } from './model'

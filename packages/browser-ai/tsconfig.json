@@ -1,4 +1,4 @@
 {
-  "extends": "@whatsabi/tsconfig/base.json",
+  "extends": "@robotina/tsconfig/base.json",
   "include": ["src/**/*", "test/**/*", "harness/**/*"]
 }

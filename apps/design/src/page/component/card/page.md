@@ -27,7 +27,7 @@ Put together, a card reads like a group chat summary: an unread badge as the act
 Build the card from its parts and pass the builder `h` to each. The parts are plain functions, so the content can be any `Html`, including other components with their own Messages.
 
 ```ts
-import { Badge, Button, Card } from '@whatsabi/ui'
+import { Badge, Button, Card } from '@robotina/ui'
 
 // in a Foldkit view
 Card.view(

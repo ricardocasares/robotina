@@ -2,7 +2,7 @@ import { defineMessageUnion } from 'foldkit/message'
 import { UrlRequest } from 'foldkit/navigation'
 import { Url } from 'foldkit/url'
 
-import { Menu, Theme } from '@whatsabi/ui'
+import { Menu, Theme } from '@robotina/ui'
 
 import * as Blocks from './page/block/registry'
 import * as ComponentPage from './page/component/registry'

@@ -1,6 +1,6 @@
 import type { Html, HtmlBuilder } from 'foldkit/html'
 
-import { Button, Typography } from '@whatsabi/ui'
+import { Button, Typography } from '@robotina/ui'
 
 import type { Message } from '../message'
 import { homeRouter } from '../route'

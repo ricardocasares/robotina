@@ -23,7 +23,7 @@ import {
   Icon,
   Item,
   Progress,
-} from '@whatsabi/ui'
+} from '@robotina/ui'
 
 // DOMAIN
 

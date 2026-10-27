@@ -1,6 +1,6 @@
 import { Schema } from 'effect'
 
-import { Toast as ToastKit } from '@whatsabi/ui'
+import { Toast as ToastKit } from '@robotina/ui'
 
 export const ToastAction = Schema.Literals(['Undo'])
 export type ToastAction = typeof ToastAction.Type

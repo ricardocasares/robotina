@@ -266,7 +266,7 @@ export interface WhatsAppClientService {
 // ---------------------------------------------------------------------------
 
 /** Marks the end of the event PubSub; see `make`. */
-const END: unique symbol = Symbol('@whatsabi/whatsapp/WhatsAppClient/End')
+const END: unique symbol = Symbol('@robotina/whatsapp/WhatsAppClient/End')
 type End = typeof END
 
 /** Events kept for subscribers that arrive late. */
@@ -1670,7 +1670,7 @@ const make = Effect.fn('WhatsAppClient.make')(function* (): Effect.fn.Return<
 export class WhatsAppClient extends Context.Service<
   WhatsAppClient,
   WhatsAppClientService
->()('@whatsabi/whatsapp/WhatsAppClient') {
+>()('@robotina/whatsapp/WhatsAppClient') {
   /**
    * The client on top of a `Connection`. Building the layer subscribes to the
    * connection's stanzas and starts handling them; the layer's scope owns that

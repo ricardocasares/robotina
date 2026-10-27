@@ -2,7 +2,7 @@
 
 Sortable lists and cross-container moves by pointer or keyboard.
 
-Use drag and drop to let people order a list or move an item between lists: pinned chats, an inbox and its archive. Foldkit supplies the behaviour (pointer tracking, collision detection, auto-scroll, keyboard moves and focus); Whatsabi supplies the look and the screen-reader announcements. It has no view of its own: you render the rows and the containers, and your Model decides what a drop means.
+Use drag and drop to let people order a list or move an item between lists: pinned chats, an inbox and its archive. Foldkit supplies the behaviour (pointer tracking, collision detection, auto-scroll, keyboard moves and focus); Robotina supplies the look and the screen-reader announcements. It has no view of its own: you render the rows and the containers, and your Model decides what a drop means.
 
 ## Examples
 
@@ -25,7 +25,7 @@ DragAndDrop asks for four pieces: a Model field, a fold that applies `Reordered`
 ```ts
 import { Option } from 'effect'
 import { Subscription, Update } from 'foldkit'
-import { DragAndDrop, Item } from '@whatsabi/ui'
+import { DragAndDrop, Item } from '@robotina/ui'
 
 // the Model field: DragAndDrop.init({ id: 'drag-and-drop-inbox' })
 const foldInbox = Update.foldChild({
@@ -106,7 +106,7 @@ DragAndDrop.liveRegion(model.announcement, h)
 
 ## Styling hooks
 
-Foldkit sets the identity attributes below; Whatsabi adds the state hooks the classes read.
+Foldkit sets the identity attributes below; Robotina adds the state hooks the classes read.
 
 | Hook                                    | Set on          | What it changes                                                                                                            |
 | --------------------------------------- | --------------- | -------------------------------------------------------------------------------------------------------------------------- |
@@ -165,6 +165,6 @@ Rows use the Item look at size `sm` with a `cursor-grab`; the handle is a muted 
 
 ## Accessibility
 
-Foldkit gives every row `role="option"`, `aria-roledescription="draggable"` and `tabindex="0"`, and every container `role="listbox"` with the label you pass. Keyboard users press Space or Enter to lift, the arrow keys to move within a list, Tab and Shift+Tab to change list, Space or Enter to drop and Escape to cancel; focus follows the row through each move. Whatsabi keeps all of it and adds the announcements: render `liveRegion` once, feed it from `maybeKeyboardAnnouncement` and `outMessageAnnouncement`, and a screen reader hears each pick-up, move, drop and cancel. The grip is `aria-hidden` because the whole row is the target. Do not put other focusable controls inside a draggable row without stopping their keys from lifting it.
+Foldkit gives every row `role="option"`, `aria-roledescription="draggable"` and `tabindex="0"`, and every container `role="listbox"` with the label you pass. Keyboard users press Space or Enter to lift, the arrow keys to move within a list, Tab and Shift+Tab to change list, Space or Enter to drop and Escape to cancel; focus follows the row through each move. Robotina keeps all of it and adds the announcements: render `liveRegion` once, feed it from `maybeKeyboardAnnouncement` and `outMessageAnnouncement`, and a screen reader hears each pick-up, move, drop and cancel. The grip is `aria-hidden` because the whole row is the target. Do not put other focusable controls inside a draggable row without stopping their keys from lifting it.
 
 ::Source

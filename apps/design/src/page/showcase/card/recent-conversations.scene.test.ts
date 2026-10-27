@@ -21,7 +21,7 @@ import {
   FocusItems,
   PortalMenuBackdrop,
 } from '@foldkit/ui/menu'
-import { Menu } from '@whatsabi/ui'
+import { Menu } from '@robotina/ui'
 
 import { init, update, view } from './recent-conversations'
 

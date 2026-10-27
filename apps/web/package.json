@@ -1,5 +1,5 @@
 {
-  "name": "@whatsabi/web",
+  "name": "@robotina/web",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -24,7 +24,7 @@
     "@foldkit/oxlint-plugin": "0.15.3",
     "@foldkit/vite-plugin": "0.28.0",
     "@tailwindcss/vite": "^4.3.3",
-    "@whatsabi/tsconfig": "workspace:*",
+    "@robotina/tsconfig": "workspace:*",
     "happy-dom": "^20.14.5",
     "oxlint": "1.85.0",
     "oxlint-tsgolint": "7.0.2003",

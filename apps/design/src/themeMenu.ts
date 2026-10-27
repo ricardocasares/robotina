@@ -1,7 +1,7 @@
 import { Match } from 'effect'
 import { type Html, type HtmlBuilder, inertHtml as ih } from 'foldkit/html'
 
-import { Icon, Menu, Theme } from '@whatsabi/ui'
+import { Icon, Menu, Theme } from '@robotina/ui'
 
 import { Message } from './message'
 import type { Model } from './model'

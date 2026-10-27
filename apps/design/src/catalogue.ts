@@ -5,10 +5,10 @@
  *
  * A component's `kind` says where its behaviour comes from: `Foldkit` wraps a
  * `@foldkit/ui` component (its `foldkitDocs` path points at foldkit.dev);
- * `Whatsabi` is built in `@whatsabi/ui` because Foldkit UI has no counterpart.
+ * `Robotina` is built in `@robotina/ui` because Foldkit UI has no counterpart.
  */
 
-export type Kind = 'Foldkit' | 'Whatsabi'
+export type Kind = 'Foldkit' | 'Robotina'
 
 export type Group =
   | 'Forms'
@@ -85,14 +85,14 @@ export const COMPONENTS: ReadonlyArray<ComponentEntry> = [
   {
     slug: 'label',
     name: 'Label',
-    kind: 'Whatsabi',
+    kind: 'Robotina',
     group: 'Forms',
     summary: 'A caption for a control, dimmed when the control is disabled.',
   },
   {
     slug: 'input-group',
     name: 'Input Group',
-    kind: 'Whatsabi',
+    kind: 'Robotina',
     group: 'Forms',
     summary:
       'An input with addons: a leading icon, a trailing button, a unit or a keyboard hint.',
@@ -134,7 +134,7 @@ export const COMPONENTS: ReadonlyArray<ComponentEntry> = [
   {
     slug: 'toggle',
     name: 'Toggle',
-    kind: 'Whatsabi',
+    kind: 'Robotina',
     group: 'Forms',
     summary: 'A two-state button that stays pressed, alone or in a group.',
   },
@@ -177,35 +177,35 @@ export const COMPONENTS: ReadonlyArray<ComponentEntry> = [
   {
     slug: 'alert',
     name: 'Alert',
-    kind: 'Whatsabi',
+    kind: 'Robotina',
     group: 'Feedback',
     summary: 'A callout with an icon, a title and a description.',
   },
   {
     slug: 'badge',
     name: 'Badge',
-    kind: 'Whatsabi',
+    kind: 'Robotina',
     group: 'Feedback',
     summary: 'A small pill for a status or a count.',
   },
   {
     slug: 'spinner',
     name: 'Spinner',
-    kind: 'Whatsabi',
+    kind: 'Robotina',
     group: 'Feedback',
     summary: 'An indeterminate activity indicator.',
   },
   {
     slug: 'skeleton',
     name: 'Skeleton',
-    kind: 'Whatsabi',
+    kind: 'Robotina',
     group: 'Feedback',
     summary: 'A pulsing placeholder for content that is still loading.',
   },
   {
     slug: 'empty',
     name: 'Empty',
-    kind: 'Whatsabi',
+    kind: 'Robotina',
     group: 'Feedback',
     summary: 'An empty state with an icon, a message and a call to action.',
   },
@@ -311,7 +311,7 @@ export const COMPONENTS: ReadonlyArray<ComponentEntry> = [
   {
     slug: 'breadcrumb',
     name: 'Breadcrumb',
-    kind: 'Whatsabi',
+    kind: 'Robotina',
     group: 'Navigation',
     summary: 'The path to the current page, with separators and an ellipsis.',
   },
@@ -328,21 +328,21 @@ export const COMPONENTS: ReadonlyArray<ComponentEntry> = [
   {
     slug: 'card',
     name: 'Card',
-    kind: 'Whatsabi',
+    kind: 'Robotina',
     group: 'Data',
     summary: 'A surface with a header, content and a footer.',
   },
   {
     slug: 'table',
     name: 'Table',
-    kind: 'Whatsabi',
+    kind: 'Robotina',
     group: 'Data',
     summary: 'A data table with a caption, a header, rows and a footer.',
   },
   {
     slug: 'item',
     name: 'Item',
-    kind: 'Whatsabi',
+    kind: 'Robotina',
     group: 'Data',
     summary:
       'A list row with media, a title, a description and trailing actions.',
@@ -350,7 +350,7 @@ export const COMPONENTS: ReadonlyArray<ComponentEntry> = [
   {
     slug: 'avatar',
     name: 'Avatar',
-    kind: 'Whatsabi',
+    kind: 'Robotina',
     group: 'Data',
     summary:
       'A round picture with a text fallback, alone or overlapped in a group.',
@@ -358,21 +358,21 @@ export const COMPONENTS: ReadonlyArray<ComponentEntry> = [
   {
     slug: 'separator',
     name: 'Separator',
-    kind: 'Whatsabi',
+    kind: 'Robotina',
     group: 'Data',
     summary: 'A hairline between sections, horizontal or vertical.',
   },
   {
     slug: 'kbd',
     name: 'Kbd',
-    kind: 'Whatsabi',
+    kind: 'Robotina',
     group: 'Data',
     summary: 'A keyboard key or shortcut.',
   },
   {
     slug: 'typography',
     name: 'Typography',
-    kind: 'Whatsabi',
+    kind: 'Robotina',
     group: 'Data',
     summary:
       'Headings, paragraphs, lists, quotes and inline code for page copy.',
@@ -411,7 +411,7 @@ export type CardEntry = Readonly<{
   description: string
 }>
 
-/** The showcase: one card per everyday Whatsabi task, each composing several components. */
+/** The showcase: one card per everyday Robotina task, each composing several components. */
 export const CARDS: ReadonlyArray<CardEntry> = [
   {
     slug: 'recent-conversations',

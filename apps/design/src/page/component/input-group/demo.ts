@@ -6,7 +6,7 @@ import { defineMessageUnion } from 'foldkit/message'
 import { defineTaggedUnion } from 'foldkit/schema'
 import { modifyFields } from 'foldkit/struct'
 
-import { Card, Icon, InputGroup, Kbd } from '@whatsabi/ui'
+import { Card, Icon, InputGroup, Kbd } from '@robotina/ui'
 
 // MODEL
 
@@ -283,7 +283,7 @@ const composedDemo = (model: Model, h: HtmlBuilder<Message>): Html =>
                   label: ['Address'],
                   inlineStart: [InputGroup.text({ children: ['https://'] }, h)],
                   inlineEnd: [
-                    InputGroup.text({ children: ['.whatsabi.app'] }, h),
+                    InputGroup.text({ children: ['.robotina.app'] }, h),
                   ],
                 },
                 h,

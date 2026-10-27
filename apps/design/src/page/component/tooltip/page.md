@@ -53,7 +53,7 @@ import type { HtmlBuilder } from 'foldkit/html'
 import { defineMessageUnion } from 'foldkit/message'
 import { modifyFields } from 'foldkit/struct'
 
-import { Tooltip } from '@whatsabi/ui'
+import { Tooltip } from '@robotina/ui'
 
 const Model = Schema.Struct({ muteTooltip: Tooltip.Model })
 type Model = typeof Model.Type

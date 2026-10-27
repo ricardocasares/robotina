@@ -53,7 +53,7 @@ import type { HtmlBuilder } from 'foldkit/html'
 import { defineMessageUnion } from 'foldkit/message'
 import { modifyFields } from 'foldkit/struct'
 
-import { Icon, Menu } from '@whatsabi/ui'
+import { Icon, Menu } from '@robotina/ui'
 
 const Action = Schema.Literals([
   'Pin chat',

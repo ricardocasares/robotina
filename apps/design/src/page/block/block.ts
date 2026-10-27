@@ -1,7 +1,7 @@
 import { Array, Option } from 'effect'
 import { Submodel } from 'foldkit'
 
-import { Button } from '@whatsabi/ui'
+import { Button } from '@robotina/ui'
 
 import { blocksRouter } from '../../route'
 import { type Message, type Model, blocks } from './registry'

@@ -4,7 +4,7 @@ import { UrlRequest, load, pushUrl } from 'foldkit/navigation'
 import { modifyFields } from 'foldkit/struct'
 import { toString as urlToString } from 'foldkit/url'
 
-import { Theme } from '@whatsabi/ui'
+import { Theme } from '@robotina/ui'
 
 import { Message } from './message'
 import type { Model } from './model'

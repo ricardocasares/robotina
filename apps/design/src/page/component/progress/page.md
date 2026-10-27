@@ -33,7 +33,7 @@ The composed example downloads an on-device model. The Model holds a `DownloadSt
 Keep the number in the Model and render the bar from it. Leave `value` out for indeterminate progress.
 
 ```ts
-import { Progress } from '@whatsabi/ui'
+import { Progress } from '@robotina/ui'
 
 Progress.view(
   {

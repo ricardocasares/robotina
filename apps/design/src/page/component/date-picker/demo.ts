@@ -6,7 +6,7 @@ import { defineMessageUnion } from 'foldkit/message'
 import { defineTaggedUnion } from 'foldkit/schema'
 import { modifyFields } from 'foldkit/struct'
 
-import { Button, Card, DatePicker, Listbox } from '@whatsabi/ui'
+import { Button, Card, DatePicker, Listbox } from '@robotina/ui'
 
 // DOMAIN
 
@@ -365,7 +365,7 @@ const composeDemo = (model: Model, h: HtmlBuilder<Message>): Html =>
               Card.title({ children: ['Follow-up reminder'] }, h),
               Card.description(
                 {
-                  children: ['Whatsabi nudges you if Marcos has not replied.'],
+                  children: ['Robotina nudges you if Marcos has not replied.'],
                 },
                 h,
               ),

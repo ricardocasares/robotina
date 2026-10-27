@@ -31,7 +31,7 @@ import {
   Textarea,
   Toast as ToastKit,
   Typography,
-} from '@whatsabi/ui'
+} from '@robotina/ui'
 
 import type { BlockEntry } from '../../../catalogue'
 import * as Sidebar from './sidebar'
@@ -148,7 +148,7 @@ type Draft = typeof Draft.Type
 
 const SAVED_DRAFT: Draft = {
   name: 'Ricardo Alves',
-  about: 'Hey there! I am using Whatsabi.',
+  about: 'Hey there! I am using Robotina.',
   portrait: 0,
   notifyMessages: true,
   notifyAgentReplies: true,

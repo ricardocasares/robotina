@@ -3,20 +3,20 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "whatsabi",
+      "name": "robotina",
       "devDependencies": {
         "oxfmt": "^0.66.0",
         "turbo": "^2.11.10",
       },
     },
     "apps/design": {
-      "name": "@whatsabi/design",
+      "name": "@robotina/design",
       "version": "0.1.0",
       "dependencies": {
         "@effect/platform-browser": "4.0.0",
         "@foldkit/markdown": "0.14.4",
         "@foldkit/ui": "0.169.0",
-        "@whatsabi/ui": "workspace:*",
+        "@robotina/ui": "workspace:*",
         "effect": "4.0.0",
         "foldkit": "0.169.0",
       },
@@ -25,8 +25,8 @@
         "@foldkit/devtools": "0.169.0",
         "@foldkit/oxlint-plugin": "0.15.3",
         "@foldkit/vite-plugin": "0.28.0",
+        "@robotina/tsconfig": "workspace:*",
         "@tailwindcss/vite": "^4.3.3",
-        "@whatsabi/tsconfig": "workspace:*",
         "happy-dom": "^20.14.5",
         "oxlint": "1.85.0",
         "oxlint-tsgolint": "7.0.2003",
@@ -37,7 +37,7 @@
       },
     },
     "apps/web": {
-      "name": "@whatsabi/web",
+      "name": "@robotina/web",
       "version": "0.1.0",
       "dependencies": {
         "@effect/platform-browser": "4.0.0",
@@ -51,8 +51,8 @@
         "@foldkit/devtools-mcp": "0.25.0",
         "@foldkit/oxlint-plugin": "0.15.3",
         "@foldkit/vite-plugin": "0.28.0",
+        "@robotina/tsconfig": "workspace:*",
         "@tailwindcss/vite": "^4.3.3",
-        "@whatsabi/tsconfig": "workspace:*",
         "happy-dom": "^20.14.5",
         "oxlint": "1.85.0",
         "oxlint-tsgolint": "7.0.2003",
@@ -63,7 +63,7 @@
       },
     },
     "packages/browser-ai": {
-      "name": "@whatsabi/browser-ai",
+      "name": "@robotina/browser-ai",
       "version": "0.1.0",
       "dependencies": {
         "@effect/platform-browser": "4.0.0",
@@ -74,8 +74,8 @@
       "devDependencies": {
         "@effect/tsgo": "0.50.0",
         "@effect/vitest": "4.0.0",
+        "@robotina/tsconfig": "workspace:*",
         "@vitest/browser-playwright": "5.0.5",
-        "@whatsabi/tsconfig": "workspace:*",
         "oxlint": "1.85.0",
         "oxlint-tsgolint": "7.0.2003",
         "playwright": "1.64.1",
@@ -85,11 +85,11 @@
       },
     },
     "packages/tsconfig": {
-      "name": "@whatsabi/tsconfig",
+      "name": "@robotina/tsconfig",
       "version": "0.0.0",
     },
     "packages/ui": {
-      "name": "@whatsabi/ui",
+      "name": "@robotina/ui",
       "version": "0.1.0",
       "dependencies": {
         "@effect/platform-browser": "4.0.0",
@@ -102,7 +102,7 @@
       "devDependencies": {
         "@effect/tsgo": "0.50.0",
         "@foldkit/oxlint-plugin": "0.15.3",
-        "@whatsabi/tsconfig": "workspace:*",
+        "@robotina/tsconfig": "workspace:*",
         "happy-dom": "^20.14.5",
         "oxlint": "1.85.0",
         "oxlint-tsgolint": "7.0.2003",
@@ -115,7 +115,7 @@
       },
     },
     "packages/whatsapp": {
-      "name": "@whatsabi/whatsapp",
+      "name": "@robotina/whatsapp",
       "version": "0.1.0",
       "dependencies": {
         "@noble/ciphers": "^2.4.0",
@@ -129,7 +129,7 @@
         "@effect/tsgo": "0.50.0",
         "@effect/vitest": "4.0.0",
         "@electric-sql/pglite": "^0.5.12",
-        "@whatsabi/tsconfig": "workspace:*",
+        "@robotina/tsconfig": "workspace:*",
         "curve25519-js": "^0.0.4",
         "libsignal": "^6",
         "oxlint": "1.85.0",
@@ -394,6 +394,18 @@
 
     "@redis/time-series": ["@redis/time-series@6.3.0", "", { "peerDependencies": { "@redis/client": "^6.3.0" } }, "sha512-+fJOB8mN1z5WRakCJNh5lVdz1KqvHGSOistsKeitD24QsCtPwyRQXWC0iq6T/i/ubLE/YcguZqPm8F598MKk4A=="],
 
+    "@robotina/browser-ai": ["@robotina/browser-ai@workspace:packages/browser-ai"],
+
+    "@robotina/design": ["@robotina/design@workspace:apps/design"],
+
+    "@robotina/tsconfig": ["@robotina/tsconfig@workspace:packages/tsconfig"],
+
+    "@robotina/ui": ["@robotina/ui@workspace:packages/ui"],
+
+    "@robotina/web": ["@robotina/web@workspace:apps/web"],
+
+    "@robotina/whatsapp": ["@robotina/whatsapp@workspace:packages/whatsapp"],
+
     "@rolldown/binding-android-arm-eabi": ["@rolldown/binding-android-arm-eabi@1.2.15", "", { "os": "android", "cpu": "arm" }, "sha512-aLcgK9gIJ3YRvrrtfSBbRa27F5WrpiTaPulnFpsHPxpUHgFlSgnU4854MHwoRGEBhfRJDWCS2WQ7lIjskE9Olw=="],
 
     "@rolldown/binding-android-arm64": ["@rolldown/binding-android-arm64@1.2.15", "", { "os": "android", "cpu": "arm64" }, "sha512-xD7DdZCrbThKuxNg7ooQmvp07ys4J/pnSEMTG3/OdOWl6daC67m/Q4fL78sRHMxTH/N4fGUbYhcPM0MF5WFHkg=="],
@@ -541,18 +553,6 @@
     "@vitest/ui": ["@vitest/ui@5.0.5", "", { "dependencies": { "@vitest/utils": "5.0.5", "fflate": "^0.8.3", "flatted": "^3.4.4", "pathe": "^2.0.3", "sirv": "^3.0.2", "tinyrainbow": "^3.2.0" }, "peerDependencies": { "vitest": "5.0.5" } }, "sha512-dCoGUOdgmCaSB2g+WQ/spPCBkytAWdNUkFSXY4z+eYp2d8JEOY8v0uDRaJTG9qf/kTlTVZ4CuYMYMz/f1HS/qQ=="],
 
     "@vitest/utils": ["@vitest/utils@5.0.5", "", { "dependencies": { "@vitest/pretty-format": "5.0.5", "convert-source-map": "^2.0.0", "tinyrainbow": "^3.2.0" } }, "sha512-/rBu7gzLDQI/SC79Tn98b5DwOgaHU/Gt4I9OVeP3YofzNaYtbImRCOJQmT1S6vOJg9gEIlWC+r3QxKkjuSa1nQ=="],
-
-    "@whatsabi/browser-ai": ["@whatsabi/browser-ai@workspace:packages/browser-ai"],
-
-    "@whatsabi/design": ["@whatsabi/design@workspace:apps/design"],
-
-    "@whatsabi/tsconfig": ["@whatsabi/tsconfig@workspace:packages/tsconfig"],
-
-    "@whatsabi/ui": ["@whatsabi/ui@workspace:packages/ui"],
-
-    "@whatsabi/web": ["@whatsabi/web@workspace:apps/web"],
-
-    "@whatsabi/whatsapp": ["@whatsabi/whatsapp@workspace:packages/whatsapp"],
 
     "accepts": ["accepts@2.0.0", "", { "dependencies": { "mime-types": "^3.0.0", "negotiator": "^1.0.0" } }, "sha512-5cvg6CtKwfgdmVqY1WIiXKc3Q1bkRqGLi+2W/6ao+6Y7gu/RCwRuAhGEzh5B4KlszSuTLgZYuqFqo5bImjNKng=="],
 

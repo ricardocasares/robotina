@@ -1,18 +1,18 @@
 /*
- * The Whatsabi design-system stylesheet: the only CSS in the system.
+ * The Robotina design-system stylesheet: the only CSS in the system.
  *
  * Every component is a Tailwind class string in this package, so this file
  * holds what class strings cannot: the theme tokens, the `dark` variant, and
  * the base layer. Consumers import it once in place of `tailwindcss`:
  *
- *   @import '@whatsabi/ui/styles.css';
+ *   @import '@robotina/ui/styles.css';
  *
  * Themes switch on `<html data-theme="light|dark">`. The design app resolves
  * the user's preference (light, dark or system) with `Theme` from this package
  * and sets the attribute; previews elsewhere set it statically.
  *
  * Token values follow shadcn/ui's neutral palette in OKLCH (the Mira style
- * declares no colours of its own). `--brand` is Whatsabi's wasabi green: the
+ * declares no colours of its own). `--brand` is Robotina's wasabi green: the
  * mark, the cover and a few accents, never a replacement for `--primary`.
  */
 

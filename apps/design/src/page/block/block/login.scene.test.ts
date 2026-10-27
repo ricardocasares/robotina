@@ -12,7 +12,7 @@ import {
 import { modifyFields } from 'foldkit/struct'
 import { describe, test } from 'vitest'
 
-import { Tabs } from '@whatsabi/ui'
+import { Tabs } from '@robotina/ui'
 
 import {
   CopyPairingCode,
@@ -49,7 +49,7 @@ describe('Link device', () => {
       { update, view },
       given(initialModel),
       expect(
-        role('heading', { name: 'Link Whatsabi to your WhatsApp' }),
+        role('heading', { name: 'Link Robotina to your WhatsApp' }),
       ).toExist(),
       expect(
         text('Everything runs in your browser.', { exact: false }),
@@ -163,12 +163,12 @@ describe('Link device', () => {
       given(initialModel),
       expect(whyLink).toHaveAttr('aria-expanded', 'false'),
       expect(
-        text('Whatsabi keeps no copy on a server.', { exact: false }),
+        text('Robotina keeps no copy on a server.', { exact: false }),
       ).toBeAbsent(),
       click(whyLink),
       expect(whyLink).toHaveAttr('aria-expanded', 'true'),
       expect(
-        text('Whatsabi keeps no copy on a server.', { exact: false }),
+        text('Robotina keeps no copy on a server.', { exact: false }),
       ).toExist(),
     )
   })

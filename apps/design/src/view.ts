@@ -14,7 +14,7 @@ import * as Home from './page/home'
 import * as NotFound from './page/notFound'
 import * as ShowcasePage from './page/showcase/page'
 
-const SITE_TITLE = 'Whatsabi Design'
+const SITE_TITLE = 'Robotina Design'
 
 const title = (model: Model): string =>
   Match.value(model.route).pipe(

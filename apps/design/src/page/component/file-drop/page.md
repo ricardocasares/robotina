@@ -29,7 +29,7 @@ Keep the FileDrop Model next to the files it has received, fold its Messages wit
 ```ts
 import { Array, Option } from 'effect'
 import { Update } from 'foldkit'
-import { FileDrop } from '@whatsabi/ui'
+import { FileDrop } from '@robotina/ui'
 
 // the parent fold
 const foldAttachmentsDropOutMessage = FileDrop.OutMessage.match<

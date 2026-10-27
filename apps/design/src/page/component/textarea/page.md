@@ -35,7 +35,7 @@ A textarea in a card with a save button. The description reports whether the tex
 Keep the value in your Model and handle `onInput` with a Message that says what happened.
 
 ```ts
-import { Textarea } from '@whatsabi/ui'
+import { Textarea } from '@robotina/ui'
 
 const Message = defineMessageUnion({
   UpdatedAwayMessage: { value: Schema.String },

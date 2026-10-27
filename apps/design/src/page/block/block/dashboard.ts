@@ -19,7 +19,7 @@ import {
   Table,
   Tabs,
   Typography,
-} from '@whatsabi/ui'
+} from '@robotina/ui'
 
 import type { BlockEntry } from '../../../catalogue'
 import * as Sidebar from './sidebar'

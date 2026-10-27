@@ -2,7 +2,7 @@ import { Effect, Option, Schema } from 'effect'
 import { Command, type Runtime } from 'foldkit'
 import type { Url } from 'foldkit/url'
 
-import { Menu, Theme } from '@whatsabi/ui'
+import { Menu, Theme } from '@robotina/ui'
 
 import { Message } from './message'
 import type { Model } from './model'

@@ -42,7 +42,7 @@ import {
   Progress,
   Tabs,
   Typography,
-} from '@whatsabi/ui'
+} from '@robotina/ui'
 
 import type { BlockEntry } from '../../../catalogue'
 import { mark } from '../../../layout/logo'
@@ -598,7 +598,7 @@ const whyExplanation = (isShown: boolean, h: HtmlBuilder<Message>): Html =>
     ? h.p(
         [h.Id('login-why-explanation'), h.Class('text-muted-foreground')],
         [
-          'Linking lets this browser read your chats straight from your phone, end-to-end encrypted, the way WhatsApp Web does. Whatsabi keeps no copy on a server.',
+          'Linking lets this browser read your chats straight from your phone, end-to-end encrypted, the way WhatsApp Web does. Robotina keeps no copy on a server.',
         ],
       )
     : h.empty
@@ -633,7 +633,7 @@ const leftPanel = (model: Model, h: HtmlBuilder<Message>): Html =>
         [h.Class('flex flex-col gap-3')],
         [
           mark('size-9 text-brand', h),
-          h.h1([h.Class(Typography.h4)], ['Link Whatsabi to your WhatsApp']),
+          h.h1([h.Class(Typography.h4)], ['Link Robotina to your WhatsApp']),
           h.p(
             [h.Class(Typography.muted)],
             [

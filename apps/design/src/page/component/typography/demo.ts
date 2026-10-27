@@ -4,7 +4,7 @@ import type { Html, HtmlBuilder } from 'foldkit/html'
 import { defineMessageUnion } from 'foldkit/message'
 import { modifyFields } from 'foldkit/struct'
 
-import { Badge, Button, Typography } from '@whatsabi/ui'
+import { Badge, Button, Typography } from '@robotina/ui'
 
 // MODEL
 
@@ -44,7 +44,7 @@ const basicDemo = (h: HtmlBuilder<Message>): Html =>
       h.h1([h.Class(Typography.h1)], ['Your chats, one place']),
       h.p(
         [h.Class(Typography.lead)],
-        ['Whatsabi reads your WhatsApp conversations and answers for you.'],
+        ['Robotina reads your WhatsApp conversations and answers for you.'],
       ),
       h.p(
         [h.Class(Typography.p)],

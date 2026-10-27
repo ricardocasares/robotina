@@ -31,7 +31,7 @@ import {
   Toggle,
   Tooltip,
   VirtualList,
-} from '@whatsabi/ui'
+} from '@robotina/ui'
 
 import type { BlockEntry } from '../../../catalogue'
 

@@ -63,7 +63,7 @@ export const defaultConfig: WhatsAppConfigService = {
  * to point the client at a test server.
  */
 export const WhatsAppConfig = Context.Reference<WhatsAppConfigService>(
-  '@whatsabi/whatsapp/WhatsAppConfig',
+  '@robotina/whatsapp/WhatsAppConfig',
   { defaultValue: () => defaultConfig },
 )
 

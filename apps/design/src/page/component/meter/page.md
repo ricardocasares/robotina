@@ -33,7 +33,7 @@ The composed example is a storage meter for downloaded models. The Model holds t
 Keep the number in the Model. Set the thresholds once, as constants, and pass them to the meter and to `Meter.isCritical` when the surrounding text depends on the same rule.
 
 ```ts
-import { Meter } from '@whatsabi/ui'
+import { Meter } from '@robotina/ui'
 
 Meter.view(
   {

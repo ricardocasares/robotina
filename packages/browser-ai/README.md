@@ -1,4 +1,4 @@
-# @whatsabi/browser-ai
+# @robotina/browser-ai
 
 An [Effect](https://effect.website) AI provider that runs language models,
 embeddings and tokenizers **in the browser**, on WebGPU or WASM, through
@@ -17,7 +17,7 @@ import {
   TransformersConfig,
   TransformersEngine,
   TransformersLanguageModel,
-} from '@whatsabi/browser-ai'
+} from '@robotina/browser-ai'
 
 const Qwen = TransformersLanguageModel.model('onnx-community/Qwen3-0.6B-ONNX', {
   dtype: 'q4f16',
@@ -49,7 +49,7 @@ The sections below set up the worker engines, which is what an app wants.
 
 ### 1. Dependencies and bundler
 
-Add `"@whatsabi/browser-ai": "workspace:*"` and `"effect": "4.0.0"` to the
+Add `"@robotina/browser-ai": "workspace:*"` and `"effect": "4.0.0"` to the
 app's `package.json` dependencies and run `bun install` from the repository
 root. The package ships TypeScript sources, so the app needs a bundler that
 compiles them; Vite does. In `vite.config.ts` keep Transformers.js and ONNX Runtime out of
@@ -92,7 +92,7 @@ is terminated.
 import {
   TransformersEngine,
   TransformersWorkerRunner,
-} from '@whatsabi/browser-ai'
+} from '@robotina/browser-ai'
 
 TransformersWorkerRunner.run(TransformersEngine.layer)
 ```
@@ -104,7 +104,7 @@ the quick start had `TransformersEngine.layer`:
 ```ts
 // src/ai/engine.ts
 import { Layer } from 'effect'
-import { TransformersConfig, TransformersWorker } from '@whatsabi/browser-ai'
+import { TransformersConfig, TransformersWorker } from '@robotina/browser-ai'
 
 export const Engine = TransformersWorker.layer(
   () => new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' }),
@@ -119,7 +119,7 @@ import {
   ModelProgress,
   TransformersClient,
   TransformersLanguageModel,
-} from '@whatsabi/browser-ai'
+} from '@robotina/browser-ai'
 import { Engine } from './engine'
 
 const Qwen = TransformersLanguageModel.model('onnx-community/Qwen3-0.6B-ONNX', {
@@ -157,7 +157,7 @@ entry file registers the lifecycle listeners and serves the engine:
 import {
   TransformersEngine,
   TransformersWorkerRunner,
-} from '@whatsabi/browser-ai'
+} from '@robotina/browser-ai'
 
 TransformersWorkerRunner.runServiceWorker(TransformersEngine.layer, {
   skipWaiting: true, // an updated worker takes over without waiting for old pages
@@ -194,7 +194,7 @@ Run it with `bun run dev`.
 ## Download progress
 
 ```ts
-import { ModelProgress, TransformersClient } from '@whatsabi/browser-ai'
+import { ModelProgress, TransformersClient } from '@robotina/browser-ai'
 
 const client = yield * TransformersClient
 const snapshots = yield * ModelProgress.snapshots(client.progress)
@@ -221,7 +221,7 @@ import { LanguageModel, Prompt, Tool, Toolkit } from 'effect/ai'
 import {
   TransformersEngine,
   TransformersLanguageModel,
-} from '@whatsabi/browser-ai'
+} from '@robotina/browser-ai'
 
 const Gemma = TransformersLanguageModel.model(
   'onnx-community/gemma-4-E2B-it-ONNX',

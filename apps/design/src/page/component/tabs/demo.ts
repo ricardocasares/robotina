@@ -4,7 +4,7 @@ import type { Html, HtmlBuilder } from 'foldkit/html'
 import { defineMessageUnion } from 'foldkit/message'
 import { modifyFields } from 'foldkit/struct'
 
-import { Tabs } from '@whatsabi/ui'
+import { Tabs } from '@robotina/ui'
 
 // MODEL
 
@@ -175,7 +175,7 @@ const accountPanel = (
   Match.value(tab).pipe(
     Match.withReturnType<ReadonlyArray<Html>>(),
     Match.when('Overview', () =>
-      panelText('Ana Souza', 'On Whatsabi since March.', h),
+      panelText('Ana Souza', 'On Robotina since March.', h),
     ),
     Match.when('Devices', () =>
       panelText('2 linked devices', 'Your phone and this laptop.', h),

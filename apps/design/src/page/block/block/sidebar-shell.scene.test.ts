@@ -19,7 +19,7 @@ import {
   FocusItems,
   PortalMenuBackdrop,
 } from '@foldkit/ui/menu'
-import { Dialog, Menu } from '@whatsabi/ui'
+import { Dialog, Menu } from '@robotina/ui'
 
 import { init, update, view } from './sidebar-shell'
 

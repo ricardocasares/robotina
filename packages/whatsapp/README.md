@@ -1,4 +1,4 @@
-# @whatsabi/whatsapp
+# @robotina/whatsapp
 
 An [Effect](https://effect.website) v4 client for WhatsApp Web's multi-device
 protocol. It speaks the same wire protocol as WhatsApp Web (Noise-protected
@@ -19,7 +19,7 @@ import { Effect, Layer, Stream } from 'effect'
 import { NodeCrypto, NodeSocket } from '@effect/platform-node'
 import { PgClient } from '@effect/sql-pg'
 
-import { AuthStore, MessageStore, WhatsAppClient } from '@whatsabi/whatsapp'
+import { AuthStore, MessageStore, WhatsAppClient } from '@robotina/whatsapp'
 
 const program = Effect.gen(function* () {
   const client = yield* WhatsAppClient
@@ -82,7 +82,7 @@ Configuration lives in the `WhatsAppConfig` reference; override pieces with
 
 ## Testing without WhatsApp
 
-`@whatsabi/whatsapp/testing` ships a scripted gateway that speaks the real
+`@robotina/whatsapp/testing` ships a scripted gateway that speaks the real
 wire protocol over an in-memory socket, plus a simulated remote user:
 
 ```ts
@@ -90,7 +90,7 @@ import {
   FakeServer,
   FakePeer,
   layerTestCrypto,
-} from '@whatsabi/whatsapp/testing'
+} from '@robotina/whatsapp/testing'
 ```
 
 `FakeServer.make` runs the Noise responder with its own certificate authority

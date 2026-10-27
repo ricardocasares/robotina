@@ -5,7 +5,7 @@ import { defineMessageUnion } from 'foldkit/message'
 import { defineTaggedUnion } from 'foldkit/schema'
 import { modifyFields } from 'foldkit/struct'
 
-import { Alert, Button, Icon } from '@whatsabi/ui'
+import { Alert, Button, Icon } from '@robotina/ui'
 
 // DOMAIN
 
@@ -93,7 +93,7 @@ const variantsDemo = (h: HtmlBuilder<Message>): Html =>
         {
           icon: Icon.info(''),
           title: ['Your phone is linked'],
-          description: ['Whatsabi stays connected while your phone is online.'],
+          description: ['Robotina stays connected while your phone is online.'],
         },
         h,
       ),

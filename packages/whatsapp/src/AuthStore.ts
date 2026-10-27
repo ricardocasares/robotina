@@ -253,7 +253,7 @@ interface Gate {
 
 /** The locks the current fiber (and the fibers it forked) already holds. */
 const HeldLocks = Context.Reference<ReadonlySet<Semaphore.Semaphore>>(
-  '@whatsabi/whatsapp/AuthStore/HeldLocks',
+  '@robotina/whatsapp/AuthStore/HeldLocks',
   { defaultValue: () => new Set() },
 )
 
@@ -422,7 +422,7 @@ export class AuthStore extends Context.Service<
       body: Effect.Effect<A, E, R>,
     ): Effect.Effect<A, E | AuthStoreError, R>
   }
->()('@whatsabi/whatsapp/AuthStore') {
+>()('@robotina/whatsapp/AuthStore') {
   /** Keeps everything in memory; nothing survives the layer's scope. */
   static readonly layerMemory: Layer.Layer<AuthStore> = Layer.effect(
     AuthStore,

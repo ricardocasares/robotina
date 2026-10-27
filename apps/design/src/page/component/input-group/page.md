@@ -35,7 +35,7 @@ Text on both sides of an address, and a unit after a number. The addons make the
 Pass the addons as `inlineStart` and `inlineEnd`. Everything else is Input's config.
 
 ```ts
-import { InputGroup } from '@whatsabi/ui'
+import { InputGroup } from '@robotina/ui'
 
 InputGroup.view(
   {

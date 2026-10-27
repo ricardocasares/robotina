@@ -39,7 +39,7 @@ A card footer with two buttons whose states follow one Model. Linking runs a Com
 ## Usage
 
 ```ts
-import { Button } from '@whatsabi/ui'
+import { Button } from '@robotina/ui'
 
 const Message = defineMessageUnion({
   ClickedSendReply: {},

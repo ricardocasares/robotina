@@ -346,7 +346,7 @@ export class MessageStore extends Context.Service<
       keys: ReadonlyArray<MessageKey>,
     ): Effect.Effect<void, MessageStoreError>
   }
->()('@whatsabi/whatsapp/MessageStore') {
+>()('@robotina/whatsapp/MessageStore') {
   /** Keeps everything in memory; nothing survives the layer's scope. */
   static readonly layerMemory: Layer.Layer<MessageStore> = Layer.effect(
     MessageStore,

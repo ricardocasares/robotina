@@ -13,7 +13,7 @@ import {
 import { describe, test } from 'vitest'
 
 import { Animation } from '@foldkit/ui'
-import { HoverCard } from '@whatsabi/ui'
+import { HoverCard } from '@robotina/ui'
 
 import { init, update, view } from './contact-hover-card'
 

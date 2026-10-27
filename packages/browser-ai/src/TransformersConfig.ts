@@ -92,7 +92,7 @@ export const defaultConfig: TransformersConfigService = {
  * `TransformersConfig.layer`.
  */
 export const TransformersConfig = Context.Reference<TransformersConfigService>(
-  '@whatsabi/browser-ai/TransformersConfig',
+  '@robotina/browser-ai/TransformersConfig',
   { defaultValue: () => defaultConfig },
 )
 

@@ -5,7 +5,7 @@ import { defineMessageUnion } from 'foldkit/message'
 import { defineTaggedUnion } from 'foldkit/schema'
 import { modifyFields } from 'foldkit/struct'
 
-import { Button, Card, Icon } from '@whatsabi/ui'
+import { Button, Card, Icon } from '@robotina/ui'
 
 // MODEL
 
@@ -206,7 +206,7 @@ const statesDemo = (h: HtmlBuilder<Message>): Html =>
 
 const linkDescription = (status: LinkStatus): string =>
   LinkStatus.match(status, {
-    Idle: () => 'Pair Whatsabi with the phone in your hand.',
+    Idle: () => 'Pair Robotina with the phone in your hand.',
     Linking: () => 'Waiting for WhatsApp to confirm…',
     Linked: () => 'Linked. Replies can now go out from this device.',
   })

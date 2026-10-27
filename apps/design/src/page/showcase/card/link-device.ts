@@ -14,7 +14,7 @@ import { defineMessageUnion } from 'foldkit/message'
 import { defineTaggedUnion } from 'foldkit/schema'
 import { modifyFields } from 'foldkit/struct'
 
-import { Button, Card, Icon, Kbd, Progress } from '@whatsabi/ui'
+import { Button, Card, Icon, Kbd, Progress } from '@robotina/ui'
 
 // DOMAIN
 

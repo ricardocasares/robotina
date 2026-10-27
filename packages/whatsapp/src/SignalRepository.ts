@@ -523,7 +523,7 @@ export class SignalRepository extends Context.Service<
       jids: ReadonlyArray<string>,
     ): Effect.Effect<void, SignalError>
   }
->()('@whatsabi/whatsapp/SignalRepository') {
+>()('@robotina/whatsapp/SignalRepository') {
   static readonly layer: Layer.Layer<
     SignalRepository,
     never,

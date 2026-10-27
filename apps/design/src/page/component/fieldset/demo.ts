@@ -5,7 +5,7 @@ import { defineMessageUnion } from 'foldkit/message'
 import { defineTaggedUnion } from 'foldkit/schema'
 import { modifyFields } from 'foldkit/struct'
 
-import { Button, Card, Fieldset, Input, Select, Textarea } from '@whatsabi/ui'
+import { Button, Card, Fieldset, Input, Select, Textarea } from '@robotina/ui'
 
 // MODEL
 
@@ -53,7 +53,7 @@ export type Model = typeof Model.Type
 
 export const init = (): Model => ({
   displayName: 'Ricardo',
-  about: 'Hey there! I am using Whatsabi.',
+  about: 'Hey there! I am using Robotina.',
   opens: '09:00',
   closes: '18:00',
   language: 'en',

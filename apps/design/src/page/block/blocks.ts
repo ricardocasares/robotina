@@ -2,7 +2,7 @@ import { Array, pipe } from 'effect'
 import { Submodel } from 'foldkit'
 import type { Html, HtmlBuilder } from 'foldkit/html'
 
-import { Button, Typography } from '@whatsabi/ui'
+import { Button, Typography } from '@robotina/ui'
 
 import { blockRouter } from '../../route'
 import { type BlocksEntry, type Message, type Model, blocks } from './registry'

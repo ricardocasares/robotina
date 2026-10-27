@@ -15,7 +15,7 @@ import {
   Select,
   Separator,
   Switch,
-} from '@whatsabi/ui'
+} from '@robotina/ui'
 
 // DOMAIN
 

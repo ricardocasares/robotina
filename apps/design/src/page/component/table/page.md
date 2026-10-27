@@ -28,7 +28,7 @@ Put together, a conversations table pairs an avatar and a name with the last mes
 
 ```ts
 import { Array } from 'effect'
-import { Button, Table } from '@whatsabi/ui'
+import { Button, Table } from '@robotina/ui'
 
 // in a Foldkit view
 Table.view(

@@ -4,7 +4,7 @@ import type { Html, HtmlBuilder } from 'foldkit/html'
 import { defineMessageUnion } from 'foldkit/message'
 import { modifyFields } from 'foldkit/struct'
 
-import { Button, Popover } from '@whatsabi/ui'
+import { Button, Popover } from '@robotina/ui'
 
 // MODEL
 
@@ -221,7 +221,7 @@ const arrowDemo = (model: Model, h: HtmlBuilder<Message>): Html =>
       toContent: () => [
         headerView(
           'Linked devices',
-          'Whatsabi Web on Chrome and your phone are paired.',
+          'Robotina Web on Chrome and your phone are paired.',
           h,
         ),
       ],

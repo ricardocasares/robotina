@@ -1,7 +1,7 @@
 import type { Html, HtmlBuilder } from 'foldkit/html'
 
 /**
- * The Whatsabi mark: a dollop of wasabi, drawn as a soft three-tier swirl
+ * The Robotina mark: a dollop of wasabi, drawn as a soft three-tier swirl
  * that tapers to a curl at the top. One ink (`--brand`), so it sits on any
  * ground; the wordmark beside it is plain type.
  */
@@ -33,7 +33,7 @@ export const wordmark = <Message>(h: HtmlBuilder<Message>): Html =>
       mark('size-5 text-brand', h),
       h.span(
         [h.Class('text-sm font-semibold tracking-tight text-foreground')],
-        ['Whatsabi'],
+        ['Robotina'],
       ),
       h.span(
         [h.Class('hidden text-xs/relaxed text-muted-foreground sm:inline')],

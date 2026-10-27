@@ -4,7 +4,7 @@ import type { Html, HtmlBuilder } from 'foldkit/html'
 import { defineMessageUnion } from 'foldkit/message'
 import { modifyFields } from 'foldkit/struct'
 
-import { Avatar, Button, HoverCard } from '@whatsabi/ui'
+import { Avatar, Button, HoverCard } from '@robotina/ui'
 
 // MODEL
 
@@ -159,10 +159,10 @@ const basicDemo = (model: Model, h: HtmlBuilder<Message>): Html =>
     model,
     BASIC_ID,
     {
-      buttonContent: ['@whatsabi'],
+      buttonContent: ['@robotina'],
       toContent: () => [
         summaryView(
-          'Whatsabi',
+          'Robotina',
           'A WhatsApp client for the browser, built with Effect and Foldkit.',
           h,
         ),
@@ -200,10 +200,10 @@ const animatedDemo = (model: Model, h: HtmlBuilder<Message>): Html =>
     model,
     ANIMATED_ID,
     {
-      buttonContent: ['@whatsabi'],
+      buttonContent: ['@robotina'],
       toContent: () => [
         summaryView(
-          'Whatsabi',
+          'Robotina',
           'Fades and scales in through the data-closed lifecycle.',
           h,
         ),

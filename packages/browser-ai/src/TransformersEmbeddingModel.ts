@@ -39,7 +39,7 @@ export interface ConfigService extends SpecConfig {
  * constructor config at request time. Provide it with `withConfigOverride`.
  */
 export class Config extends Context.Service<Config, ConfigService>()(
-  '@whatsabi/browser-ai/TransformersEmbeddingModel/Config',
+  '@robotina/browser-ai/TransformersEmbeddingModel/Config',
 ) {}
 
 export interface Options {

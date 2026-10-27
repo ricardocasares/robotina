@@ -2,7 +2,7 @@
 
 A short message that appears in a corner of the screen, stays a few seconds and leaves by itself: "message sent", "chat archived", "model downloaded". Every toast has its own timer and its own enter and leave animation, and the timer pauses while the pointer is over it. Reach for it for feedback on something the reader just did. For a message that must stay until it is dealt with, use an [Alert](/components/alert), or a sticky toast.
 
-Toast is a Foldkit Submodel parameterised on a payload Schema you provide, so the Model, Messages and update are Foldkit's own. `Toast.make` in `@whatsabi/ui` binds it to your payload and replaces the view with the Mira surface.
+Toast is a Foldkit Submodel parameterised on a payload Schema you provide, so the Model, Messages and update are Foldkit's own. `Toast.make` in `@robotina/ui` binds it to your payload and replaces the view with the Mira surface.
 
 ## Examples
 
@@ -37,7 +37,7 @@ The composed example is a send button. A successful send shows a Success toast; 
 Bind the Toast to your payload once, at module scope, and keep its Model in yours. Fold `Toast.update` for the Messages the stack sends, and `Toast.show` and friends wherever you want a toast. Render the stack with `h.submodel`, mapping each entry to content.
 
 ```ts
-import { Toast as ToastKit } from '@whatsabi/ui'
+import { Toast as ToastKit } from '@robotina/ui'
 
 const Payload = Schema.Struct({
   title: Schema.String,

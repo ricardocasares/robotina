@@ -27,7 +27,7 @@ The composed example is the inbox before and after the first chat. The Model hol
 Branch on the Model to choose between the empty state and the content. Put the one action that gets the reader out of the empty state in `Empty.content`.
 
 ```ts
-import { Button, Empty, Icon } from '@whatsabi/ui'
+import { Button, Empty, Icon } from '@robotina/ui'
 
 Empty.view(
   {

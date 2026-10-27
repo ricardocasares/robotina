@@ -4,7 +4,7 @@ import type { Html, HtmlBuilder } from 'foldkit/html'
 import { defineMessageUnion } from 'foldkit/message'
 import { modifyFields } from 'foldkit/struct'
 
-import { Button, Card, Meter } from '@whatsabi/ui'
+import { Button, Card, Meter } from '@robotina/ui'
 
 // DOMAIN
 
@@ -158,7 +158,7 @@ export const view = Submodel.defineView<Model, Message>((model, h) =>
             children: [
               Card.title({ children: ['Usage'] }, h),
               Card.description(
-                { children: ['What Whatsabi keeps on this device.'] },
+                { children: ['What Robotina keeps on this device.'] },
                 h,
               ),
             ],

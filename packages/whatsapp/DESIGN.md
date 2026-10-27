@@ -1,6 +1,6 @@
 # Design
 
-`@whatsabi/whatsapp` connects to WhatsApp Web's multi-device gateway over a
+`@robotina/whatsapp` connects to WhatsApp Web's multi-device gateway over a
 WebSocket, speaks the Noise-protected binary XMPP dialect ("WABinary"), and
 exchanges Signal-encrypted protobuf messages with other devices. Everything is
 Effect: services are `Context.Service` classes, storage and transport are
@@ -234,7 +234,7 @@ export class AuthStore extends Context.Service<AuthStore, {
   setKeys(data: Partial<{ [K in KeyKind]: Record<string, KeyValue<K> | null> }>): Effect<void, AuthStoreError>  // null deletes
   readonly clear: Effect<void, AuthStoreError>
   transaction<A, E, R>(key: string, body: Effect<A, E, R>): Effect<A, E | AuthStoreError, R>  // serialises concurrent access per key (Semaphore keyed by `key`); nested calls with the same key run inline
-}>()('@whatsabi/whatsapp/AuthStore') {
+}>()('@robotina/whatsapp/AuthStore') {
   static readonly layerMemory: Layer<AuthStore>
   static readonly layerSql: Layer<AuthStore, AuthStoreError, SqlClient.SqlClient>  // creates tables if missing
 }
@@ -251,7 +251,7 @@ export class MessageStore extends Context.Service<MessageStore, {
   list(chatJid: string, options?: { limit?: number; before?: number }): Effect<ReadonlyArray<StoredMessage>, MessageStoreError>  // newest first
   updateStatus(key: MessageKey, status: number): Effect<void, MessageStoreError>
   delete(keys: ReadonlyArray<MessageKey>): Effect<void, MessageStoreError>
-}>()('@whatsabi/whatsapp/MessageStore') {
+}>()('@robotina/whatsapp/MessageStore') {
   static readonly layerMemory: Layer<MessageStore>
   static readonly layerSql: Layer<MessageStore, MessageStoreError, SqlClient.SqlClient>
 }
@@ -355,7 +355,7 @@ export class SignalRepository extends Context.Service<
     hasSession(jid: string): Effect<boolean, SignalError>
     deleteSessions(jids: ReadonlyArray<string>): Effect<void, SignalError>
   }
->()('@whatsabi/whatsapp/SignalRepository') {
+>()('@robotina/whatsapp/SignalRepository') {
   static readonly layer: Layer<
     SignalRepository,
     never,
@@ -385,7 +385,7 @@ export class Connection extends Context.Service<Connection, {
   readonly generateMessageTag: Effect<string>       // `${prefix}${epoch++}` prefix `${u16}.${u16}-`
   readonly serverTimeOffsetMs: Effect<number>
   readonly close: Effect<void>
-}>()('@whatsabi/whatsapp/Connection') {
+}>()('@robotina/whatsapp/Connection') {
   static readonly layer: Layer<Connection, ConnectionError, Socket.WebSocketConstructor | AuthStore | Crypto.Crypto>  // scoped: dials, handshakes, forks the read loop and keep-alive; the layer scope owns the connection
   static readonly layerFromSocket: (socket: Socket.Socket) => Layer<...>  // used by tests with MemorySocket
 }
@@ -446,7 +446,7 @@ export class WhatsAppClient extends Context.Service<
     requestPairingCode(phoneNumber: string): Effect<string, ConnectionError>
     readonly logout: Effect<void, ConnectionError>
   }
->()('@whatsabi/whatsapp/WhatsAppClient') {
+>()('@robotina/whatsapp/WhatsAppClient') {
   static readonly layer: Layer<
     WhatsAppClient,
     ConnectionError,

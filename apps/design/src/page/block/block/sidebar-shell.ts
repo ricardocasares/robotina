@@ -4,7 +4,7 @@ import type { Html, HtmlBuilder } from 'foldkit/html'
 import { defineMessageUnion } from 'foldkit/message'
 import { modifyFields } from 'foldkit/struct'
 
-import { Card, Skeleton, Typography } from '@whatsabi/ui'
+import { Card, Skeleton, Typography } from '@robotina/ui'
 
 import type { BlockEntry } from '../../../catalogue'
 import * as Sidebar from './sidebar'

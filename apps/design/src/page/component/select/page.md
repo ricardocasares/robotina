@@ -35,7 +35,7 @@ Two selects in a card. The description under the model changes with the choice, 
 Keep the value in your Model and handle `onChange` with a Message that says what was chosen. The options are ordinary elements; `Select.option` adds the `Canvas` colours Mira gives them so the open list follows the system theme.
 
 ```ts
-import { Select } from '@whatsabi/ui'
+import { Select } from '@robotina/ui'
 
 const Message = defineMessageUnion({
   SelectedModel: { value: Schema.String },
