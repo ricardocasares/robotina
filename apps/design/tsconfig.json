@@ -1,0 +1,7 @@
+{
+  "extends": "@whatsabi/tsconfig/base.json",
+  "compilerOptions": {
+    "types": ["vite/client", "@foldkit/markdown/content"]
+  },
+  "include": ["src/**/*"]
+}
