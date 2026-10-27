@@ -29,15 +29,15 @@ Use scoped commit messages:
 
 The scope names the area the commit touches and always comes first. Pick it from the paths changed:
 
-| Scope          | Covers                                                                              |
-| -------------- | ----------------------------------------------------------------------------------- |
-| `web`          | `apps/web` (go narrower when it fits: `web/auth`, `web/chat`)                       |
-| `tsconfig`     | `packages/tsconfig`; new workspaces use their directory name the same way           |
-| `whatsapp`     | `packages/whatsapp` (go narrower when it fits: `whatsapp/signal`, `whatsapp/noise`) |
-| `repos/<name>` | the `.repos/<name>` subtree and its pin (`repos/effect`); `repos` for `.repos` docs |
-| `build`        | root tooling: `turbo.json`, root `package.json`, `bun.lock`, `.oxfmtrc.json`        |
-| `agents`       | agent instructions: `AGENTS.md` files outside `.repos`                              |
-| `treewide`     | changes that cut across the whole tree                                              |
+| Scope          | Covers                                                                                                 |
+| -------------- | ------------------------------------------------------------------------------------------------------ |
+| `web`          | `apps/web` (go narrower when it fits: `web/auth`, `web/chat`)                                          |
+| `tsconfig`     | `packages/tsconfig`; new workspaces use their directory name the same way                              |
+| `whatsapp`     | `packages/whatsapp` (go narrower when it fits: `whatsapp/signal`, `whatsapp/noise`)                    |
+| `repos/<name>` | the `.repos/<name>` subtree and its pin (`repos/effect`); `repos` for `.repos` docs                    |
+| `build`        | root tooling: `turbo.json`, root `package.json`, `bun.lock`, `.oxfmtrc.json`, CI (`.github/workflows`) |
+| `agents`       | agent instructions: `AGENTS.md` files outside `.repos`                                                 |
+| `treewide`     | changes that cut across the whole tree                                                                 |
 
 - A commit that spans areas uses the narrowest scope covering all of them, or lists two with a comma (`web, tsconfig: ...`). If neither fits, use `treewide`.
 - Write the description in lowercase and the imperative mood (`add`, `fix`, `bump`), with no trailing period. Keep the subject line within 72 characters.
