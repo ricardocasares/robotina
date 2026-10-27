@@ -49,11 +49,8 @@ jobs:
       - name: Format
         run: bun run format:check
 
-      - name: Typecheck
-        run: bun run typecheck
-
-      - name: Lint
-        run: bun run lint
-
-      - name: Test
-        run: bun run test
+      # One Turborepo run schedules every task together, so typecheck and
+      # lint overlap the tests. --continue keeps the other tasks running
+      # after a failure, so one run reports every failing task.
+      - name: Typecheck, lint and test
+        run: bunx turbo run typecheck lint test --continue
