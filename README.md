@@ -8,6 +8,8 @@ A Bun + Turborepo monorepo.
 | `packages/tsconfig`   | Shared TypeScript config                                         |
 | `packages/whatsapp`   | Effect WhatsApp Web client (browser, Node, Bun)                  |
 | `packages/browser-ai` | Effect AI provider for in-browser LLMs (Transformers.js, WebGPU) |
+| `packages/ui`         | Design system: Foldkit UI in the shadcn Mira style               |
+| `apps/design`         | Design-system site: showcase, component pages, blocks            |
 
 ## Getting Started
 
