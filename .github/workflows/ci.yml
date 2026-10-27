@@ -20,14 +20,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # Bun comes from `packageManager` in package.json.
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: package.json
 
-      # The tool launchers (vitest, tsc, turbo, oxlint, oxfmt) start with
-      # `#!/usr/bin/env node`. Pointing `node` at Bun runs them, and the
-      # tests, on Bun, so the job does not need a Node install.
       - name: Run Node tools on Bun
         run: |
           mkdir -p "$RUNNER_TEMP/bun-as-node"
@@ -37,18 +33,11 @@ jobs:
       - name: Install
         run: bun install --frozen-lockfile
 
-      # Turborepo replays typecheck, lint and test results for workspaces
-      # whose inputs did not change. Each run saves under its own commit and
-      # restores the most recent cache.
       - uses: actions/cache@v6
         with:
           path: .turbo/cache
           key: turbo-${{ runner.os }}-${{ github.sha }}
           restore-keys: turbo-${{ runner.os }}-
 
-      # One Turborepo run schedules every task together, the root format
-      # check included, and replays the ones whose inputs did not change.
-      # --continue keeps the other tasks running after a failure, so one run
-      # reports every failing task.
       - name: Format, typecheck, lint and test
         run: bunx turbo run format:check typecheck lint test --continue
