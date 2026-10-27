@@ -44,5 +44,14 @@ The scope names the area the commit touches and always comes first. Pick it from
 - The body explains why the change was made, not what changed; the diff already shows that. Wrap it at 72 columns.
 - Put references in trailers (`Refs: #12`, `Co-authored-by: ...`), not in the subject.
 - Mark breaking changes with a `BREAKING CHANGE:` trailer that describes the migration.
-- Special commits keep Git's own message: `git subtree` merges and squashes, merges, and reverts (`Revert "<original subject>"`).
+- Special commits keep Git's own message: `git subtree` merges and squashes, and reverts (`Revert "<original subject>"`).
 - Don't generate changelogs from the commit log.
+
+## Linear History
+
+History on `main` is linear: never create merge commits.
+
+- Update a branch with `git rebase main` (or `git pull --rebase`), never `git merge`.
+- Land a branch on `main` by fast-forward (`git merge --ff-only`) or GitHub's "Rebase and merge". The repository only allows rebase merging; merge commits would hide the history, and squash merges would collapse the scoped commits into one.
+- Before landing, rebase onto the current `main` and run `bun run typecheck`, `bun run test` and `bun run lint` on the result.
+- The only merge commits allowed are the ones `git subtree add` and `git subtree pull` create for `.repos`: re-pinning finds the last upstream through them (see [`.repos/AGENTS.md`](./.repos/AGENTS.md)). Never rebase across or rewrite them.
