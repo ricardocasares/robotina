@@ -27,12 +27,19 @@ No workspace installs the `baileys` npm package yet. The subtree is pinned to np
 Run from the repo root after upgrading the matching package:
 
 ```sh
-git subtree pull --prefix=.repos/foldkit https://github.com/foldkit/foldkit.git "foldkit@$(node -p "require('./apps/web/node_modules/foldkit/package.json').version")" --squash
-git subtree pull --prefix=.repos/effect https://github.com/Effect-TS/effect.git "effect@$(node -p "require('./apps/web/node_modules/effect/package.json').version")" --squash
-git subtree pull --prefix=.repos/baileys https://github.com/WhiskeySockets/Baileys.git "v<installed baileys version>" --squash
+tag="foldkit@$(node -p "require('./apps/web/node_modules/foldkit/package.json').version")"
+git subtree pull --prefix=.repos/foldkit https://github.com/foldkit/foldkit.git "$tag" --squash -m "repos/foldkit: pin to $tag"
+
+tag="effect@$(node -p "require('./apps/web/node_modules/effect/package.json').version")"
+git subtree pull --prefix=.repos/effect https://github.com/Effect-TS/effect.git "$tag" --squash -m "repos/effect: pin to $tag"
+
+tag="v<installed baileys version>"
+git subtree pull --prefix=.repos/baileys https://github.com/WhiskeySockets/Baileys.git "$tag" --squash -m "repos/baileys: pin to $tag"
 ```
 
 Baileys tags are `v` + the npm version (`v7.0.0-rc14`). Effect and Foldkit tags are `<package>@<version>`.
+
+Always pass `-m`: it gives the merge commit a scoped message (`repos/<name>: pin to <tag>`) instead of Git's `Merge commit '…'`. A new subtree is added the same way, with `git subtree add … --squash -m "repos/<name>: add <tag> as a subtree"`. The squash commit `git subtree` creates next to the merge keeps its own message: its `git-subtree-dir`/`git-subtree-split` lines are how the next pull finds the last pin.
 
 After the next steps, update the table above:
 
