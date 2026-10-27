@@ -1,0 +1,34 @@
+{
+  "name": "browser-ai",
+  "private": true,
+  "scripts": {
+    "build": "turbo run build",
+    "build:ci": "turbo run build:test",
+    "dev": "turbo run dev",
+    "lint": "turbo run lint",
+    "format": "prettier --write \"**/*.{ts,tsx,md}\"",
+    "format:check": "prettier --check \"**/*.{ts,tsx,md}\"",
+    "check-types": "turbo run check-types",
+    "test": "turbo run test",
+    "test:ci": "turbo run test:run",
+    "changeset": "changeset",
+    "ci:version": "changeset version",
+    "ci:release": "turbo clean && turbo build && changeset publish"
+  },
+  "devDependencies": {
+    "@changesets/cli": "^2.29.5",
+    "prettier": "^3.6.2",
+    "turbo": "^2.9.14",
+    "typescript": "5.8.3"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "packageManager": "npm@10.7.0",
+  "workspaces": [
+    "docs",
+    "examples/*",
+    "packages/*",
+    "packages/*/*"
+  ]
+}
