@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   check:
-    name: Format, typecheck, lint and test
+    name: Checks
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
