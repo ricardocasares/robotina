@@ -21,7 +21,12 @@
     "test": {
       "dependsOn": ["^build"]
     },
-    "lint": {},
+    "lint": {
+      "dependsOn": ["//#lint:patch"]
+    },
+    "//#lint:patch": {
+      "cache": false
+    },
     "//#format:check": {
       "inputs": ["$TURBO_DEFAULT$", "!.repos/**"]
     }

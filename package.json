@@ -14,6 +14,7 @@
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
     "lint": "turbo run lint",
+    "lint:patch": "bun run --cwd apps/web effect-tsgo patch --no-typescript --oxlint",
     "format": "oxfmt --disable-nested-config",
     "format:check": "oxfmt --check --disable-nested-config"
   },
