@@ -15,10 +15,10 @@ permissions:
 jobs:
   check:
     name: Format, typecheck, lint and test
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       # Bun comes from `packageManager` in package.json.
       - uses: oven-sh/setup-bun@v2
@@ -40,7 +40,7 @@ jobs:
       # Turborepo replays typecheck, lint and test results for workspaces
       # whose inputs did not change. Each run saves under its own commit and
       # restores the most recent cache.
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: .turbo/cache
           key: turbo-${{ runner.os }}-${{ github.sha }}
