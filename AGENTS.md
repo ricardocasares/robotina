@@ -6,6 +6,8 @@ This is a Bun workspaces monorepo orchestrated by Turborepo.
 - `packages/tsconfig`: shared TypeScript config (`@whatsabi/tsconfig/base.json`), extended by each workspace's `tsconfig.json`.
 - `packages/whatsapp`: the Effect WhatsApp client library. Read [`packages/whatsapp/AGENTS.md`](./packages/whatsapp/AGENTS.md) and [`packages/whatsapp/DESIGN.md`](./packages/whatsapp/DESIGN.md) before touching it.
 - `packages/browser-ai`: the Effect AI provider for in-browser models (Transformers.js). Read [`packages/browser-ai/AGENTS.md`](./packages/browser-ai/AGENTS.md) and [`packages/browser-ai/DESIGN.md`](./packages/browser-ai/DESIGN.md) before touching it.
+- `packages/ui`: the design system, Foldkit UI components styled as Tailwind class strings in the shadcn Mira style. Read [`packages/ui/AGENTS.md`](./packages/ui/AGENTS.md) before touching it.
+- `apps/design`: the design-system site (showcase, component pages, blocks), a Foldkit app over `packages/ui`. Read [`apps/design/AGENTS.md`](./apps/design/AGENTS.md) before touching it.
 - `.repos`: vendored upstream sources (Foldkit, Effect v4, Baileys, Transformers.js, browser-ai) as git subtrees. They're read-only references and must never be imported. Read [`.repos/AGENTS.md`](./.repos/AGENTS.md) before using them.
 
 ## Conventions
@@ -36,6 +38,8 @@ The scope names the area the commit touches and always comes first. Pick it from
 | `tsconfig`     | `packages/tsconfig`; new workspaces use their directory name the same way                              |
 | `whatsapp`     | `packages/whatsapp` (go narrower when it fits: `whatsapp/signal`, `whatsapp/noise`)                    |
 | `browser-ai`   | `packages/browser-ai` (go narrower when it fits: `browser-ai/engine`, `browser-ai/worker`)             |
+| `ui`           | `packages/ui` (go narrower when it fits: `ui/button`, `ui/theme`)                                      |
+| `design`       | `apps/design` (go narrower when it fits: `design/showcase`, `design/blocks`)                           |
 | `repos/<name>` | the `.repos/<name>` subtree and its pin (`repos/effect`); `repos` for `.repos` docs                    |
 | `build`        | root tooling: `turbo.json`, root `package.json`, `bun.lock`, `.oxfmtrc.json`, CI (`.github/workflows`) |
 | `agents`       | agent instructions: `AGENTS.md` files outside `.repos`                                                 |
