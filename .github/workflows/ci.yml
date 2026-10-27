@@ -46,11 +46,9 @@ jobs:
           key: turbo-${{ runner.os }}-${{ github.sha }}
           restore-keys: turbo-${{ runner.os }}-
 
-      - name: Format
-        run: bun run format:check
-
-      # One Turborepo run schedules every task together, so typecheck and
-      # lint overlap the tests. --continue keeps the other tasks running
-      # after a failure, so one run reports every failing task.
-      - name: Typecheck, lint and test
-        run: bunx turbo run typecheck lint test --continue
+      # One Turborepo run schedules every task together, the root format
+      # check included, and replays the ones whose inputs did not change.
+      # --continue keeps the other tasks running after a failure, so one run
+      # reports every failing task.
+      - name: Format, typecheck, lint and test
+        run: bunx turbo run format:check typecheck lint test --continue
