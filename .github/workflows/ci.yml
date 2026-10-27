@@ -47,7 +47,7 @@ jobs:
           restore-keys: turbo-${{ runner.os }}-
 
       - name: Format
-        run: bunx oxfmt --check
+        run: bun run format:check
 
       - name: Typecheck
         run: bun run typecheck
