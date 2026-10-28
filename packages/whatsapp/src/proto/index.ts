@@ -1,5 +1,6 @@
 export * from './Adv'
 export * from './ClientPayload'
 export * from './Handshake'
+export * from './HistorySync'
 export * from './Message'
 export * from './Signal'
