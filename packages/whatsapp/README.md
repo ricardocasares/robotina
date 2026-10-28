@@ -16,6 +16,7 @@ and interoperability tests.
 
 ```ts
 import { Effect, Layer, Stream } from 'effect'
+import { FetchHttpClient } from 'effect/http'
 import { NodeCrypto, NodeSocket } from '@effect/platform-node'
 import { PgClient } from '@effect/sql-pg'
 
@@ -43,6 +44,7 @@ const live = WhatsAppClient.layerWebSocket.pipe(
   Layer.provide(MessageStore.layerSql),
   Layer.provide(PgClient.layer({ url: '...' })),
   Layer.provide(NodeSocket.layerWebSocketConstructor),
+  Layer.provide(FetchHttpClient.layer), // the media CDN
   Layer.provide(NodeCrypto.layer),
 )
 
@@ -69,13 +71,14 @@ const runUntilLoggedOut = program.pipe(
 
 ## Layers
 
-| Service            | Provided by                                             | Needs                                              |
-| ------------------ | ------------------------------------------------------- | -------------------------------------------------- |
-| `WhatsAppClient`   | `WhatsAppClient.layer`, `WhatsAppClient.layerWebSocket` | `Connection`, `SignalRepository`, stores, `Crypto` |
-| `Connection`       | `Connection.layer`, `Connection.layerWebSocket`         | `Socket.Socket` or `Socket.WebSocketConstructor`   |
-| `SignalRepository` | `SignalRepository.layer`                                | `AuthStore`, `Crypto.Crypto`                       |
-| `AuthStore`        | `AuthStore.layerMemory`, `AuthStore.layerSql`           | `SqlClient.SqlClient` for the SQL layer            |
-| `MessageStore`     | `MessageStore.layerMemory`, `MessageStore.layerSql`     | `SqlClient.SqlClient` for the SQL layer            |
+| Service            | Provided by                                             | Needs                                                       |
+| ------------------ | ------------------------------------------------------- | ----------------------------------------------------------- |
+| `WhatsAppClient`   | `WhatsAppClient.layer`, `WhatsAppClient.layerWebSocket` | `Connection`, `SignalRepository`, `Media`, stores, `Crypto` |
+| `Connection`       | `Connection.layer`, `Connection.layerWebSocket`         | `Socket.Socket` or `Socket.WebSocketConstructor`            |
+| `Media`            | `Media.layer`                                           | `Connection`, `HttpClient.HttpClient`, `Crypto`             |
+| `SignalRepository` | `SignalRepository.layer`                                | `AuthStore`, `Crypto.Crypto`                                |
+| `AuthStore`        | `AuthStore.layerMemory`, `AuthStore.layerSql`           | `SqlClient.SqlClient` for the SQL layer                     |
+| `MessageStore`     | `MessageStore.layerMemory`, `MessageStore.layerSql`     | `SqlClient.SqlClient` for the SQL layer                     |
 
 Configuration lives in the `WhatsAppConfig` reference; override pieces with
 `withConfig({ ... })`.
@@ -98,8 +101,9 @@ import {
 decodes every stanza the client sends, answers the routine IQs, and offers
 `pairDevice`, `completePairing`, `loginSuccess`, `streamError` and friends.
 `FakePeer` holds a real Signal identity so tests can exchange encrypted
-messages in both directions. The package's own end-to-end tests are written
-this way.
+messages in both directions, and `FakeMediaServer` is an in-memory media CDN
+served as an `HttpClient` layer, so media uploads and downloads run without
+the network too. The package's own end-to-end tests are written this way.
 
 ## Layout
 
@@ -108,6 +112,8 @@ this way.
 | `Jid`, `BinaryNode`, `BinaryCodec`       | JIDs and the token-compressed binary XML the gateway speaks        |
 | `Protobuf`, `Proto`                      | Minimal protobuf wire codec and the WhatsApp message definitions   |
 | `Crypto`                                 | X25519, XEdDSA, AES, HMAC, HKDF, PBKDF2 on `@noble/*`              |
+| `MediaCrypto`, `Media`                   | Media encryption, the media CDN (upload, download, re-upload)      |
+| `HistorySync`                            | History-sync chunks: download, inflate, decode, process            |
 | `Noise`, `FrameCodec`                    | Noise XX handshake, transport encryption and frame framing         |
 | `SignalSession`, `SenderKey`             | Pure Signal protocol state transitions (1:1 and group)             |
 | `SignalRepository`                       | Signal on top of the auth store, with per-address locking          |
@@ -123,8 +129,14 @@ See [`DESIGN.md`](./DESIGN.md) for the module contracts and protocol notes and
 ## Scope
 
 Text messages, reactions, receipts, QR and pairing-code login, groups via
-sender keys, and persistence are implemented and tested end to end against the
-simulated gateway. Media upload/download, app-state sync, history sync,
-newsletters, calls and business features are not implemented yet. The client
-has not been run against WhatsApp's production servers; the protocol details
-follow Baileys and whatsmeow, which have.
+sender keys, media (images, video, audio, documents and stickers in both
+directions, including re-upload requests for expired media), history sync
+(the chunks the phone sends after linking, and on-demand requests for older
+messages) and persistence are implemented and tested end to end against the
+simulated gateway. App-state sync, newsletters, calls and business features
+are not implemented yet. The library does no media processing: thumbnails,
+dimensions, durations and waveforms are the caller's to supply. In a browser
+the media CDN needs an `HttpClient` that goes through a proxy, because `fetch`
+cannot set the `Origin` header the CDN expects. The client has not been run
+against WhatsApp's production servers; the protocol details follow Baileys and
+whatsmeow, which have.

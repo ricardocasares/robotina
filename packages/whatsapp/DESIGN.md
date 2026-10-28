@@ -9,11 +9,12 @@ layers the consumer picks, state lives in `Ref`s, and events are `Stream`s.
 The consumer wires it like this:
 
 ```ts
-const client = WhatsAppClient.layer.pipe(
+const client = WhatsAppClient.layerWebSocket.pipe(
   Layer.provide(AuthStore.layerSql),        // or AuthStore.layerMemory
   Layer.provide(MessageStore.layerSql),     // or MessageStore.layerMemory
   Layer.provide(PgClient.layer({ ... })),   // any effect/sql SqlClient
   Layer.provide(NodeSocket.layerWebSocketConstructor), // or Bun/Browser
+  Layer.provide(FetchHttpClient.layer),     // effect/http, for the media CDN
   Layer.provide(NodeCrypto.layer),          // or Bun/Browser Crypto
 )
 ```
@@ -23,17 +24,20 @@ const client = WhatsAppClient.layer.pipe(
 Phases are the order modules can be built; modules in the same phase have no
 dependency on each other and are developed in parallel.
 
-| Phase | Module            | File(s)                                                                   | Depends on                      |
-| ----- | ----------------- | ------------------------------------------------------------------------- | ------------------------------- |
-| 1     | JIDs              | `Jid.ts`                                                                  | –                               |
-| 1     | Binary nodes      | `BinaryNode.ts`, `BinaryCodec.ts`, `internal/binaryTokens.ts`             | `Jid`                           |
-| 1     | Protobuf          | `Protobuf.ts`, `proto/*.ts`                                               | –                               |
-| 1     | Crypto primitives | `Crypto.ts`                                                               | `Types`                         |
-| 1     | Stores            | `AuthStore.ts`, `MessageStore.ts`, `AuthCreds.ts`, `internal/sqlStore.ts` | `Types`                         |
-| 2     | Noise             | `Noise.ts`                                                                | `Crypto`, `proto`, `FrameCodec` |
-| 2     | Signal            | `SignalSession.ts`, `SenderKey.ts`, `SignalRepository.ts`                 | `Crypto`, `proto`, `AuthStore`  |
-| 3     | Connection        | `Connection.ts`, `Pairing.ts`, `PreKeys.ts`, `testing/FakeServer.ts`      | phases 1–2                      |
-| 4     | Messaging         | `Messages.ts`, `WhatsAppClient.ts`, `Events.ts`                           | phase 3                         |
+| Phase | Module            | File(s)                                                                   | Depends on                           |
+| ----- | ----------------- | ------------------------------------------------------------------------- | ------------------------------------ |
+| 1     | JIDs              | `Jid.ts`                                                                  | –                                    |
+| 1     | Binary nodes      | `BinaryNode.ts`, `BinaryCodec.ts`, `internal/binaryTokens.ts`             | `Jid`                                |
+| 1     | Protobuf          | `Protobuf.ts`, `proto/*.ts`                                               | –                                    |
+| 1     | Crypto primitives | `Crypto.ts`                                                               | `Types`                              |
+| 1     | Media crypto      | `MediaCrypto.ts`                                                          | `Crypto`                             |
+| 1     | Stores            | `AuthStore.ts`, `MessageStore.ts`, `AuthCreds.ts`, `internal/sqlStore.ts` | `Types`                              |
+| 2     | Noise             | `Noise.ts`                                                                | `Crypto`, `proto`, `FrameCodec`      |
+| 2     | Signal            | `SignalSession.ts`, `SenderKey.ts`, `SignalRepository.ts`                 | `Crypto`, `proto`, `AuthStore`       |
+| 3     | Connection        | `Connection.ts`, `Pairing.ts`, `PreKeys.ts`, `testing/FakeServer.ts`      | phases 1–2                           |
+| 4     | Media             | `Media.ts`, `testing/FakeMediaServer.ts`                                  | `Connection`, `MediaCrypto`, `proto` |
+| 4     | History sync      | `HistorySync.ts`, `proto/HistorySync.ts`                                  | `Messages`, `MessageStore`, `proto`  |
+| 4     | Messaging         | `Messages.ts`, `WhatsAppClient.ts`, `Events.ts`                           | phase 3, `Media`, `HistorySync`      |
 
 Already written and shared by every phase: `Types.ts` (`Bytes`, `KeyPair`,
 `SignedKeyPair`), `Config.ts` (`WhatsAppConfig` reference, `withConfig`,
@@ -192,7 +196,8 @@ numbers are the contract; keep the WhatsApp names):
 - `proto/ClientPayload.ts`: `ClientPayload` with the fields Baileys sets (`username`, `passive`, `userAgent`, `webInfo`, `pushName`, `connectType`, `connectReason`, `device`, `devicePairingData`, `pull`, `lidDbMigrated`), `UserAgent` (+`AppVersion`, `Platform`, `ReleaseChannel`), `WebInfo` (+`WebSubPlatform`), `DevicePairingRegistrationData`, `DeviceProps` (+`AppVersion`, `PlatformType`, `HistorySyncConfig`).
 - `proto/Adv.ts`: `ADVSignedDeviceIdentityHMAC`, `ADVSignedDeviceIdentity`, `ADVDeviceIdentity`, `ADVEncryptionType`.
 - `proto/Signal.ts`: `WhisperMessage { ephemeralKey=1 bytes, counter=2 uint32, previousCounter=3 uint32, ciphertext=4 bytes }`, `PreKeyWhisperMessage { registrationId=5 uint32, preKeyId=1 uint32, signedPreKeyId=6 uint32, baseKey=2 bytes, identityKey=3 bytes, message=4 bytes }`, `SenderKeyDistributionMessage { id=1, iteration=2, chainKey=3, signingKey=4 }`, `SenderKeyMessage { id=1, iteration=2, ciphertext=3 }`.
-- `proto/Message.ts`: `Message` with `conversation` (1), `senderKeyDistributionMessage` (2), `extendedTextMessage` (6), `protocolMessage` (12), `deviceSentMessage` (31), `messageContextInfo` (35), `reactionMessage` (46), `editedMessage` (58, as `FutureProofMessage { message=1 }`), `ephemeralMessage` (40), `viewOnceMessage` (37). Sub-messages: `ExtendedTextMessage` (text, matchedText, description, title, contextInfo), `ContextInfo` (stanzaId=1, participant=2, quotedMessage=3, remoteJid=4, mentionedJid=15 repeated, expiration=25), `ProtocolMessage` (key=1, type=2, ephemeralExpiration=4, editedMessage=14, timestampMs=15), `DeviceSentMessage` (destinationJid=1, message=2, phash=3), `MessageContextInfo` (deviceListMetadata=1, deviceListMetadataVersion=2, messageSecret=3, paddingBytes=4), `DeviceListMetadata` (senderKeyHash=1, senderTimestamp=2, recipientKeyHash=8, recipientTimestamp=9), `ReactionMessage` (key=1, text=2, groupingKey=3, senderTimestampMs=4), `MessageKey` (remoteJid=1, fromMe=2, id=3, participant=4), `WebMessageInfo` (key=1, message=2, messageTimestamp=3, status=4, participant=5, pushName=19, messageStubType=24, messageStubParameters=26 repeated) and its `Status`/`StubType` enums (only the values used).
+- `proto/Message.ts`: `Message` with `conversation` (1), `senderKeyDistributionMessage` (2), `imageMessage` (3), `extendedTextMessage` (6), `documentMessage` (7), `audioMessage` (8), `videoMessage` (9), `protocolMessage` (12), `stickerMessage` (26), `deviceSentMessage` (31), `messageContextInfo` (35), `reactionMessage` (46), `editedMessage` (58, as `FutureProofMessage { message=1 }`), `ephemeralMessage` (40), `viewOnceMessage` (37), `ptvMessage` (66, a `VideoMessage`). Sub-messages: `ExtendedTextMessage` (text, matchedText, description, title, contextInfo), `ContextInfo` (stanzaId=1, participant=2, quotedMessage=3, remoteJid=4, mentionedJid=15 repeated, expiration=25), `ProtocolMessage` (key=1, type=2, ephemeralExpiration=4, historySyncNotification=6, editedMessage=14, timestampMs=15, peerDataOperationRequestMessage=16, peerDataOperationRequestResponseMessage=17), `DeviceSentMessage` (destinationJid=1, message=2, phash=3), `MessageContextInfo` (deviceListMetadata=1, deviceListMetadataVersion=2, messageSecret=3, paddingBytes=4), `DeviceListMetadata` (senderKeyHash=1, senderTimestamp=2, recipientKeyHash=8, recipientTimestamp=9), `ReactionMessage` (key=1, text=2, groupingKey=3, senderTimestampMs=4), `MessageKey` (remoteJid=1, fromMe=2, id=3, participant=4), `WebMessageInfo` (key=1, message=2, messageTimestamp=3, status=4, participant=5, messageC2STimestamp=6, pushName=19, messageStubType=24, messageStubParameters=26 repeated, verifiedBizName=37, userReceipt=40 repeated) and its `Status`/`StubType` enums (only the values used). Media: `ImageMessage`, `VideoMessage`, `AudioMessage`, `DocumentMessage`, `StickerMessage` with the CDN reference fields (`url`, `directPath`, `mediaKey`, `fileSha256`, `fileEncSha256`, `fileLength`, `mediaKeyTimestamp`, `mimetype`) and the per-kind extras (`caption`, `width`/`height`, `seconds`, `ptt`, `gifPlayback`, `fileName`, `jpegThumbnail`, `viewOnce`, ...). History and peer data: `HistorySyncNotification`, `HistorySyncType`, `PeerDataOperationRequestMessage` (+ `HistorySyncOnDemandRequest`, `PlaceholderMessageResendRequest`, `PeerDataOperationRequestType`), `PeerDataOperationRequestResponseMessage` (+ `PeerDataOperationResult`, `PlaceholderMessageResendResponse`), `UserReceipt`. Media retry: `MediaRetryNotification` (+ `MediaRetryResultType`), `ServerErrorReceipt`.
+- `proto/HistorySync.ts`: the history-sync chunk, `HistorySync` (syncType=1, conversations=2, statusV3Messages=3, chunkOrder=5, progress=6, pushnames=7, pastParticipants=12, phoneNumberToLidMappings=15), `Conversation` (the fields the processing reads: id, messages, name, displayName, unreadCount, archived, pinned, muteEndTime, ephemeral settings, conversationTimestamp, lastMsgTimestamp, endOfHistoryTransfer(Type), participant, tcToken(+Timestamp), pnJid, lidJid, username, accountLid, ...), `HistorySyncMsg` (message=1 `WebMessageInfo`, msgOrderId=2), `HistoryGroupParticipant` (the proto's `GroupParticipant`), `Pushname`, `PastParticipants`/`PastParticipant`, `PhoneNumberToLIDMapping`. `syncType`, `Conversation.id` and `GroupParticipant.userJid` have implicit presence in the `.proto`: a chunk without `syncType` on the wire is `INITIAL_BOOTSTRAP`.
 
 Verify encodings against `protobufjs` loading the `.proto` file in a
 scratchpad script; keep a handful of vectors in `src/fixtures/proto.ts`.
@@ -398,7 +403,7 @@ Behaviour (Baileys `socket.ts` is the reference):
 - Stanzas the connection itself handles: `<iq type=set><pair-device>…<ref>…</ref></pair-device>` → reply `<iq type=result id>` and emit QR strings `https://wa.me/settings/linked_devices#<ref>,<noiseKey b64>,<identityKey b64>,<advSecretKey b64>,<platformId>` (one per `ref`, rotating every 60 s then 20 s) as `ConnectionState` / event `QrCode`; `<iq><pair-success>` → `Pairing.configureSuccessfulPairing` (verify the HMAC with `advSecretKey` over `details` (prefix `0x06 0x05` for hosted accounts), decode `ADVSignedDeviceIdentity`, verify `accountSignature` with `accountSignatureKey` over `0x06 0x00 ‖ details ‖ ourIdentityPub`, produce `deviceSignature = sign(ourIdentityPriv, 0x06 0x01 ‖ details ‖ ourIdentityPub ‖ accountSignatureKey)`, save `me {id: device.jid, lid, name: biz.name}`, `account`, `signalIdentities += {identifier: {name: lid, deviceId: 0}, identifierKey: 0x05‖accountSignatureKey}`, `platform`) and reply `<iq type=result id><pair-device-sign><device-identity key-index=N>ADVSignedDeviceIdentity(without accountSignatureKey)</device-identity></pair-device-sign></iq>`; the server then closes the stream (`restart required`, code 515) and the client reconnects as logged in; `<success lid=…>` → state `Open`, save `me.lid`, upload pre-keys if the server count (`<iq type=get xmlns=encrypt><count/></iq>` → `<count value=N/>`) is low (≤ 5 → upload 812 initially, 5 later), send `<iq xmlns=passive type=set><active/></iq>`; `<stream:error>`, `<failure reason>`, `<xmlstreamend/>`, `<ib><downgrade_webclient/>` → close with the mapped reason (`401/403/419` logged out, `515` restart required, `440` connection replaced, `408` timed out, `428` connection lost, `411` multidevice mismatch, `500` bad session, `503` unavailable).
 - Pre-key upload node: `<iq xmlns=encrypt type=set to=s.whatsapp.net><registration>u32 BE</registration><type>0x05</type><identity>identityPub</identity><list><key><id>u24 BE</id><value>pub</value></key>…</list><skey><id>u24 BE</id><value/><signature/></skey></iq>`; keys are generated and stored under `pre-key` kind before sending, `nextPreKeyId`/`firstUnuploadedPreKeyId` advanced.
 
-`WhatsAppConfig` (`Context.Reference`): `{ url, version: [2, 3000, 1043857760], browser: ['Mac OS', 'Chrome', '14.4.1'], connectTimeout, keepAliveInterval, queryTimeout, qrTimeout, noiseRootPublicKey, countryCode: 'US', syncFullHistory: false, markOnlineOnConnect: true }`. The QR platform id is Baileys' `CompanionWebClientType` for `browser[1]` (`Chrome` → `1`, `Edge` → `2`, `Firefox` → `3`, `IE` → `4`, `Opera` → `5`, `Safari` → `6`, `Desktop` → `7` or `8` on Windows, anything else → `9`); `Utils/companion-reg-client-utils.ts` is the reference. `DeviceProps.platformType` in the registration payload uses the `DeviceProps.PlatformType` enum instead (`CHROME` = 1 by default).
+`WhatsAppConfig` (`Context.Reference`): `{ url, version: [2, 3000, 1043857760], browser: ['Mac OS', 'Chrome', '14.4.1'], connectTimeout, keepAliveInterval, queryTimeout, qrTimeout, noiseRootPublicKey, countryCode: 'US', syncFullHistory: false, markOnlineOnConnect: true, mediaHost: 'mmg.whatsapp.net', mediaUploadTimeout: 30 s }`. The QR platform id is Baileys' `CompanionWebClientType` for `browser[1]` (`Chrome` → `1`, `Edge` → `2`, `Firefox` → `3`, `IE` → `4`, `Opera` → `5`, `Safari` → `6`, `Desktop` → `7` or `8` on Windows, anything else → `9`); `Utils/companion-reg-client-utils.ts` is the reference. `DeviceProps.platformType` in the registration payload uses the `DeviceProps.PlatformType` enum instead (`CHROME` = 1 by default).
 
 ### Messaging (`Messages.ts`, `WhatsAppClient.ts`)
 
@@ -427,6 +432,23 @@ export type WhatsAppEvent =
       timestamp: number
     }
   | { _tag: 'UnhandledNode'; node: BinaryNode }
+  // Media and history (see the sections below)
+  | {
+      _tag: 'HistorySync'
+      chunk: HistoryChunk
+      isLatest: boolean
+      peerDataRequestSessionId: string | undefined
+    }
+  | {
+      _tag: 'MediaReupload'
+      key: MessageKey
+      result: Result<{ directPath: string }, MediaError>
+    }
+  | {
+      _tag: 'PeerDataResponse'
+      response: PeerDataOperationRequestResponseMessage
+      messages: ReadonlyArray<StoredMessage>
+    }
 export class WhatsAppClient extends Context.Service<
   WhatsAppClient,
   {
@@ -442,6 +464,23 @@ export class WhatsAppClient extends Context.Service<
       message: Message,
       options?: { messageId?: string },
     ): Effect<StoredMessage, SendError>
+    sendMedia(
+      jid: string,
+      media: MediaInput,
+      options?: { messageId?: string; quoted?: StoredMessage },
+    ): Effect<StoredMessage, SendError>
+    downloadMedia(
+      message: StoredMessage | Message,
+      options?: { reupload?: boolean },
+    ): Effect<Uint8Array, SendError>
+    requestMediaReupload(
+      message: StoredMessage,
+    ): Effect<{ directPath: string }, SendError>
+    requestHistory(options: {
+      chatJid: string
+      oldestMessage: StoredMessage
+      count: number
+    }): Effect<string, SendError>
     readMessages(keys: ReadonlyArray<MessageKey>): Effect<void, SendError>
     requestPairingCode(phoneNumber: string): Effect<string, ConnectionError>
     readonly logout: Effect<void, ConnectionError>
@@ -449,10 +488,114 @@ export class WhatsAppClient extends Context.Service<
 >()('@robotina/whatsapp/WhatsAppClient') {
   static readonly layer: Layer<
     WhatsAppClient,
+    never,
+    | Connection
+    | SignalRepository
+    | AuthStore
+    | MessageStore
+    | Media
+    | Crypto.Crypto
+  >
+  static readonly layerWebSocket: Layer<
+    // layer + SignalRepository.layer + Connection.layerWebSocket + Media.layer
+    WhatsAppClient,
     ConnectionError,
-    Connection | SignalRepository | AuthStore | MessageStore | Crypto.Crypto
+    | Socket.WebSocketConstructor
+    | HttpClient.HttpClient
+    | AuthStore
+    | MessageStore
+    | Crypto.Crypto
   >
 }
+```
+
+### Media crypto (`MediaCrypto.ts`) — pure
+
+How WhatsApp encrypts a blob before it goes to the media CDN (Baileys
+`Utils/messages-media.ts` is the reference):
+
+- `mediaKey`: 32 random bytes, carried inside the Signal-encrypted message.
+- `expanded = HKDF-SHA256(ikm = mediaKey, salt = none, info = "WhatsApp <Label> Keys", 112)`; `iv = expanded[0..16)`, `cipherKey = [16..48)`, `macKey = [48..80)`, the rest unused. Labels (`MEDIA_KEY_LABELS`): `image`/`sticker` → `Image`, `video` → `Video`, `audio` → `Audio`, `document` → `Document`, `history` → `History`, `app-state` → `App State`, and `<Kind> Thumbnail` / `Link Thumbnail` for the thumbnail types.
+- `ciphertext = AES-256-CBC(cipherKey, iv, plaintext)` with PKCS#7; `mac = HMAC-SHA256(macKey, iv ‖ ciphertext)[0..10)`; the CDN body is `ciphertext ‖ mac`. `fileSha256 = SHA-256(plaintext)`, `fileEncSha256 = SHA-256(ciphertext ‖ mac)`, `fileLength = plaintext.length`.
+- Decryption verifies, in order, the length, the mac (constant time), the padding and whichever of `fileEncSha256`/`fileSha256`/`fileLength` the message promised; the first failure is a `MediaCryptoError` (`InvalidLength` | `InvalidMac` | `InvalidPadding` | `HashMismatch`). `decryptStream` does the same without buffering, holding back the last 26 bytes until the input ends; plaintext it releases before the end is not yet authenticated, so a consumer discards it when the stream fails.
+- Upload token: base64url without padding of `fileEncSha256`. Upload URL: `https://<host><path>/<token>?auth=<encodeURIComponent(auth)>&token=<token>` with `UPLOAD_PATHS`: `image`/`sticker` → `/mms/image`, `video` → `/mms/video`, `audio` → `/mms/audio`, `document` → `/mms/document`, `history` → `/mms/md-app-state`; thumbnail and app-state types are never uploaded by a companion. Download URL: `https://<mediaHost><directPath>` when `directPath` is present (it must start with `/`), else the message's `url`.
+- `retryKey = HKDF-SHA256(mediaKey, 32, info = "WhatsApp Media Retry Notification")`, for the re-upload exchange below.
+
+```ts
+export type MediaType = 'image' | 'video' | 'audio' | 'document' | 'sticker' | 'history' | 'app-state' | 'image-thumbnail' | 'video-thumbnail' | 'document-thumbnail' | 'link-thumbnail'
+export const deriveKeys: (mediaKey: Uint8Array, type: MediaType) => { iv; cipherKey; macKey }
+export const encrypt: (plaintext: Uint8Array, type: MediaType) => Effect<Encrypted, never, Crypto.Crypto>   // Encrypted = { mediaKey, data, fileSha256, fileEncSha256, fileLength }
+export const encryptWithKey: (plaintext, mediaKey, type) => Encrypted
+export const decrypt: (data, mediaKey, type, expected?: ExpectedHashes) => Result<Uint8Array, MediaCryptoError>
+export const decryptStream: (mediaKey, type, expected?) => <E, R>(self: Stream<Uint8Array, E, R>) => Stream<Uint8Array, E | MediaCryptoError, R>
+export const uploadToken / uploadPath / uploadUrl / downloadUrl / retryKey
+```
+
+### Media (`Media.ts`)
+
+The network half: the media connection, uploads, downloads and the message
+helpers. It needs the `Connection` (for the `media_conn` IQ) and an
+`HttpClient.HttpClient` from `effect/http` (`FetchHttpClient.layer` in Node,
+Bun and the browser).
+
+- Media connection: `<iq type="set" xmlns="w:m" to="s.whatsapp.net"><media_conn/></iq>` → `<media_conn auth ttl auth_ttl max_buckets><host hostname maxContentLengthBytes/>…</media_conn>`. Cached for `ttl` seconds behind a semaphore (concurrent callers share one query); a failed upload forces a refresh.
+- Upload: encrypt, then `POST` `ciphertext ‖ mac` to the hosts in order with `Content-Type: application/octet-stream` and `Origin: https://web.whatsapp.com`, each attempt within `WhatsAppConfig.mediaUploadTimeout`. The reply is JSON `{ url, direct_path, meta_hmac?, ts?, fbid? }`; `url` or `direct_path` is enough, the other is derived. All hosts failing is `MediaError` `Upload`. Errors never repeat the URL, which carries the `auth` token.
+- Download: `GET` the download URL with the `Origin` header; 404/410 → `Expired` (the phone must re-upload), other non-2xx → `Http`, verification failures → `Crypto`.
+- Message helpers: `mediaContent(message)` finds the media behind the wrappers (`imageMessage`, `videoMessage`/`ptvMessage`, `audioMessage`, `documentMessage`, `stickerMessage`) and is `None` without a `mediaKey`; `mediaMessage(input, uploaded)` builds the message for an upload (default mimetypes `image/jpeg`, `video/mp4`, `audio/ogg; codecs=opus`, `application/pdf`, `image/webp`; a document without `fileName` is `file`); `mediaTypeAttr(message)` is the `mediatype` every `<enc>` of a media stanza carries (`image`, `video`, `gif`, `audio`, `ptt`, `document`, `sticker`, `ptv`) and the stanza itself has `type="media"`. The library does no image processing: dimensions, durations, thumbnails and waveforms are the caller's.
+- Media retry (expired media): `reuploadRequest` is `<receipt id=<msgId> to=<normalizeUser(me.id)> type="server-error"><encrypt><enc_p/><enc_iv/></encrypt><rmr jid from_me participant?/></receipt>` whose `<encrypt>` is `ServerErrorReceipt { stanzaId }` under AES-256-GCM with `retryKey(mediaKey)`, a random 12-byte iv and the message id as additional data. The phone answers `<notification type="mediaretry" id><rmr/><encrypt>…</encrypt></notification>` (or an `<error code/>`) decrypted the same way into `MediaRetryNotification { stanzaId, directPath, result }`; `decodeReuploadNotification` yields the new `directPath` on `SUCCESS`, `Expired` on `NOT_FOUND`, `Protocol` otherwise.
+
+```ts
+export class Media extends Context.Service<
+  Media,
+  {
+    connection(options?: { force?: boolean }): Effect<MediaConn, MediaError>
+    upload(plaintext: Uint8Array, type: MediaType): Effect<Uploaded, MediaError> // Uploaded = Encrypted & { url, directPath, mediaKeyTimestamp }
+    download(
+      reference: MediaReference,
+      type: MediaType,
+    ): Effect<Uint8Array, MediaError>
+    downloadStream(
+      reference: MediaReference,
+      type: MediaType,
+    ): Stream<Uint8Array, MediaError>
+  }
+>()('@robotina/whatsapp/Media') {
+  static readonly layer: Layer<
+    Media,
+    never,
+    Connection | HttpClient.HttpClient | Crypto.Crypto
+  >
+}
+// MediaError.reason: 'Connection' | 'Iq' | 'Http' | 'Upload' | 'Expired' | 'Crypto' | 'Protocol' | 'NotMedia'
+```
+
+In a browser `fetch` refuses to set `Origin`, and the CDN's CORS policy is
+written for `web.whatsapp.com`; a browser consumer therefore provides an
+`HttpClient` that goes through a proxy of its own rather than
+`FetchHttpClient.layer`.
+
+### History sync (`HistorySync.ts`)
+
+The phone hands a freshly linked device its chats, contacts and messages in
+chunks (Baileys `Utils/history.ts` and `Utils/process-message.ts` are the
+reference):
+
+- Each chunk is announced by a peer message from our own account (`<message category="peer">`, decoded key `fromMe`) carrying `protocolMessage { type: HISTORY_SYNC_NOTIFICATION, historySyncNotification }`. A notification that is not `fromMe` is spoofed and dropped.
+- The chunk is a zlib-compressed `HistorySync`: inline in `initialHistBootstrapInlinePayload`, else a `history` media blob (`directPath` + `mediaKey`, verified with `fileSha256`/`fileEncSha256`) downloaded through `Media`.
+- Processed `syncType`s: `INITIAL_BOOTSTRAP`, `INITIAL_STATUS_V3`, `RECENT`, `PUSH_NAME`, `NON_BLOCKING_DATA`, `ON_DEMAND`, and `FULL` only with `WhatsAppConfig.syncFullHistory`. The rest are acknowledged only.
+- `process(sync)` is pure and yields a `HistoryChunk`: chats (a `Conversation` without its messages, timestamps in seconds; `lastMessageReceivedTimestamp` is computed as the newest incoming message), one contact per conversation (`name` = displayName ?? name ?? username, `lid`, `phoneNumber`) plus `{ id, notify }` contacts from `PUSH_NAME` chunks, every message as a `StoredMessage`, status posts, LID↔PN mappings (the explicit list, `pnJid`/`lidJid` of a conversation, and the `userReceipt` of an outgoing message in a LID chat as a fallback; de-duplicated by LID) and past group participants.
+- Bookkeeping the client does per chunk: `creds.processedHistoryMessages += { key, messageTimestamp }` (not for `ON_DEMAND`; `isLatest` is whether the list was empty before), `MessageStore.upsert` of the messages, `AuthStore` writes for `lid-mapping` (`{ [pnUser]: lidUser, [lidUser + '_reverse']: pnUser }`, Baileys' convention) and `tctoken` (newer tokens only), then the `HistorySync` event. After the usual `peer_msg` receipt the client sends `<receipt to=<normalizeUser(me.id)> id=<msgId> type="hist_sync"/>`. Chunks are processed in arrival order by one worker fiber so downloads do not block the stanza loop.
+- On demand: `requestHistory` sends `protocolMessage { type: PEER_DATA_OPERATION_REQUEST_MESSAGE, peerDataOperationRequestMessage { peerDataOperationRequestType: HISTORY_SYNC_ON_DEMAND, historySyncOnDemandRequest { chatJid, oldestMsgId, oldestMsgFromMe, onDemandMsgCount, oldestMsgTimestampMs } } }` as a peer message: `<message to=<normalizeUser(me.id)> type="text" category="peer" push_priority="high_force"><enc …/><meta appdata="default"/>[<device-identity/>]</message>`, encrypted for the phone (device 0 of our account) only. The phone answers with `PEER_DATA_OPERATION_REQUEST_RESPONSE_MESSAGE` (surfaced as `PeerDataResponse`; placeholder resends inside it become `MessagesUpsert`) and `ON_DEMAND` chunks carrying the `peerDataRequestSessionId`.
+
+```ts
+export const shouldProcess: (notification: HistorySyncNotification, options: { syncFullHistory: boolean }) => boolean
+export const notificationOf / peerDataResponseOf: (message: Message) => Option<...>
+export const inflate: (compressed: Uint8Array) => Effect<Uint8Array, HistorySyncError>
+export const decode: (bytes: Uint8Array) => Result<HistorySync, HistorySyncError>
+export const process: (sync: HistorySync) => HistoryChunk
+export const fromNotification: <E, R>(notification, download: (reference: HistoryBlobReference) => Effect<Uint8Array, E, R>) => Effect<HistoryChunk, HistorySyncError | E, R>
+export const lidMappingEntries / tcTokenEntries   // the AuthStore writes
+export const onDemandRequest / placeholderResendRequest: (...) => Message
 ```
 
 ## Testing strategy
@@ -461,11 +604,14 @@ Every protocol layer is tested from both sides so a test can play WhatsApp:
 
 - `testing/MemorySocket.ts`: `makePair: Effect<{ client: Socket.Socket; server: Socket.Socket; close }, never, Scope>` built with `Socket.make`, two `Queue`s and a close signal. A `pull` on a closed side fails with `SocketError` (`SocketCloseError`), exactly like the WebSocket implementation, and `write` after close fails. Frames written before the next pull are coalesced into one batch, so consumers must run them through `FrameCodec.makeDecoder`.
 - `testing/FakeServer.ts`: owns the server socket, runs the Noise responder with a self-signed certificate chain (root key pair generated per server; the client under test is configured with its public key), decodes/encodes frames and binary nodes, and exposes `nodes: Stream<BinaryNode>` / `send(node)` plus scripted flows: `expectClientHello`, `completeHandshake(decodeClientPayload)`, `pairDevice({ refs })`, `pairSuccess({ phoneIdentity })`, `loginSuccess({ lid })`, `deliverMessage(from, encFn)`. It also hosts a simulated remote peer (`FakeServer.peer(jid)`) with its own identity, signed pre-key and one-time pre-keys so tests exercise the real Signal flow in both directions: the peer answers `usync` and `encrypt` IQs and decrypts what the client sends.
-- Unit tests for codecs use fixtures generated from the reference implementations.
-- Integration tests (`WhatsAppClient.test.ts`) drive the whole stack through `MemorySocket` + `FakeServer`: fresh install → QR → pair → restart → login → receive a message → reply → receipts, all with `TestClock` for timers where possible.
+- `testing/FakeMediaServer.ts`: an in-memory media CDN served as an `HttpClient` layer. It accepts the upload `POST`s on its hosts (recording URL, headers and body), serves `GET`s by `directPath`, and lets a test expire a blob (410), fail or delay a host and deliver a body in chunks. `FakeServer` answers the `media_conn` query with `FakeServerOptions.mediaHosts`.
+- Unit tests for codecs use fixtures generated from the reference implementations: `protobufjs` over the vendored `WAProto.proto` for protobuf, Node's `crypto`/`zlib` (in throwaway scripts only) for media encryption and compressed history chunks.
+- Integration tests (`WhatsAppClient.test.ts`) drive the whole stack through `MemorySocket` + `FakeServer` (+ `FakeMediaServer`): fresh install → QR → pair → restart → login → receive a message → reply → receipts, media in both directions including an expired download and its re-upload, history chunks from the phone, all with `TestClock` for timers where possible.
 
 ## Out of scope for the first version
 
-Media upload/download, app-state sync (LT-hash), history sync processing,
-newsletters, calls, business features, LID↔PN migration beyond storing the
-mappings received in stanzas. The module boundaries leave room for them.
+App-state sync (LT-hash), newsletters, calls, business features, LID↔PN
+migration beyond storing the mappings received in stanzas and history chunks,
+ranged (partial) media downloads, and media processing (thumbnails,
+dimensions, durations, waveforms are the caller's). The module boundaries
+leave room for them.
