@@ -63,7 +63,34 @@ export * as Groups from './Groups'
 export * as Messages from './Messages'
 export { SendError, WhatsAppClient } from './WhatsAppClient'
 export type {
+  DownloadMediaOptions,
+  RequestHistoryOptions,
+  SendMediaOptions,
   SendMessageOptions,
   SendTextOptions,
   WhatsAppClientService,
 } from './WhatsAppClient'
+
+// Media (upload, download, re-upload requests) and history sync. The CDN
+// client needs an `HttpClient.HttpClient`, for example `FetchHttpClient.layer`.
+export {
+  DEFAULT_MIMETYPES,
+  Media,
+  MediaError,
+  mediaContent,
+  mediaMessage,
+  mediaTypeAttr,
+  mediaTypeOf,
+} from './Media'
+export type {
+  MediaContent,
+  MediaInput,
+  MediaKind,
+  MediaReference,
+  MediaService,
+  MediaSubMessage,
+  MediaTypeAttr,
+  Uploaded,
+} from './Media'
+export * as HistorySync from './HistorySync'
+export * as MediaCrypto from './MediaCrypto'

@@ -39,6 +39,14 @@ import type { FakeServer } from './FakeServer'
  * yield* server.send(yield* peer.encryptFor({ jid: me, bundle }, message))
  * ```
  *
+ * A peer whose `jid` is the client's own user acts as its phone: it answers
+ * key queries for the account (so the client can encrypt peer messages for
+ * it) and, sending with `attrs: { category: 'peer' }`, delivers what the phone
+ * sends the companion (history sync notifications, peer data responses).
+ * `attach` claims every device query that mentions the account, so a test
+ * that talks to the phone and to another peer on one server should not rely
+ * on the other peer's device lists.
+ *
  * Each device of the peer has its own credentials, `AuthStore` and
  * `SignalRepository`, so sessions are per device as on the real network.
  * `attach` registers the server-side answers the client needs to talk to the
@@ -80,6 +88,12 @@ export interface StanzaOptions {
   readonly id?: string
   /** Seconds since the epoch; the clock's time when absent. */
   readonly timestamp?: number
+  /**
+   * Further attributes of the `<message>`, which win over the defaults
+   * (`from`, `id`, `t`, `type`, `notify`): `category: 'peer'` makes it a peer
+   * message, as the phone sends history sync notifications.
+   */
+  readonly attrs?: Readonly<Record<string, string>>
 }
 
 /** One device of the peer. */
@@ -581,6 +595,7 @@ export const make = Effect.fn('FakePeer.make')(function* (
           t: String(opts?.timestamp ?? (yield* seconds)),
           type: 'text',
           notify: 'Peer',
+          ...opts?.attrs,
         },
         [encNode({ type: sent.type, ciphertext: sent.ciphertext })],
       )
@@ -619,6 +634,7 @@ export const make = Effect.fn('FakePeer.make')(function* (
             t: String(opts?.timestamp ?? (yield* seconds)),
             type: 'text',
             notify: 'Peer',
+            ...opts?.attrs,
           },
           [encNode({ type: 'skmsg', ciphertext: sent.ciphertext })],
         ),

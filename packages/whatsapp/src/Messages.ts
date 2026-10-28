@@ -237,7 +237,8 @@ export const participantHash = (jids: ReadonlyArray<string>): string => {
 // ---------------------------------------------------------------------------
 // Content
 
-const protoKey = (key: MessageKey): ProtoMessageKey => ({
+/** A message key as the protobuf `MessageKey`: `participant` only when the key has one. */
+export const protoKey = (key: MessageKey): ProtoMessageKey => ({
   remoteJid: key.remoteJid,
   fromMe: key.fromMe,
   id: key.id,
@@ -331,9 +332,16 @@ export interface TextOptions {
   readonly chatJid?: string
 }
 
-const quoteContext = (
+/**
+ * The `contextInfo` that quotes a message: the quoted `stanzaId`, its author
+ * (`participant`, the user form of `meJid` for our own messages), the quoted
+ * text when `quoted.message` is a text message and, when `chatJid` differs from
+ * the quoted message's chat, its `remoteJid`. `textMessage` puts it on the text;
+ * a media message takes it as its own `contextInfo`.
+ */
+export const quoteContext = (
   quoted: NonNullable<TextOptions['quoted']>,
-  options: TextOptions,
+  options: Pick<TextOptions, 'meJid' | 'chatJid'>,
 ): ContextInfo => {
   const author = quoted.key.fromMe
     ? options.meJid
@@ -416,7 +424,12 @@ export const senderKeyDistributionMessage = (
   },
 })
 
-/** The stanza `type` attribute for a message: `reaction` for reactions, `text` otherwise. */
+/**
+ * The stanza `type` attribute for a message: `reaction` for reactions, `text`
+ * otherwise. Media messages are `media`, which this function does not know:
+ * recognising them is `Media.ts`, which builds on this module, so the client
+ * decides that one.
+ */
 export const stanzaTypeOf = (message: Message): 'text' | 'reaction' =>
   unwrapMessage(message).reactionMessage === undefined ? 'text' : 'reaction'
 
@@ -1413,6 +1426,52 @@ export const messageStanza = (options: MessageStanzaOptions): BinaryNode => {
     content.length === 0 ? undefined : content,
   )
 }
+
+export interface PeerStanzaOptions {
+  readonly id: string
+  /** Our own phone: `normalizeUser(me.id)`. */
+  readonly to: string
+  /** The single `<enc>` the phone can decrypt. */
+  readonly enc: BinaryNode
+  /** `encodeDeviceIdentity(account)`, required when the `<enc>` is a `pkmsg`. */
+  readonly deviceIdentity?: Uint8Array
+}
+
+/**
+ * The `<message>` that carries a peer message (app-state and history requests)
+ * to our own phone:
+ *
+ * ```
+ * <message id to type="text" category="peer" push_priority="high_force">
+ *   <enc v="2" type="pkmsg|msg"/>
+ *   <device-identity/>   (only for a pkmsg)
+ *   <meta appdata="default"/>
+ * </message>
+ * ```
+ *
+ * Unlike a chat message it has no `<participants>`: the `<enc>` sits directly
+ * under the stanza, because the message is encrypted for one device, the
+ * phone. The children follow Baileys, which attaches `<meta>` as an additional
+ * node after the device identity.
+ */
+export const peerStanza = (options: PeerStanzaOptions): BinaryNode =>
+  node(
+    'message',
+    {
+      id: options.id,
+      to: options.to,
+      type: 'text',
+      category: 'peer',
+      push_priority: 'high_force',
+    },
+    [
+      options.enc,
+      ...(options.deviceIdentity === undefined
+        ? []
+        : [node('device-identity', {}, options.deviceIdentity)]),
+      node('meta', { appdata: 'default' }),
+    ],
+  )
 
 export interface EncryptForDevicesOptions {
   /**

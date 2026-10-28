@@ -1,8 +1,12 @@
 import { Data } from 'effect'
+import type { Result } from 'effect'
 
 import type { MessageKey } from './AuthCreds'
 import type { BinaryNode } from './BinaryNode'
+import type { HistoryChunk } from './HistorySync'
+import type { MediaError } from './Media'
 import type { StoredMessage } from './MessageStore'
+import type { PeerDataOperationRequestResponseMessage } from './proto/Message'
 
 /**
  * Why a connection ended. The numeric codes are the ones WhatsApp sends in
@@ -73,6 +77,37 @@ export type WhatsAppEvent = Data.TaggedEnum<{
     readonly receiptType: string
     readonly participant: string | undefined
     readonly timestamp: number
+  }
+  /**
+   * One processed chunk of history from the phone. Its messages are already in
+   * the `MessageStore` (and the LID mappings and trusted-contact tokens in the
+   * `AuthStore`); the chats, contacts and past participants are for the
+   * consumer to keep. `isLatest` is true for the first chunk after linking
+   * (no history had been processed before) and never for an on-demand chunk.
+   * `peerDataRequestSessionId` ties an on-demand chunk to the
+   * `requestHistory` call that asked for it.
+   */
+  HistorySync: {
+    readonly chunk: HistoryChunk
+    readonly isLatest: boolean
+    readonly peerDataRequestSessionId: string | undefined
+  }
+  /**
+   * The phone answered a request to upload expired media again: the new
+   * `directPath`, or why it could not. `key` names the message.
+   */
+  MediaReupload: {
+    readonly key: MessageKey
+    readonly result: Result.Result<{ readonly directPath: string }, MediaError>
+  }
+  /**
+   * The phone answered a peer data request. `messages` are the messages it
+   * sent again for placeholders (already stored and announced as a
+   * `MessagesUpsert`); empty for other answers.
+   */
+  PeerDataResponse: {
+    readonly response: PeerDataOperationRequestResponseMessage
+    readonly messages: ReadonlyArray<StoredMessage>
   }
   /** A stanza nothing in the client interprets yet. */
   UnhandledNode: { readonly node: BinaryNode }
