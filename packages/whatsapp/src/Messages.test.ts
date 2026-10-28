@@ -42,6 +42,9 @@ import {
   parseUsyncDevices,
   participantHash,
   participantNode,
+  peerStanza,
+  protoKey,
+  quoteContext,
   reactionMessage,
   receiptStanza,
   retryReceipt,
@@ -2011,6 +2014,125 @@ describe('participantNode, encNode and messageStanza', () => {
       assert.deepStrictEqual(
         Result.getOrThrow(decodeUncompressed(encodeNode(receipt))),
         receipt,
+      )
+    }),
+  )
+})
+
+describe('peerStanza', () => {
+  const phone = '15551230001@s.whatsapp.net'
+  const enc = encNode({ type: 'msg', ciphertext: bytes(6, 0xa0) })
+  const attrs = {
+    id: '3EB0PEER',
+    to: phone,
+    type: 'text',
+    category: 'peer',
+    push_priority: 'high_force',
+  }
+
+  it.effect('puts the enc straight under the stanza, then the meta node', () =>
+    Effect.sync(() => {
+      assert.deepStrictEqual(peerStanza({ id: '3EB0PEER', to: phone, enc }), {
+        tag: 'message',
+        attrs,
+        content: [enc, { tag: 'meta', attrs: { appdata: 'default' } }],
+      })
+    }),
+  )
+
+  it.effect('adds the device identity of a pkmsg between them', () =>
+    Effect.sync(() => {
+      const pkmsg = encNode({ type: 'pkmsg', ciphertext: bytes(6, 0xb0) })
+      const stanza = peerStanza({
+        id: '3EB0PEER',
+        to: phone,
+        enc: pkmsg,
+        deviceIdentity: bytes(4, 0xd0),
+      })
+      assert.deepStrictEqual(stanza.attrs, attrs)
+      assert.deepStrictEqual(
+        Array.isArray(stanza.content)
+          ? stanza.content.map(entry => entry.tag)
+          : [],
+        ['enc', 'device-identity', 'meta'],
+      )
+      assert.deepStrictEqual(
+        child(stanza, 'device-identity').pipe(
+          Option.map(identity => identity.content),
+          Option.getOrUndefined,
+        ),
+        bytes(4, 0xd0),
+      )
+      // It is a stanza of its own: no participants, no phash.
+      assert.isTrue(Option.isNone(child(stanza, 'participants')))
+      assert.isUndefined(stanza.attrs.phash)
+    }),
+  )
+
+  it.effect('survives the binary codec', () =>
+    Effect.sync(() => {
+      const stanza = peerStanza({
+        id: '3EB0PEER',
+        to: phone,
+        enc,
+        deviceIdentity: bytes(9, 1),
+      })
+      assert.deepStrictEqual(
+        Result.getOrThrow(decodeUncompressed(encodeNode(stanza))),
+        stanza,
+      )
+    }),
+  )
+})
+
+describe('protoKey and quoteContext', () => {
+  it.effect('protoKey leaves out an absent participant', () =>
+    Effect.sync(() => {
+      assert.deepStrictEqual(
+        protoKey({ remoteJid: BOB, fromMe: false, id: 'K1' }),
+        { remoteJid: BOB, fromMe: false, id: 'K1' },
+      )
+      assert.deepStrictEqual(
+        protoKey({
+          remoteJid: GROUP,
+          fromMe: true,
+          id: 'K2',
+          participant: BOB,
+        }),
+        { remoteJid: GROUP, fromMe: true, id: 'K2', participant: BOB },
+      )
+    }),
+  )
+
+  it.effect('quoteContext is the context a text message embeds', () =>
+    Effect.sync(() => {
+      const quoted = {
+        key: { remoteJid: BOB, fromMe: false, id: 'Q1' },
+        message: textMessage('what time?'),
+      }
+      const options = { meJid: ME.id, chatJid: BOB }
+      assert.deepStrictEqual(quoteContext(quoted, options), {
+        stanzaId: 'Q1',
+        participant: BOB,
+        quotedMessage: { extendedTextMessage: { text: 'what time?' } },
+      })
+      assert.deepStrictEqual(
+        textMessage('noon', { quoted, ...options }).extendedTextMessage
+          ?.contextInfo,
+        quoteContext(quoted, options),
+      )
+      // Our own message is quoted under our user JID; a quote from another
+      // chat names it.
+      assert.deepStrictEqual(
+        quoteContext(
+          { key: { remoteJid: GROUP, fromMe: true, id: 'Q2' } },
+          options,
+        ),
+        {
+          stanzaId: 'Q2',
+          participant: '15551230001@s.whatsapp.net',
+          remoteJid: GROUP,
+        },
       )
     }),
   )

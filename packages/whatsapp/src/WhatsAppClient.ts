@@ -6,12 +6,17 @@
  *
  * ```
  * Connection.nodes ──▶ handleNode ─┬─ message ─▶ decrypt ─▶ MessageStore ─▶ MessagesUpsert, ack, receipt
+ *                                  │             ├─ history sync notification ─▶ queue ─▶ worker ─▶ HistorySync
+ *                                  │             └─ peer data response ─────────▶ PeerDataResponse
  *                                  ├─ receipt ─▶ status updates, or a retry resend
  *                                  ├─ ack ─────▶ MessageStatusUpdate (SERVER_ACK / ERROR)
+ *                                  ├─ notification (mediaretry) ─▶ MediaReupload, wakes requestMediaReupload
  *                                  └─ other ───▶ UnhandledNode (notification and call are acked first)
  * Connection.events ──────────────────────────▶ events (merged with the above)
  *
  * sendMessage ─▶ devices (usync, cached) ─▶ sessions (key query) ─▶ encrypt ─▶ <message>
+ * sendMedia ───▶ Media.upload ─▶ sendMessage       downloadMedia ─▶ Media.download (─▶ re-upload request on 404/410)
+ * requestHistory ─▶ encrypt for our phone only ─▶ <message category="peer">
  * ```
  *
  * The protocol pieces are `Messages.ts`; this module is the wiring, the
@@ -25,6 +30,14 @@
  * - Which devices already hold our sender key for a group is remembered under
  *   the `sender-key-memory` key kind, so only the first group message to a
  *   device carries `<participants>`.
+ * - History sync chunks are processed by one worker fiber, in the order they
+ *   arrive, so the stanza loop never waits for a download. A notification is
+ *   believed only when our own account sent it (`fromMe`). The phone's
+ *   protocol messages (history notifications, peer data responses) are acted
+ *   on but never stored or announced.
+ * - Media is encrypted and moved by `Media`; this module adds the stanza
+ *   (`type="media"`, `mediatype` on every `<enc>`), the quote, and the
+ *   request that makes the phone upload expired media again.
  *
  * @module
  */
@@ -33,12 +46,14 @@ import {
   Clock,
   Context,
   Crypto,
+  Deferred,
   Duration,
   Effect,
   HashMap,
   Layer,
   Option,
   PubSub,
+  Queue,
   Ref,
   Result,
   Schema,
@@ -47,6 +62,7 @@ import {
   SubscriptionRef,
 } from 'effect'
 import type { Scope } from 'effect'
+import type { HttpClient } from 'effect/http'
 import type { Socket } from 'effect/socket'
 
 import type { AuthCreds, MessageKey } from './AuthCreds'
@@ -58,11 +74,33 @@ import { WhatsAppConfig } from './Config'
 import type { WhatsAppConfigService } from './Config'
 import { Connection } from './Connection'
 import type { ConnectionError, Disconnect, IqError } from './Connection'
+import { randomBytes } from './Crypto'
 import { WhatsAppEvent } from './Events'
 import type { ConnectionState, Me } from './Events'
 import { metadataQuery, parseMetadata } from './Groups'
 import type { GroupMetadata } from './Groups'
+import {
+  fromNotification,
+  lidMappingEntries,
+  notificationOf,
+  onDemandRequest,
+  peerDataResponseOf,
+  shouldProcess,
+  tcTokenEntries,
+} from './HistorySync'
+import type { HistoryChunk, HistorySyncError } from './HistorySync'
 import * as Jid from './Jid'
+import {
+  Media,
+  MediaError,
+  decodeReuploadNotification,
+  mediaContent,
+  mediaMessage,
+  mediaTypeAttr,
+  mediaTypeOf,
+  reuploadRequest,
+} from './Media'
+import type { MediaContent, MediaInput } from './Media'
 import { MessageStore } from './MessageStore'
 import type { MessageStoreError, StoredMessage } from './MessageStore'
 import {
@@ -77,10 +115,13 @@ import {
   messageStanza,
   parsePreKeyBundles,
   parseUsyncDevices,
+  peerStanza,
+  quoteContext,
   receiptStanza,
   retryReceipt,
   stanzaTypeOf,
   statusFromReceiptType,
+  storedFromWebMessageInfo,
   textMessage,
   toStoredMessage,
   unwrapMessage,
@@ -93,16 +134,20 @@ import type {
   ReceiptOptions,
   ReceiptType,
   RetryKeys,
+  TextOptions,
 } from './Messages'
 import { pairingCodeRequest } from './Pairing'
 import { generateNext } from './PreKeys'
 import { SignalRepository } from './SignalRepository'
 import type { PreKeyBundle, SignalError } from './SignalRepository'
 import {
+  HistorySyncType,
   Message,
+  WebMessageInfo,
   WebMessageInfoStatus,
   WebMessageInfoStubType,
 } from './proto/Message'
+import type { ContextInfo, HistorySyncNotification } from './proto/Message'
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -119,6 +164,9 @@ import {
  * - `Store`: the `AuthStore` or `MessageStore` failed, or the credentials are
  *   not what the operation needs.
  * - `Iq`: the server answered a query with an `<error>`.
+ * - `Media`: the media service failed: an upload or download, the CDN, the
+ *   phone's answer to a re-upload request, or the message carries no media
+ *   (`cause` is the `MediaError`, whose `reason` says which).
  * - `Protocol`: a stanza or reply was malformed, or the input was unusable.
  */
 export class SendError extends Schema.TaggedError<SendError>()('SendError', {
@@ -129,6 +177,7 @@ export class SendError extends Schema.TaggedError<SendError>()('SendError', {
     'Signal',
     'Store',
     'Iq',
+    'Media',
     'Protocol',
   ]),
   detail: Schema.optionalKey(Schema.String),
@@ -160,6 +209,8 @@ type Failure =
   | AuthStoreError
   | MessageStoreError
   | MessageError
+  | MediaError
+  | HistorySyncError
 
 /** Folds the errors of the modules below into the client's own. */
 const toSendError = (error: Failure): SendError => {
@@ -185,6 +236,14 @@ const toSendError = (error: Failure): SendError => {
         error.message,
         error,
       )
+    case 'MediaError':
+      return sendError('Media', error.message, error)
+    case 'HistorySyncError':
+      return sendError(
+        error.reason === 'Store' ? 'Store' : 'Protocol',
+        error.message,
+        error,
+      )
   }
 }
 
@@ -204,14 +263,38 @@ export interface SendMessageOptions {
   readonly messageId?: string
 }
 
+export interface SendMediaOptions extends SendMessageOptions {
+  /** The message being replied to; its text, when it has one, is embedded in the quote. */
+  readonly quoted?: StoredMessage
+}
+
+export interface DownloadMediaOptions {
+  /**
+   * When the CDN no longer has the media, ask the phone to upload it again
+   * and download from the new path (once). Needs a `StoredMessage`: the
+   * request names the message by its key. Defaults to true.
+   */
+  readonly reupload?: boolean
+}
+
+export interface RequestHistoryOptions {
+  /** The chat to fetch older messages of. */
+  readonly chatJid: string
+  /** The oldest message the client has of that chat: the phone sends messages from before it. */
+  readonly oldestMessage: StoredMessage
+  /** How many messages to ask for. */
+  readonly count: number
+}
+
 export interface WhatsAppClientService {
   /**
    * Connection events (`ConnectionUpdate`, `QrCode`, `PairingSuccess`,
    * `CredsUpdate`) merged with messaging events (`MessagesUpsert`,
-   * `MessageStatusUpdate`, `MessageReceipt`, `UnhandledNode`). A subscriber
-   * first receives the last 32 events, so one attached right after the layer
-   * was built does not miss the early ones. The stream ends when the
-   * connection has closed and everything it delivered was handled.
+   * `MessageStatusUpdate`, `MessageReceipt`, `HistorySync`, `MediaReupload`,
+   * `PeerDataResponse`, `UnhandledNode`). A subscriber first receives the last
+   * 32 events, so one attached right after the layer was built does not miss
+   * the early ones. The stream ends when the connection has closed and
+   * everything it delivered was handled.
    */
   readonly events: Stream.Stream<WhatsAppEvent>
   /** The connection's state. */
@@ -235,6 +318,47 @@ export interface WhatsAppClientService {
     message: Message,
     options?: SendMessageOptions,
   ): Effect.Effect<StoredMessage, SendError>
+  /**
+   * Uploads `media` (encrypted, to the media CDN) and sends it to a chat as
+   * an image, video, audio, document or sticker message. A failed upload
+   * fails with `Media` and stores nothing; `viewOnce` media is sent inside a
+   * `viewOnceMessageV2`. Returns the stored message, like `sendMessage`.
+   */
+  sendMedia(
+    jid: string,
+    media: MediaInput,
+    options?: SendMediaOptions,
+  ): Effect.Effect<StoredMessage, SendError>
+  /**
+   * Downloads and decrypts the media of a message, verifying its mac and
+   * hashes. Takes a stored message (as delivered by `MessagesUpsert`) or a
+   * bare `Message`; one without downloadable media fails with `Media`. When
+   * the CDN answers 404 or 410 and `options.reupload` allows it, the phone is
+   * asked to upload the media again (`requestMediaReupload`) and the download
+   * retried from the new path; a second failure is final.
+   */
+  downloadMedia(
+    message: StoredMessage | Message,
+    options?: DownloadMediaOptions,
+  ): Effect.Effect<Uint8Array, SendError>
+  /**
+   * Asks the phone to upload the media of a message again and waits for its
+   * answer (`WhatsAppConfig.queryTimeout`), returning the new `directPath`.
+   * Fails with `Connection` when no answer comes and with `Media` when the
+   * phone cannot provide the media. Concurrent requests for one message share
+   * one request. The answer is also announced as `MediaReupload`.
+   */
+  requestMediaReupload(
+    message: StoredMessage,
+  ): Effect.Effect<{ readonly directPath: string }, SendError>
+  /**
+   * Asks the phone for messages older than `oldestMessage` in a chat. Returns
+   * the id of the request message; the phone answers with a `PeerDataResponse`
+   * and then `HistorySync` chunks that carry a `peerDataRequestSessionId`.
+   */
+  requestHistory(
+    options: RequestHistoryOptions,
+  ): Effect.Effect<string, SendError>
   /** Tells senders their messages were read: one `read` receipt per chat and author. */
   readMessages(keys: ReadonlyArray<MessageKey>): Effect.Effect<void, SendError>
   /** Sends one receipt for messages of a chat. */
@@ -299,11 +423,38 @@ interface Gate {
   readonly users: number
 }
 
+/** The phone's answer to a request for expired media. */
+interface Reupload {
+  readonly directPath: string
+}
+
+/** Re-upload requests waiting for the phone, by message id. */
+type Reuploads = HashMap.HashMap<
+  string,
+  Deferred.Deferred<Reupload, MediaError>
+>
+
+/** A re-upload request: its answer, and whether this caller sent the receipt. */
+interface PendingReupload {
+  readonly deferred: Deferred.Deferred<Reupload, MediaError>
+  readonly owner: boolean
+}
+
+/** A history-sync notification waiting for the worker. */
+interface HistoryJob {
+  readonly notification: HistorySyncNotification
+  /** The key of the peer message that carried it. */
+  readonly key: MessageKey
+  /** When that message was sent, in seconds. */
+  readonly timestamp: number
+}
+
 interface Env {
   readonly connection: Connection['Service']
   readonly store: AuthStore['Service']
   readonly messages: MessageStore['Service']
   readonly repository: SignalRepository['Service']
+  readonly media: Media['Service']
   readonly config: WhatsAppConfigService
   readonly events: PubSub.PubSub<WhatsAppEvent | End>
   readonly devices: CacheRef<ReadonlyArray<string>>
@@ -313,6 +464,10 @@ interface Env {
   /** Messages we sent again per message and requesting device. */
   readonly resends: Counters
   readonly locks: Ref.Ref<HashMap.HashMap<string, Gate>>
+  /** Re-upload requests waiting for the phone, by message id. */
+  readonly reuploads: Ref.Ref<Reuploads>
+  /** History-sync notifications for the worker fiber, oldest first. */
+  readonly history: Queue.Queue<HistoryJob>
 }
 
 /** Who we are, as the stored credentials say. */
@@ -657,11 +812,29 @@ const recipientsOf = (
 // Sending
 // ---------------------------------------------------------------------------
 
-/** Reactions are hidden rather than shown as undecryptable when they fail. */
-const encAttrs = (message: Message): Readonly<Record<string, string>> =>
-  unwrapMessage(message).reactionMessage === undefined
+/**
+ * The attributes of every `<enc>` of a message: reactions are hidden rather
+ * than shown as undecryptable when they fail, and media names its
+ * `mediatype` (`image`, `video`, `gif`, `audio`, `ptt`, `document`,
+ * `sticker`, `ptv`).
+ */
+const encAttrs = (message: Message): Readonly<Record<string, string>> => ({
+  ...(unwrapMessage(message).reactionMessage === undefined
     ? {}
-    : { 'decrypt-fail': 'hide' }
+    : { 'decrypt-fail': 'hide' }),
+  ...Option.match(mediaTypeAttr(message), {
+    onNone: () => ({}),
+    onSome: mediatype => ({ mediatype }),
+  }),
+})
+
+/**
+ * The `type` of the `<message>` stanza: `media` when the message carries
+ * media, else `reaction` or `text`. (`stanzaTypeOf` cannot say `media`: that
+ * needs `Media.ts`, which builds on `Messages.ts`.)
+ */
+const stanzaType = (message: Message): 'text' | 'media' | 'reaction' =>
+  Option.isSome(mediaTypeAttr(message)) ? 'media' : stanzaTypeOf(message)
 
 const deviceIdentityOf = (
   creds: AuthCreds,
@@ -700,7 +873,7 @@ const relayDirect = Effect.fn('WhatsAppClient.relayDirect')(function* (
     messageStanza({
       id,
       to: jid,
-      type: stanzaTypeOf(message),
+      type: stanzaType(message),
       participants: fanOut.nodes,
       ...(deviceIdentity === undefined ? {} : { deviceIdentity }),
     }),
@@ -758,7 +931,7 @@ const relayGroup = Effect.fn('WhatsAppClient.relayGroup')(function* (
     messageStanza({
       id,
       to: groupJid,
-      type: stanzaTypeOf(message),
+      type: stanzaType(message),
       enc,
       participants: fanOut.nodes,
       extraAttrs: { addressing_mode: group.addressingMode },
@@ -774,6 +947,43 @@ const relayGroup = Effect.fn('WhatsAppClient.relayGroup')(function* (
   ).pipe(logged('remembering sender key recipients'))
 })
 
+/**
+ * A peer message: encrypted for our own phone only (device 0 of our account)
+ * and sent with its single `<enc>` directly under the stanza, the way
+ * requests to the primary device travel (`peerStanza`). Like the copy of a
+ * message to our other devices it is wrapped in a `DeviceSentMessage`, which
+ * is what `encryptForDevices` does for our own devices.
+ */
+const relayPeer = Effect.fn('WhatsAppClient.relayPeer')(function* (
+  env: Env,
+  { me, creds }: Session,
+  id: string,
+  message: Message,
+) {
+  const phone = Jid.normalizeUser(me.id)
+  yield* assertSessions(env, [phone])
+  const fanOut = yield* encryptForDevices([phone], me.id, message, {
+    destinationJid: phone,
+    ...(me.lid === undefined ? {} : { meLid: me.lid }),
+  }).pipe(Effect.mapError(toSendError))
+  const enc = fanOut.nodes.flatMap(entry => children(entry, 'enc'))[0]
+  if (enc === undefined) {
+    return yield* sendError('Signal', `nothing encrypted for ${phone}`)
+  }
+  const deviceIdentity = fanOut.shouldIncludeDeviceIdentity
+    ? yield* deviceIdentityOf(creds)
+    : undefined
+  yield* send(
+    env,
+    peerStanza({
+      id,
+      to: phone,
+      enc,
+      ...(deviceIdentity === undefined ? {} : { deviceIdentity }),
+    }),
+  )
+})
+
 const relay = (
   env: Env,
   session: Session,
@@ -785,6 +995,12 @@ const relay = (
     ? relayGroup(env, session, jid, id, message)
     : relayDirect(env, session, jid, id, message)
 
+/** What `sendMessage` takes beyond the public options. */
+interface InternalSendOptions extends SendMessageOptions {
+  /** A peer message for our own phone: `jid` is its user JID and `relayPeer` sends it. */
+  readonly peer?: boolean
+}
+
 /**
  * Sends `message` to `jid`. The message is stored (`PENDING`) before it goes
  * out, so an acknowledgement can never arrive for a message the store does not
@@ -794,7 +1010,7 @@ const sendMessage = Effect.fn('WhatsAppClient.sendMessage')(function* (
   env: Env,
   jid: string,
   message: Message,
-  options?: SendMessageOptions,
+  options?: InternalSendOptions,
 ) {
   const session = yield* openSession(env)
   const id = options?.messageId ?? (yield* generateMessageId(session.me.id))
@@ -808,7 +1024,9 @@ const sendMessage = Effect.fn('WhatsAppClient.sendMessage')(function* (
   yield* withLock(
     env,
     lockKey(jid),
-    relay(env, session, jid, id, message),
+    options?.peer === true
+      ? relayPeer(env, session, id, message)
+      : relay(env, session, jid, id, message),
   ).pipe(
     Effect.onError(() => env.messages.delete([stored.key]).pipe(Effect.ignore)),
   )
@@ -819,6 +1037,33 @@ const sendMessage = Effect.fn('WhatsAppClient.sendMessage')(function* (
   return stored
 })
 
+/** A stored message as `quoteContext` takes it: its key and, when it still decodes, its content. */
+const quotedOf = (
+  stored: StoredMessage,
+): NonNullable<TextOptions['quoted']> => ({
+  key: stored.key,
+  ...Option.match(
+    stored.message === undefined
+      ? Option.none()
+      : Result.getSuccess(Message.decode(stored.message)),
+    { onNone: () => ({}), onSome: message => ({ message }) },
+  ),
+})
+
+/**
+ * The `contextInfo` that quotes `quoted` in a message to `jid` from `meJid`;
+ * `undefined` without a quote. Text takes it through `textMessage`, which
+ * builds it with the same `quoteContext`; media sets it on its sub-message.
+ */
+const quotedContextOf = (
+  quoted: StoredMessage | undefined,
+  meJid: string,
+  jid: string,
+): ContextInfo | undefined =>
+  quoted === undefined
+    ? undefined
+    : quoteContext(quotedOf(quoted), { meJid, chatJid: jid })
+
 const sendText = Effect.fn('WhatsAppClient.sendText')(function* (
   env: Env,
   jid: string,
@@ -826,31 +1071,172 @@ const sendText = Effect.fn('WhatsAppClient.sendText')(function* (
   options?: SendTextOptions,
 ) {
   const { me } = yield* openSession(env)
-  const quotedMessage = options?.quoted?.message
-  const quoted =
-    options?.quoted === undefined
-      ? undefined
-      : {
-          key: options.quoted.key,
-          ...Option.match(
-            quotedMessage === undefined
-              ? Option.none()
-              : Result.getSuccess(Message.decode(quotedMessage)),
-            { onNone: () => ({}), onSome: message => ({ message }) },
-          ),
-        }
   return yield* sendMessage(
     env,
     jid,
     textMessage(text, {
       meJid: me.id,
       chatJid: jid,
-      ...(quoted === undefined ? {} : { quoted }),
+      ...(options?.quoted === undefined
+        ? {}
+        : { quoted: quotedOf(options.quoted) }),
       ...(options?.mentions === undefined
         ? {}
         : { mentions: options.mentions }),
     }),
   )
+})
+
+// ---------------------------------------------------------------------------
+// Media
+// ---------------------------------------------------------------------------
+
+/**
+ * Uploads the media, builds its message (with the quote, if any) and sends it.
+ * The upload comes first and holds no lock: only the relay is serialised per
+ * chat. A view-once message is wrapped in `viewOnceMessageV2`, as WhatsApp Web
+ * sends it; `unwrapMessage` sees through that.
+ */
+const sendMedia = Effect.fn('WhatsAppClient.sendMedia')(function* (
+  env: Env,
+  jid: string,
+  media: MediaInput,
+  options?: SendMediaOptions,
+) {
+  const { me } = yield* openSession(env)
+  const uploaded = yield* env.media
+    .upload(media.data, mediaTypeOf(media))
+    .pipe(Effect.mapError(toSendError))
+  const quote = quotedContextOf(options?.quoted, me.id, jid)
+  const built = mediaMessage(
+    quote === undefined
+      ? media
+      : { ...media, contextInfo: { ...media.contextInfo, ...quote } },
+    uploaded,
+  )
+  const message: Message =
+    media.viewOnce === true ? { viewOnceMessageV2: { message: built } } : built
+  return yield* sendMessage(env, jid, message, options)
+})
+
+const isStoredMessage = (
+  input: StoredMessage | Message,
+): input is StoredMessage => 'key' in input && 'status' in input
+
+/** The content of a stored message. */
+const contentOf = (stored: StoredMessage): Effect.Effect<Message, SendError> =>
+  stored.message === undefined
+    ? Effect.fail(sendError('Protocol', 'the stored message has no content'))
+    : Effect.fromResult(Message.decode(stored.message)).pipe(
+        Effect.mapError(error =>
+          sendError(
+            'Protocol',
+            `cannot decode the stored message: ${error.message}`,
+            error,
+          ),
+        ),
+      )
+
+/** The media of a message; fails with `Media` (`NotMedia`) when it has none to download. */
+const mediaOf = (message: Message): Effect.Effect<MediaContent, SendError> =>
+  Option.match(mediaContent(message), {
+    onNone: () =>
+      Effect.fail(
+        toSendError(
+          new MediaError({
+            reason: 'NotMedia',
+            message: 'the message carries no downloadable media',
+          }),
+        ),
+      ),
+    onSome: Effect.succeed,
+  })
+
+/**
+ * Asks the phone to upload the media of `stored` again and waits for the
+ * answer. The first request for a message registers a `Deferred` under its id
+ * and sends the receipt; the `mediaretry` notification completes it
+ * (`handleMediaRetry`). A request that finds one in flight joins it. Every
+ * caller gives up after `queryTimeout`; the one that sent the receipt also
+ * forgets the `Deferred`, whatever the outcome.
+ */
+const requestMediaReupload = Effect.fn('WhatsAppClient.requestMediaReupload')(
+  function* (env: Env, stored: StoredMessage) {
+    const { me } = yield* openSession(env)
+    const { reference } = yield* contentOf(stored).pipe(Effect.flatMap(mediaOf))
+    const { id } = stored.key
+    const fresh = yield* Deferred.make<Reupload, MediaError>()
+    const { deferred, owner } = yield* Ref.modify(
+      env.reuploads,
+      (requests): readonly [PendingReupload, Reuploads] => {
+        const joined = HashMap.get(requests, id)
+        return Option.isSome(joined)
+          ? [{ deferred: joined.value, owner: false }, requests]
+          : [{ deferred: fresh, owner: true }, HashMap.set(requests, id, fresh)]
+      },
+    )
+    const answer = Deferred.await(deferred).pipe(
+      Effect.mapError(toSendError),
+      Effect.timeoutOption(env.config.queryTimeout),
+      Effect.flatMap(
+        Option.match({
+          onNone: () =>
+            Effect.fail(
+              sendError('Connection', `no re-upload answer for ${id}`),
+            ),
+          onSome: Effect.succeed,
+        }),
+      ),
+    )
+    if (!owner) return yield* answer
+    return yield* randomBytes(12).pipe(
+      Effect.flatMap(iv =>
+        send(
+          env,
+          reuploadRequest({
+            key: stored.key,
+            mediaKey: reference.mediaKey,
+            meJid: me.id,
+            iv,
+          }),
+        ),
+      ),
+      Effect.andThen(answer),
+      Effect.ensuring(Ref.update(env.reuploads, HashMap.remove(id))),
+    )
+  },
+)
+
+/**
+ * Downloads the media of `input`. A 404 or 410 (`Expired`) of a stored
+ * message is answered with a re-upload request and one more download from the
+ * path the phone names; anything else, and the second failure, is final.
+ */
+const downloadMedia = Effect.fn('WhatsAppClient.downloadMedia')(function* (
+  env: Env,
+  input: StoredMessage | Message,
+  options?: DownloadMediaOptions,
+) {
+  const stored = isStoredMessage(input) ? input : undefined
+  const message = isStoredMessage(input) ? yield* contentOf(input) : input
+  const { reference, type } = yield* mediaOf(message)
+  return yield* env.media
+    .download(reference, type)
+    .pipe(
+      Effect.catch(error =>
+        error.reason === 'Expired' &&
+        stored !== undefined &&
+        options?.reupload !== false
+          ? requestMediaReupload(env, stored).pipe(
+              Effect.flatMap(({ directPath }) =>
+                env.media
+                  .download({ ...reference, directPath }, type)
+                  .pipe(Effect.mapError(toSendError)),
+              ),
+            )
+          : Effect.fail(toSendError(error)),
+      ),
+    )
 })
 
 // ---------------------------------------------------------------------------
@@ -965,6 +1351,213 @@ const logout = Effect.fn('WhatsAppClient.logout')(function* (env: Env) {
 })
 
 // ---------------------------------------------------------------------------
+// History sync and peer data
+// ---------------------------------------------------------------------------
+
+/**
+ * Asks the phone for messages older than `oldestMessage` (`onDemandRequest`),
+ * as a peer message to the phone. Returns the id of the request message.
+ */
+const requestHistory = Effect.fn('WhatsAppClient.requestHistory')(function* (
+  env: Env,
+  options: RequestHistoryOptions,
+) {
+  if (!Number.isInteger(options.count) || options.count < 1) {
+    return yield* sendError(
+      'Protocol',
+      `cannot ask for ${options.count} messages`,
+    )
+  }
+  const { me } = yield* openSession(env)
+  const request = yield* sendMessage(
+    env,
+    Jid.normalizeUser(me.id),
+    onDemandRequest({
+      chatJid: options.chatJid,
+      oldestMessage: options.oldestMessage.key,
+      oldestTimestampMs: options.oldestMessage.timestamp * 1000,
+      count: options.count,
+    }),
+    { peer: true },
+  )
+  return request.key.id
+})
+
+/**
+ * Hands a history-sync notification in `message` to the worker. Anybody can
+ * message us, but only our own account may make us import chats: a
+ * notification that is not `fromMe` is spoofed and dropped with a warning.
+ * Returns whether it was queued, which is when the phone also wants the
+ * `hist_sync` receipt.
+ */
+const queueHistorySync = Effect.fnUntraced(function* (
+  env: Env,
+  decoded: DecodedMessageStanza,
+  stored: StoredMessage,
+  message: Message,
+) {
+  const notification = notificationOf(message)
+  if (Option.isNone(notification)) return false
+  if (!decoded.key.fromMe) {
+    yield* Effect.logWarning(
+      `dropping spoofed history sync notification from ${decoded.author}`,
+    )
+    return false
+  }
+  return yield* Queue.offer(env.history, {
+    notification: notification.value,
+    key: stored.key,
+    timestamp: decoded.timestamp,
+  })
+})
+
+/** Messages go to the `MessageStore` this many at a time. */
+const HISTORY_BATCH = 500
+
+/**
+ * Persists a processed chunk: its messages (and status posts) to the
+ * `MessageStore`, in batches; its LID mappings and the trusted-contact tokens
+ * newer than the stored ones to the `AuthStore`.
+ */
+const storeChunk = Effect.fnUntraced(function* (env: Env, chunk: HistoryChunk) {
+  yield* Effect.forEach(
+    Arr.chunksOf([...chunk.messages, ...chunk.statusMessages], HISTORY_BATCH),
+    batch => env.messages.upsert(batch),
+    { discard: true },
+  ).pipe(Effect.mapError(toSendError))
+  const tokenOwners = Arr.dedupe(
+    chunk.chats
+      .filter(chat => chat.tcToken !== undefined)
+      .map(chat => Jid.normalizeUser(chat.id))
+      .filter(id => id !== ''),
+  )
+  const existing =
+    tokenOwners.length === 0
+      ? {}
+      : yield* env.store
+          .getKeys('tctoken', tokenOwners)
+          .pipe(Effect.mapError(toSendError))
+  const lidMappings = lidMappingEntries(chunk.lidMappings)
+  const tcTokens = tcTokenEntries(chunk.chats, existing)
+  if (
+    Object.keys(lidMappings).length === 0 &&
+    Object.keys(tcTokens).length === 0
+  ) {
+    return
+  }
+  yield* env.store
+    .setKeys({
+      ...(Object.keys(lidMappings).length === 0
+        ? {}
+        : { 'lid-mapping': lidMappings }),
+      ...(Object.keys(tcTokens).length === 0 ? {} : { tctoken: tcTokens }),
+    })
+    .pipe(Effect.mapError(toSendError))
+})
+
+/**
+ * Processes one queued chunk: skip it unless `shouldProcess`; note it in
+ * `processedHistoryMessages` (not for on-demand chunks) before downloading,
+ * as Baileys does, so a chunk that keeps failing is not the "first" again;
+ * download, decode and store it; announce it. `isLatest` is true for the
+ * first chunk after linking, and never for an on-demand one.
+ */
+const processHistory = Effect.fn('WhatsAppClient.processHistory')(function* (
+  env: Env,
+  job: HistoryJob,
+) {
+  const { notification, key, timestamp } = job
+  if (
+    !shouldProcess(notification, {
+      syncFullHistory: env.config.syncFullHistory,
+    })
+  ) {
+    return yield* Effect.logDebug(
+      `not processing history sync ${key.id}: sync type ${notification.syncType ?? HistorySyncType.INITIAL_BOOTSTRAP}`,
+    )
+  }
+  const isLatest =
+    notification.syncType === HistorySyncType.ON_DEMAND
+      ? false
+      : yield* updateCreds(env, creds =>
+          Effect.succeed({
+            value: creds.processedHistoryMessages.length === 0,
+            creds: {
+              ...creds,
+              processedHistoryMessages: [
+                ...creds.processedHistoryMessages,
+                { key, messageTimestamp: timestamp },
+              ],
+            },
+          }),
+        )
+  const chunk = yield* fromNotification(notification, reference =>
+    env.media.download(reference, 'history'),
+  ).pipe(Effect.mapError(toSendError))
+  yield* storeChunk(env, chunk)
+  yield* publish(
+    env,
+    WhatsAppEvent.HistorySync({
+      chunk,
+      isLatest,
+      peerDataRequestSessionId: notification.peerDataRequestSessionId,
+    }),
+  )
+})
+
+/** A message the phone sent again, decoded; one that does not decode is logged and skipped. */
+const resentMessage = Effect.fnUntraced(function* (bytes: Uint8Array) {
+  const info = WebMessageInfo.decode(bytes)
+  if (Result.isFailure(info)) {
+    yield* Effect.logWarning(
+      `dropping a resent message that does not decode: ${info.failure.message}`,
+    )
+    return Option.none<StoredMessage>()
+  }
+  return storedFromWebMessageInfo(info.success)
+})
+
+/**
+ * The phone's answer to a peer data request. The messages it sent again for
+ * placeholders are stored and announced as a `MessagesUpsert` (`notify`), and
+ * the answer itself as `PeerDataResponse`. Like history, an answer that is
+ * not `fromMe` is spoofed and dropped.
+ */
+const receivePeerDataResponse = Effect.fnUntraced(function* (
+  env: Env,
+  decoded: DecodedMessageStanza,
+  message: Message,
+) {
+  const response = peerDataResponseOf(message)
+  if (Option.isNone(response)) return
+  if (!decoded.key.fromMe) {
+    return yield* Effect.logWarning(
+      `dropping spoofed peer data response from ${decoded.author}`,
+    )
+  }
+  const resent = (response.value.peerDataOperationResult ?? []).flatMap(
+    result => {
+      const bytes = result.placeholderMessageResendResponse?.webMessageInfoBytes
+      return bytes === undefined ? [] : [bytes]
+    },
+  )
+  const messages = (yield* Effect.forEach(resent, resentMessage)).flatMap(
+    Option.toArray,
+  )
+  if (messages.length > 0) {
+    yield* env.messages.upsert(messages).pipe(Effect.mapError(toSendError))
+    yield* publish(
+      env,
+      WhatsAppEvent.MessagesUpsert({ messages, type: 'notify' }),
+    )
+  }
+  yield* publish(
+    env,
+    WhatsAppEvent.PeerDataResponse({ response: response.value, messages }),
+  )
+})
+
+// ---------------------------------------------------------------------------
 // Incoming messages
 // ---------------------------------------------------------------------------
 
@@ -973,6 +1566,8 @@ interface Received {
   readonly stored: Option.Option<StoredMessage>
   /** Why part or all of it could not be decrypted. */
   readonly failure: Option.Option<MessageError>
+  /** The content that was decrypted, when there is any. */
+  readonly message: Option.Option<Message>
 }
 
 const stubOf = (error: MessageError) =>
@@ -995,15 +1590,23 @@ const classify = Effect.fnUntraced(function* (
 ): Effect.fn.Return<Received, SendError> {
   if (Result.isFailure(outcome)) {
     const error = outcome.failure
+    // A repeat of a message we already took in changes nothing. Peer messages
+    // (history sync, peer data) are never kept, nor retried, so their repeat
+    // is dropped without a look at the store.
     if (
       error.detail === 'DuplicateMessage' &&
-      (yield* alreadyStored(env, decoded))
+      (decoded.category === 'peer' || (yield* alreadyStored(env, decoded)))
     ) {
-      return { stored: Option.none(), failure: Option.none() }
+      return {
+        stored: Option.none(),
+        failure: Option.none(),
+        message: Option.none(),
+      }
     }
     return {
       stored: Option.some(toStoredMessage(decoded, undefined, stubOf(error))),
       failure: Option.some(error),
+      message: Option.none(),
     }
   }
   const { message, failures } = outcome.success
@@ -1012,15 +1615,17 @@ const classify = Effect.fnUntraced(function* (
     return {
       stored: Option.some(toStoredMessage(decoded, message, stubOf(failure))),
       failure: Option.some(failure),
+      message: Option.some(message),
     }
   }
   // Nothing left means the stanza only carried a sender key.
+  const empty = Object.keys(message).length === 0
   return {
-    stored:
-      Object.keys(message).length === 0
-        ? Option.none()
-        : Option.some(toStoredMessage(decoded, message)),
+    stored: empty
+      ? Option.none()
+      : Option.some(toStoredMessage(decoded, message)),
     failure: Option.none(),
+    message: empty ? Option.none() : Option.some(message),
   }
 })
 
@@ -1151,9 +1756,29 @@ const processMessage = Effect.fnUntraced(function* (
   }
   const decoded = parsed.success
   const outcome = yield* Effect.result(decryptStanza(decoded))
-  const { stored, failure } = yield* classify(env, decoded, outcome)
-  if (Option.isSome(stored)) {
+  const { stored, failure, message } = yield* classify(env, decoded, outcome)
+  // The phone's protocol messages are for the client alone: acted on below,
+  // never stored or announced (a history notification can carry megabytes).
+  const internal =
+    Option.isNone(failure) &&
+    Option.exists(
+      message,
+      content =>
+        Option.isSome(notificationOf(content)) ||
+        Option.isSome(peerDataResponseOf(content)),
+    )
+  if (Option.isSome(stored) && !internal) {
     yield* keep(env, stored.value, stanza.attrs.offline ? 'append' : 'notify')
+  }
+  // Whatever goes wrong with them, the stanza is acknowledged below.
+  const historyQueued =
+    Option.isSome(stored) && Option.isSome(message) && Option.isNone(failure)
+      ? yield* queueHistorySync(env, decoded, stored.value, message.value)
+      : false
+  if (Option.isSome(message) && Option.isNone(failure)) {
+    yield* receivePeerDataResponse(env, decoded, message.value).pipe(
+      logged('peer data response'),
+    )
   }
   if (decoded.type === 'newsletter') return yield* ack()
   if (Option.isSome(failure) && decoded.category !== 'peer') {
@@ -1166,6 +1791,17 @@ const processMessage = Effect.fnUntraced(function* (
   }
   yield* ack()
   yield* send(env, receiptStanza(deliveryReceipt(decoded)))
+  if (historyQueued) {
+    // The phone sends the next chunk once it knows this one arrived.
+    yield* send(
+      env,
+      receiptStanza({
+        jid: Jid.normalizeUser(me.id),
+        messageIds: [decoded.key.id],
+        type: 'hist_sync',
+      }),
+    )
+  }
 })
 
 /**
@@ -1312,7 +1948,7 @@ const resendStanza = Effect.fn('WhatsAppClient.resendStanza')(function* (
   return messageStanza({
     id,
     to: group ? remoteJid : requester,
-    type: stanzaTypeOf(message),
+    type: stanzaType(message),
     enc,
     ...(creds.account === undefined
       ? {}
@@ -1557,11 +2193,70 @@ const handleAck = Effect.fn('WhatsAppClient.handleAck')(function* (
 // Dispatch and construction
 // ---------------------------------------------------------------------------
 
-/** Notifications and calls are acknowledged and handed to the consumer as they are. */
-const handleNotice = (env: Env, stanza: BinaryNode) =>
-  send(env, ackStanza(stanza, undefined)).pipe(
-    Effect.andThen(publish(env, WhatsAppEvent.UnhandledNode({ node: stanza }))),
+/** The media key of a stored message, `None` when it is unknown or has no media. */
+const mediaKeyOf = (
+  env: Env,
+  key: MessageKey,
+): Effect.Effect<Option.Option<Uint8Array>, SendError> =>
+  env.messages.get(key).pipe(
+    Effect.mapError(toSendError),
+    Effect.map(found =>
+      found.pipe(
+        Option.flatMapNullishOr(stored => stored.message),
+        Option.flatMap(bytes => Result.getSuccess(Message.decode(bytes))),
+        Option.flatMap(mediaContent),
+        Option.map(content => content.reference.mediaKey),
+      ),
+    ),
   )
+
+/**
+ * The phone's answer to a re-upload request (`<notification type=mediaretry>`):
+ * the request waiting for it, if any, gets the new `directPath` (or the
+ * reason there is none), and `MediaReupload` announces it. A notification
+ * that cannot be read at all is logged and ignored.
+ */
+const handleMediaRetry = Effect.fnUntraced(function* (
+  env: Env,
+  stanza: BinaryNode,
+) {
+  // The first pass only names the message, so its media key can be looked up.
+  const named = decodeReuploadNotification(stanza, () => Option.none())
+  if (Result.isFailure(named)) {
+    return yield* Effect.logWarning(
+      `ignoring media retry notification ${stanza.attrs.id}: ${named.failure.message}`,
+    )
+  }
+  const { key } = named.success
+  const mediaKey = yield* mediaKeyOf(env, key)
+  const outcome = decodeReuploadNotification(stanza, () => mediaKey)
+  if (Result.isFailure(outcome)) {
+    return yield* Effect.logWarning(
+      `ignoring media retry notification ${key.id}: ${outcome.failure.message}`,
+    )
+  }
+  const { result } = outcome.success
+  const waiting = HashMap.get(yield* Ref.get(env.reuploads), key.id)
+  if (Option.isSome(waiting)) {
+    yield* Deferred.completeWith(waiting.value, Effect.fromResult(result))
+  }
+  yield* publish(env, WhatsAppEvent.MediaReupload({ key, result }))
+})
+
+/**
+ * Notifications and calls are acknowledged and handed to the consumer as they
+ * are. A `mediaretry` notification is also acted on, after the ack.
+ */
+const handleNotice = Effect.fn('WhatsAppClient.handleNotice')(function* (
+  env: Env,
+  stanza: BinaryNode,
+) {
+  yield* send(env, ackStanza(stanza, undefined))
+  if (stanza.tag === 'notification' && stanza.attrs.type === 'mediaretry') {
+    yield* handleMediaRetry(env, stanza).pipe(logged('media retry'))
+  }
+  yield* publish(env, WhatsAppEvent.UnhandledNode({ node: stanza }))
+})
 
 /** Routes one stanza to the code that owns it. */
 const handleNode = (
@@ -1592,6 +2287,7 @@ const make = Effect.fn('WhatsAppClient.make')(function* (): Effect.fn.Return<
   | SignalRepository
   | AuthStore
   | MessageStore
+  | Media
   | Crypto.Crypto
   | Scope.Scope
 > {
@@ -1599,6 +2295,7 @@ const make = Effect.fn('WhatsAppClient.make')(function* (): Effect.fn.Return<
   const repository = yield* SignalRepository
   const store = yield* AuthStore
   const messages = yield* MessageStore
+  const media = yield* Media
   const crypto = yield* Crypto.Crypto
   const config = yield* WhatsAppConfig
   const scope = yield* Effect.scope
@@ -1611,6 +2308,7 @@ const make = Effect.fn('WhatsAppClient.make')(function* (): Effect.fn.Return<
     store,
     messages,
     repository,
+    media,
     config,
     events,
     devices: yield* Ref.make(
@@ -1620,6 +2318,12 @@ const make = Effect.fn('WhatsAppClient.make')(function* (): Effect.fn.Return<
     retryRequests: yield* Ref.make(HashMap.empty<string, number>()),
     resends: yield* Ref.make(HashMap.empty<string, number>()),
     locks: yield* Ref.make(HashMap.empty<string, Gate>()),
+    reuploads: yield* Ref.make<Reuploads>(HashMap.empty()),
+    // Shutting the queue down ends the worker, whatever it waits for.
+    history: yield* Effect.acquireRelease(
+      Queue.unbounded<HistoryJob>(),
+      Queue.shutdown,
+    ),
   }
   const services = Context.make(Crypto.Crypto, crypto).pipe(
     Context.add(SignalRepository, repository),
@@ -1644,6 +2348,16 @@ const make = Effect.fn('WhatsAppClient.make')(function* (): Effect.fn.Return<
     discard: true,
   }).pipe(Effect.andThen(PubSub.end(events, END)), Effect.forkIn(scope))
 
+  // One chunk at a time and in order; a chunk that fails is logged and the
+  // next one is taken.
+  yield* Queue.take(env.history).pipe(
+    Effect.flatMap(job =>
+      processHistory(env, job).pipe(logged(`history sync ${job.key.id}`)),
+    ),
+    Effect.forever,
+    Effect.forkIn(scope),
+  )
+
   return WhatsAppClient.of({
     events: Stream.fromPubSub(events).pipe(
       Stream.takeWhile((event): event is WhatsAppEvent => event !== END),
@@ -1657,6 +2371,12 @@ const make = Effect.fn('WhatsAppClient.make')(function* (): Effect.fn.Return<
     sendText: (jid, text, options) => run(sendText(env, jid, text, options)),
     sendMessage: (jid, message, options) =>
       run(sendMessage(env, jid, message, options)),
+    sendMedia: (jid, mediaInput, options) =>
+      run(sendMedia(env, jid, mediaInput, options)),
+    downloadMedia: (message, options) =>
+      run(downloadMedia(env, message, options)),
+    requestMediaReupload: message => run(requestMediaReupload(env, message)),
+    requestHistory: options => run(requestHistory(env, options)),
     readMessages: keys => run(readMessages(env, keys)),
     sendReceipt: (jid, participant, messageIds, type) =>
       run(sendReceipt(env, jid, participant, messageIds, type)),
@@ -1673,27 +2393,40 @@ export class WhatsAppClient extends Context.Service<
 >()('@robotina/whatsapp/WhatsAppClient') {
   /**
    * The client on top of a `Connection`. Building the layer subscribes to the
-   * connection's stanzas and starts handling them; the layer's scope owns that
-   * work.
+   * connection's stanzas and starts handling them, and starts the worker that
+   * processes history chunks; the layer's scope owns that work.
    */
   static readonly layer: Layer.Layer<
     WhatsAppClient,
     never,
-    Connection | SignalRepository | AuthStore | MessageStore | Crypto.Crypto
+    | Connection
+    | SignalRepository
+    | AuthStore
+    | MessageStore
+    | Media
+    | Crypto.Crypto
   > = Layer.effect(WhatsAppClient, make())
 
   /**
-   * Everything wired for a WebSocket: `layer` with `SignalRepository.layer`
-   * and `Connection.layerWebSocket`. Building it dials and handshakes, so it
-   * can fail with a `ConnectionError`.
+   * Everything wired for a WebSocket: `layer` with `SignalRepository.layer`,
+   * `Media.layer` and `Connection.layerWebSocket`. Building it dials and
+   * handshakes, so it can fail with a `ConnectionError`. Media moves over
+   * HTTP, so the consumer provides an `HttpClient.HttpClient`:
+   * `FetchHttpClient.layer` from `effect/http` in a browser, Node or Bun.
    */
   static readonly layerWebSocket: Layer.Layer<
     WhatsAppClient,
     ConnectionError,
-    Socket.WebSocketConstructor | AuthStore | MessageStore | Crypto.Crypto
+    | Socket.WebSocketConstructor
+    | HttpClient.HttpClient
+    | AuthStore
+    | MessageStore
+    | Crypto.Crypto
   > = WhatsAppClient.layer.pipe(
     Layer.provide(
-      Layer.mergeAll(SignalRepository.layer, Connection.layerWebSocket),
+      Layer.mergeAll(SignalRepository.layer, Media.layer).pipe(
+        Layer.provideMerge(Connection.layerWebSocket),
+      ),
     ),
   )
 }

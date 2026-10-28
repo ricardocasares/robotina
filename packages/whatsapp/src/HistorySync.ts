@@ -41,7 +41,7 @@ import { Array as Arr, Effect, Option, Result, Schema, Struct } from 'effect'
 import type { MessageKey } from './AuthCreds'
 import * as Jid from './Jid'
 import { StoredMessage } from './MessageStore'
-import { storedFromWebMessageInfo, unwrapMessage } from './Messages'
+import { protoKey, storedFromWebMessageInfo, unwrapMessage } from './Messages'
 import { Bytes } from './Types'
 import {
   GroupParticipantRank,
@@ -62,7 +62,6 @@ import type {
   HistorySyncNotification,
   Message,
   PeerDataOperationRequestResponseMessage,
-  MessageKey as ProtoMessageKey,
 } from './proto/Message'
 
 // ---------------------------------------------------------------------------
@@ -838,13 +837,6 @@ export const tcTokenEntries = (
 
 // ---------------------------------------------------------------------------
 // Requests to the phone
-
-const protoKey = (key: MessageKey): ProtoMessageKey => ({
-  remoteJid: key.remoteJid,
-  fromMe: key.fromMe,
-  id: key.id,
-  ...(key.participant === undefined ? {} : { participant: key.participant }),
-})
 
 /** `BigInt` of a finite number of milliseconds, 0 ("unknown") for NaN or infinity. */
 const toMilliseconds = (value: number): bigint =>

@@ -2,6 +2,7 @@ import {
   Context,
   Duration,
   Effect,
+  Fiber,
   Layer,
   Option,
   Queue,
@@ -13,27 +14,51 @@ import { Socket } from 'effect/socket'
 import { TestClock } from 'effect/testing'
 
 import { assert, layer } from '@effect/vitest'
+import { hexToBytes } from '@noble/hashes/utils.js'
 
 import { AuthCreds } from './AuthCreds'
 import type { MessageKey } from './AuthCreds'
 import { AuthStore } from './AuthStore'
-import { allChildren, child, childUInt, children, node } from './BinaryNode'
+import {
+  allChildren,
+  child,
+  childBytes,
+  childUInt,
+  children,
+  node,
+} from './BinaryNode'
 import type { BinaryNode } from './BinaryNode'
 import { withConfig } from './Config'
 import type { WhatsAppConfigService } from './Config'
 import { Connection } from './Connection'
-import { Curve, equals } from './Crypto'
+import { Curve, aesGcmDecrypt, aesGcmEncrypt, equals, sha256 } from './Crypto'
 import { ConnectionState, WhatsAppEvent } from './Events'
+import * as History from './HistorySync'
+import { Media, MediaError } from './Media'
+import type { MediaInput } from './Media'
+import * as MediaCrypto from './MediaCrypto'
 import { MessageStore } from './MessageStore'
 import type { StoredMessage } from './MessageStore'
 import { encodeDeviceIdentity, reactionMessage, textMessage } from './Messages'
 import { SignalRepository } from './SignalRepository'
 import { SendError, WhatsAppClient } from './WhatsAppClient'
+import * as F from './fixtures/historySync'
+import { HistorySync } from './proto/HistorySync'
 import {
+  HistorySyncType,
+  MediaRetryNotification,
+  MediaRetryResultType,
   Message,
+  PeerDataOperationRequestType,
+  ProtocolMessageType,
+  ServerErrorReceipt,
+  WebMessageInfo,
   WebMessageInfoStatus,
   WebMessageInfoStubType,
 } from './proto/Message'
+import type { HistorySyncNotification } from './proto/Message'
+import { make as makeMediaServer } from './testing/FakeMediaServer'
+import type { FakeMediaServer } from './testing/FakeMediaServer'
 import { bundleFromCreds, make as makePeer, textOf } from './testing/FakePeer'
 import type { FakePeer } from './testing/FakePeer'
 import { make as makeFakeServer } from './testing/FakeServer'
@@ -113,6 +138,8 @@ const isState =
 
 interface Harness {
   readonly server: FakeServer
+  /** The media CDN the client uploads to and downloads from. */
+  readonly cdn: FakeMediaServer
   readonly client: WhatsAppClient['Service']
   readonly stores: Stores
   /** Takes events until one has the tag (and passes `where`). */
@@ -127,20 +154,24 @@ interface Harness {
 }
 
 /**
- * The whole stack on top of `server`: `Connection`, `SignalRepository` and the
- * client, sharing `stores`, plus a queue of the client's events.
+ * The whole stack on top of `server`: `Connection`, `SignalRepository`, `Media`
+ * (over a fake media CDN) and the client, sharing `stores`, plus a queue of
+ * the client's events.
  */
 const startClient = Effect.fnUntraced(function* (
   server: FakeServer,
   stores: Stores,
   config: Partial<WhatsAppConfigService> = {},
 ) {
+  const cdn = yield* makeMediaServer()
   const context = yield* Layer.build(
     WhatsAppClient.layer.pipe(
       Layer.provide(
-        Layer.mergeAll(
-          Connection.layer.pipe(Layer.provide(server.socketLayer)),
-          SignalRepository.layer,
+        Layer.mergeAll(SignalRepository.layer, Media.layer).pipe(
+          Layer.provideMerge(
+            Connection.layer.pipe(Layer.provide(server.socketLayer)),
+          ),
+          Layer.provide(cdn.layer),
         ),
       ),
       Layer.provide(
@@ -175,7 +206,7 @@ const startClient = Effect.fnUntraced(function* (
       if (isState(tag)(state)) return state
     }
   })
-  return { server, client, stores, next, nextState } satisfies Harness
+  return { server, cdn, client, stores, next, nextState } satisfies Harness
 })
 
 interface Scenario extends Harness {
@@ -190,6 +221,8 @@ interface ScenarioOptions {
   readonly peerDevices?: ReadonlyArray<number>
   /** Further devices of our account that the server lists. */
   readonly meDevices?: ReadonlyArray<string>
+  /** Collects the size of every `MessageStore.upsert` call. */
+  readonly upserts?: Array<number>
 }
 
 /** A logged-in device with a simulated peer attached to the server. */
@@ -209,7 +242,21 @@ const scenario = Effect.fnUntraced(function* (options: ScenarioOptions = {}) {
       ? {}
       : { meDevices: options.meDevices }),
   })
-  const stores = yield* makeStores(loggedIn)
+  const plain = yield* makeStores(loggedIn)
+  const { upserts } = options
+  const stores: Stores =
+    upserts === undefined
+      ? plain
+      : {
+          ...plain,
+          messages: {
+            ...plain.messages,
+            upsert: messages => {
+              upserts.push(messages.length)
+              return plain.messages.upsert(messages)
+            },
+          },
+        }
   const harness = yield* startClient(server, stores, options.config)
   if (options.login !== false) {
     yield* server.loginSuccess({ lid: ME_LID })
@@ -331,6 +378,204 @@ const closedWebSocket: Socket.WebSocketLike = {
 
 const garbage = (length: number): Uint8Array =>
   Uint8Array.from({ length }, (_, i) => (i * 37 + 11) & 0xff)
+
+const utf8 = new TextEncoder()
+
+/** Unwraps a value the test knows is there. */
+const required = <A>(value: A | undefined, what: string): A =>
+  value ?? assert.fail(`no ${what}`)
+
+/** zlib, like the phone compresses a `HistorySync` with. */
+const deflate = (data: Uint8Array) =>
+  Effect.promise(async () => {
+    const stream = new Blob([data.slice()])
+      .stream()
+      .pipeThrough(new CompressionStream('deflate'))
+    return new Uint8Array(await new Response(stream).arrayBuffer())
+  })
+
+/** Every `<enc>` of a message stanza: the shared one, then those per device. */
+const encNodes = (stanza: BinaryNode): ReadonlyArray<BinaryNode> => [
+  ...children(stanza, 'enc'),
+  ...children(
+    child(stanza, 'participants').pipe(Option.getOrUndefined),
+    'to',
+  ).flatMap(to => children(to, 'enc')),
+]
+
+/** The `mediatype` of every `<enc>` of a message stanza. */
+const mediaTypes = (stanza: BinaryNode): ReadonlyArray<string | undefined> =>
+  encNodes(stanza).map(enc => enc.attrs.mediatype)
+
+const isServerError = (stanza: BinaryNode) =>
+  stanza.tag === 'receipt' && stanza.attrs.type === 'server-error'
+
+const isNoticeAck = (stanza: BinaryNode) =>
+  stanza.tag === 'ack' && stanza.attrs.class === 'notification'
+
+/** What the client sent about message `id`: the ack and receipts, as `tag` or `tag:type`. */
+const repliesTo = (server: FakeServer, id: string) =>
+  sentMatching(
+    server,
+    stanza =>
+      (stanza.tag === 'ack' || stanza.tag === 'receipt') &&
+      stanza.attrs.id === id,
+  ).pipe(
+    Effect.map(all =>
+      all.map(stanza =>
+        stanza.tag === 'ack'
+          ? 'ack'
+          : `receipt:${stanza.attrs.type ?? 'delivery'}`,
+      ),
+    ),
+  )
+
+/** The phone: device 0 of our own account, attached so the client can fetch its keys. */
+const attachPhone = Effect.fnUntraced(function* (h: Harness) {
+  const phone = yield* makePeer({ jid: ME_USER })
+  yield* phone.attach(h.server, { me: { id: ME, lid: ME_LID } })
+  return phone
+})
+
+/** `from` writes `message` to the client as a peer message (`category="peer"`). */
+const sendPeerMessage = Effect.fnUntraced(function* (
+  h: Scenario,
+  from: FakePeer,
+  message: Message,
+  id: string,
+) {
+  const stanza = yield* from.encryptFor(
+    { jid: ME, bundle: yield* clientBundle(h.stores) },
+    message,
+    { id, attrs: { category: 'peer' } },
+  )
+  yield* h.server.send(stanza)
+})
+
+/** The peer writes any message to the client; resolves once the client announced it. */
+const peerSendsMessage = Effect.fnUntraced(function* (
+  h: Scenario,
+  message: Message,
+  id: string,
+) {
+  const stanza = yield* h.peer.encryptFor(
+    { jid: ME, bundle: yield* clientBundle(h.stores) },
+    message,
+    { id },
+  )
+  yield* h.server.send(stanza)
+  const upsert = yield* h.next(
+    'MessagesUpsert',
+    e => e.messages[0]?.key.id === id,
+  )
+  return required(upsert.messages[0], 'upserted message')
+})
+
+/** An image the peer sent, whose encrypted blob the CDN holds at `directPath`. */
+const cdnImage = Effect.fnUntraced(function* (
+  h: Harness,
+  plaintext: Uint8Array,
+  directPath: string,
+  mediaKey: Uint8Array,
+) {
+  const blob = MediaCrypto.encryptWithKey(plaintext, mediaKey, 'image')
+  yield* h.cdn.put(directPath, blob.data)
+  return {
+    blob,
+    message: {
+      imageMessage: {
+        url: `https://mmg.whatsapp.net${directPath}`,
+        directPath,
+        mediaKey,
+        mimetype: 'image/jpeg',
+        fileSha256: blob.fileSha256,
+        fileEncSha256: blob.fileEncSha256,
+        fileLength: BigInt(blob.fileLength),
+      },
+    } satisfies Message,
+  }
+})
+
+/**
+ * The phone's `mediaretry` notification for message `messageId` in `chat`: an
+ * answer encrypted under the retry key of `mediaKey`.
+ */
+const mediaRetryNotification = (options: {
+  readonly messageId: string
+  readonly chat: string
+  readonly mediaKey: Uint8Array
+  readonly result: MediaRetryResultType
+  readonly directPath?: string
+}): BinaryNode => {
+  const iv = garbage(12)
+  const answer = MediaRetryNotification.encode({
+    stanzaId: options.messageId,
+    result: options.result,
+    ...(options.directPath === undefined
+      ? {}
+      : { directPath: options.directPath }),
+  })
+  const ciphertext = aesGcmEncrypt(
+    MediaCrypto.retryKey(options.mediaKey),
+    iv,
+    answer,
+    utf8.encode(options.messageId),
+  )
+  return node(
+    'notification',
+    {
+      from: ME_USER,
+      id: options.messageId,
+      type: 'mediaretry',
+      t: String(NOW_S),
+    },
+    [
+      node('rmr', { jid: options.chat, from_me: 'false' }),
+      node('encrypt', {}, [
+        node('enc_p', {}, ciphertext),
+        node('enc_iv', {}, iv),
+      ]),
+    ],
+  )
+}
+
+/** The message id a re-upload request asks about, read as the phone does. */
+const reuploadRequestId = (request: BinaryNode, mediaKey: Uint8Array) => {
+  const encrypt = Option.getOrThrow(child(request, 'encrypt'))
+  const ciphertext = Option.getOrThrow(childBytes(encrypt, 'enc_p'))
+  const iv = Option.getOrThrow(childBytes(encrypt, 'enc_iv'))
+  const plaintext = Result.getOrThrow(
+    aesGcmDecrypt(
+      MediaCrypto.retryKey(mediaKey),
+      iv,
+      ciphertext,
+      utf8.encode(request.attrs.id ?? ''),
+    ),
+  )
+  return Result.getOrThrow(ServerErrorReceipt.decode(plaintext)).stanzaId
+}
+
+/** A peer message carrying a history sync notification. */
+const historyMessage = (notification: HistorySyncNotification): Message => ({
+  protocolMessage: {
+    type: ProtocolMessageType.HISTORY_SYNC_NOTIFICATION,
+    historySyncNotification: notification,
+  },
+})
+
+/** A notification that carries the (zlib, hex) chunk inline. */
+const inlineChunk = (
+  zlibHex: string,
+  rest: HistorySyncNotification = {},
+): Message =>
+  historyMessage({
+    initialHistBootstrapInlinePayload: hexToBytes(zlibHex),
+    ...rest,
+  })
+
+/** The chat of the bootstrap fixture and the id of its message. */
+const BOB_PN = '5511999998888@s.whatsapp.net'
+const BOOTSTRAP_MESSAGE_ID = '3EB0B033'
 
 // ---------------------------------------------------------------------------
 // Tests
@@ -1963,6 +2208,7 @@ layer(Fixtures.layer.pipe(Layer.provideMerge(layerTestCrypto)))(
           const error = yield* Layer.build(
             WhatsAppClient.layerWebSocket.pipe(
               Layer.provide(constructor),
+              Layer.provide((yield* makeMediaServer()).layer),
               Layer.provide(
                 Layer.mergeAll(
                   Layer.succeed(AuthStore, stores.auth),
@@ -1986,6 +2232,1512 @@ layer(Fixtures.layer.pipe(Layer.provideMerge(layerTestCrypto)))(
         assert.strictEqual(event._tag, 'ConnectionUpdate')
         assert.isTrue(
           event._tag === 'ConnectionUpdate' && event.state._tag === 'Closed',
+        )
+      }),
+    )
+
+    // -- sending media -----------------------------------------------------------
+
+    it.effect('uploads an image and sends it as media to every device', () =>
+      Effect.gen(function* () {
+        const h = yield* scenario({ peerDevices: [0, 2] })
+        const data = garbage(300)
+        const stored = yield* h.client.sendMedia(PEER, {
+          kind: 'image',
+          data,
+          caption: 'look at this',
+          mimetype: 'image/png',
+          width: 640,
+          height: 480,
+        })
+
+        // The encrypted blob went to the CDN with the token the protocol asks.
+        const uploads = yield* h.cdn.uploads
+        assert.lengthOf(uploads, 1)
+        const upload = required(uploads[0], 'upload')
+        assert.strictEqual(upload.hostname, 'mmg.test')
+        assert.strictEqual(upload.path, '/mms/image')
+        assert.strictEqual(upload.auth, 'test-auth')
+        assert.strictEqual(upload.headers['origin'], 'https://web.whatsapp.com')
+        assert.strictEqual(
+          upload.headers['content-type'],
+          'application/octet-stream',
+        )
+
+        // The stanza is a media message, and every enc says what it carries.
+        const stanza = yield* expectNode(
+          h.server,
+          withId('message', stored.key.id),
+        )
+        assert.strictEqual(stanza.attrs.type, 'media')
+        assert.deepStrictEqual(participantsOf(stanza), [PEER, PEER_DEVICE_2])
+        assert.deepStrictEqual(mediaTypes(stanza), ['image', 'image'])
+
+        // The peer reads the message that describes the blob...
+        const read = yield* h.peer.decryptIncoming(stanza)
+        const image = required(read.message.imageMessage, 'imageMessage')
+        assert.strictEqual(image.caption, 'look at this')
+        assert.strictEqual(image.mimetype, 'image/png')
+        assert.strictEqual(image.width, 640)
+        assert.strictEqual(image.height, 480)
+        assert.strictEqual(image.fileLength, BigInt(data.length))
+        assert.strictEqual(image.mediaKeyTimestamp, BigInt(NOW_S))
+        assert.strictEqual(image.directPath, upload.directPath)
+        assert.strictEqual(image.url, `https://mmg.test${upload.directPath}`)
+        const fileSha256 = required(image.fileSha256, 'fileSha256')
+        const fileEncSha256 = required(image.fileEncSha256, 'fileEncSha256')
+        assert.isTrue(equals(fileSha256, sha256(data)))
+        assert.isTrue(equals(fileEncSha256, sha256(upload.body)))
+        assert.strictEqual(upload.token, MediaCrypto.uploadToken(fileEncSha256))
+
+        // ...and its key opens what the CDN holds.
+        const decrypted = MediaCrypto.decrypt(
+          upload.body,
+          required(image.mediaKey, 'mediaKey'),
+          'image',
+          { fileSha256, fileEncSha256, fileLength: image.fileLength },
+        )
+        assert.isTrue(equals(Result.getOrThrow(decrypted), data))
+
+        // What we stored is what we sent.
+        assert.deepStrictEqual(messageOf(stored).imageMessage, image)
+        assert.strictEqual(stored.status, WebMessageInfoStatus.PENDING)
+        assert.strictEqual(stored.key.remoteJid, PEER)
+      }),
+    )
+
+    it.effect(
+      'names voice notes, GIFs, documents and stickers in the stanza',
+      () =>
+        Effect.gen(function* () {
+          const h = yield* scenario()
+          const send = Effect.fnUntraced(function* (media: MediaInput) {
+            const stored = yield* h.client.sendMedia(PEER, media)
+            const stanza = yield* expectNode(
+              h.server,
+              withId('message', stored.key.id),
+            )
+            return { stanza, read: yield* h.peer.decryptIncoming(stanza) }
+          })
+
+          const voice = yield* send({
+            kind: 'audio',
+            data: garbage(80),
+            ptt: true,
+            seconds: 3,
+          })
+          assert.strictEqual(voice.stanza.attrs.type, 'media')
+          assert.deepStrictEqual(mediaTypes(voice.stanza), ['ptt'])
+          assert.strictEqual(voice.read.message.audioMessage?.ptt, true)
+          assert.strictEqual(voice.read.message.audioMessage?.seconds, 3)
+          assert.strictEqual(
+            voice.read.message.audioMessage?.mimetype,
+            'audio/ogg; codecs=opus',
+          )
+
+          const gif = yield* send({
+            kind: 'video',
+            data: garbage(90),
+            gifPlayback: true,
+          })
+          assert.deepStrictEqual(mediaTypes(gif.stanza), ['gif'])
+          assert.strictEqual(gif.read.message.videoMessage?.gifPlayback, true)
+
+          const document = yield* send({ kind: 'document', data: garbage(70) })
+          assert.deepStrictEqual(mediaTypes(document.stanza), ['document'])
+          assert.strictEqual(
+            document.read.message.documentMessage?.fileName,
+            'file',
+          )
+          assert.strictEqual(
+            document.read.message.documentMessage?.mimetype,
+            'application/pdf',
+          )
+
+          const sticker = yield* send({ kind: 'sticker', data: garbage(60) })
+          assert.deepStrictEqual(mediaTypes(sticker.stanza), ['sticker'])
+          assert.strictEqual(
+            sticker.read.message.stickerMessage?.mimetype,
+            'image/webp',
+          )
+
+          // Each kind went to its own upload path.
+          assert.deepStrictEqual(
+            (yield* h.cdn.uploads).map(upload => upload.path),
+            ['/mms/audio', '/mms/video', '/mms/document', '/mms/image'],
+          )
+        }),
+    )
+
+    it.effect('quotes the message it replies to and keeps the mentions', () =>
+      Effect.gen(function* () {
+        const h = yield* scenario()
+        const received = required(
+          (yield* peerSays(h, 'hello there', 'PEER-1')).messages[0],
+          'message',
+        )
+        const stored = yield* h.client.sendMedia(
+          PEER,
+          {
+            kind: 'image',
+            data: garbage(40),
+            contextInfo: { mentionedJid: [PEER] },
+          },
+          { quoted: received },
+        )
+        const stanza = yield* expectNode(
+          h.server,
+          withId('message', stored.key.id),
+        )
+        const read = yield* h.peer.decryptIncoming(stanza)
+        const context = read.message.imageMessage?.contextInfo
+        assert.strictEqual(context?.stanzaId, 'PEER-1')
+        assert.strictEqual(context?.participant, PEER)
+        assert.strictEqual(textOf(context?.quotedMessage ?? {}), 'hello there')
+        assert.deepStrictEqual(context?.mentionedJid, [PEER])
+        assert.deepStrictEqual(
+          messageOf(stored).imageMessage?.contextInfo,
+          context,
+        )
+      }),
+    )
+
+    it.effect('wraps view-once media like WhatsApp Web does', () =>
+      Effect.gen(function* () {
+        const h = yield* scenario()
+        const stored = yield* h.client.sendMedia(PEER, {
+          kind: 'image',
+          data: garbage(50),
+          viewOnce: true,
+        })
+        const wrapped = messageOf(stored).viewOnceMessageV2?.message
+        assert.strictEqual(wrapped?.imageMessage?.viewOnce, true)
+
+        const stanza = yield* expectNode(
+          h.server,
+          withId('message', stored.key.id),
+        )
+        assert.strictEqual(stanza.attrs.type, 'media')
+        assert.deepStrictEqual(mediaTypes(stanza), ['image'])
+        const read = yield* h.peer.decryptIncoming(stanza)
+        assert.strictEqual(read.message.imageMessage?.viewOnce, true)
+      }),
+    )
+
+    it.effect('fails with Media and stores nothing when the upload fails', () =>
+      Effect.gen(function* () {
+        const h = yield* scenario()
+        yield* h.cdn.failNextUpload('mmg.test')
+        const error = yield* h.client
+          .sendMedia(PEER, { kind: 'image', data: garbage(30) })
+          .pipe(Effect.flip)
+        assert.instanceOf(error, SendError)
+        assert.strictEqual(error.reason, 'Media')
+        assert.instanceOf(error.cause, MediaError)
+        assert.strictEqual(
+          error.cause instanceof MediaError ? error.cause.reason : undefined,
+          'Upload',
+        )
+        yield* barrier(h)
+        assert.lengthOf(yield* sentMatching(h.server, isTag('message')), 0)
+        assert.lengthOf(yield* h.stores.messages.list(PEER), 0)
+
+        // The failure leaves the client usable.
+        const stored = yield* h.client.sendMedia(PEER, {
+          kind: 'image',
+          data: garbage(30),
+        })
+        yield* expectNode(h.server, withId('message', stored.key.id))
+      }),
+    )
+
+    it.effect('does not upload while the connection is not open', () =>
+      Effect.gen(function* () {
+        const h = yield* scenario({ login: false })
+        const error = yield* h.client
+          .sendMedia(PEER, { kind: 'image', data: garbage(30) })
+          .pipe(Effect.flip)
+        assert.strictEqual(error.reason, 'NotConnected')
+        assert.lengthOf(yield* h.cdn.requests, 0)
+      }),
+    )
+
+    // -- downloading media -------------------------------------------------------
+
+    it.effect('downloads and decrypts the media of a received message', () =>
+      Effect.gen(function* () {
+        const h = yield* scenario()
+        const plaintext = garbage(500)
+        const path = '/v/t62.7118-24/image-1?ccb=11-4&oh=test'
+        const { message } = yield* cdnImage(h, plaintext, path, garbage(32))
+        const stored = yield* peerSendsMessage(h, message, 'IMG-1')
+
+        const bytes = yield* h.client.downloadMedia(stored)
+        assert.isTrue(equals(bytes, plaintext))
+        // A bare message works too; there is just no key to ask the phone with.
+        assert.isTrue(equals(yield* h.client.downloadMedia(message), plaintext))
+        // The CDN was asked on the media host, as a browser would.
+        const requests = yield* h.cdn.requests
+        assert.lengthOf(requests, 2)
+        assert.strictEqual(
+          required(requests[0], 'request').url,
+          `https://mmg.whatsapp.net${path}`,
+        )
+        assert.strictEqual(
+          required(requests[0], 'request').headers['origin'],
+          'https://web.whatsapp.com',
+        )
+      }),
+    )
+
+    it.effect('refuses what is not downloadable media', () =>
+      Effect.gen(function* () {
+        const h = yield* scenario()
+        const text = yield* peerSendsMessage(h, textMessage('just text'), 'T-1')
+        const textError = yield* h.client.downloadMedia(text).pipe(Effect.flip)
+        assert.strictEqual(textError.reason, 'Media')
+        assert.strictEqual(
+          textError.cause instanceof MediaError
+            ? textError.cause.reason
+            : undefined,
+          'NotMedia',
+        )
+
+        // Media without a key cannot be decrypted, so there is nothing to fetch.
+        const keyless = yield* h.client
+          .downloadMedia({ imageMessage: { directPath: '/v/x', url: 'u' } })
+          .pipe(Effect.flip)
+        assert.strictEqual(keyless.reason, 'Media')
+
+        // A stored message without content, or with garbage for content.
+        const { message: _content, ...withoutContent } = text
+        const empty = yield* h.client
+          .downloadMedia(withoutContent)
+          .pipe(Effect.flip)
+        assert.strictEqual(empty.reason, 'Protocol')
+        const broken = yield* h.client
+          .downloadMedia({ ...text, message: Uint8Array.of(7) })
+          .pipe(Effect.flip)
+        assert.strictEqual(broken.reason, 'Protocol')
+        assert.lengthOf(yield* h.cdn.requests, 0)
+      }),
+    )
+
+    it.effect('fails a download whose blob was tampered with', () =>
+      Effect.gen(function* () {
+        const h = yield* scenario()
+        const path = '/v/t62.7118-24/image-2?ccb=11-4&oh=test'
+        const { blob, message } = yield* cdnImage(
+          h,
+          garbage(200),
+          path,
+          garbage(32),
+        )
+        const damaged = blob.data.slice()
+        damaged[3] = (damaged[3] ?? 0) ^ 0xff
+        yield* h.cdn.put(path, damaged)
+        const error = yield* h.client.downloadMedia(message).pipe(Effect.flip)
+        assert.strictEqual(error.reason, 'Media')
+        assert.strictEqual(
+          error.cause instanceof MediaError ? error.cause.reason : undefined,
+          'Crypto',
+        )
+      }),
+    )
+
+    // -- media that expired ------------------------------------------------------
+
+    it.effect('asks the phone to upload expired media again', () =>
+      Effect.gen(function* () {
+        const h = yield* scenario()
+        const plaintext = garbage(400)
+        const mediaKey = garbage(32)
+        const oldPath = '/v/t62.7118-24/old-1?ccb=11-4&oh=test'
+        const newPath = '/v/t62.7118-24/new-1?ccb=11-4&oh=test'
+        const { blob, message } = yield* cdnImage(
+          h,
+          plaintext,
+          oldPath,
+          mediaKey,
+        )
+        const stored = yield* peerSendsMessage(h, message, 'IMG-EXP')
+        yield* h.cdn.expire(oldPath)
+
+        const download = yield* h.client
+          .downloadMedia(stored)
+          .pipe(Effect.forkChild)
+
+        // The request: a server-error receipt to our own user, naming the
+        // message, with the id sealed under the media's retry key.
+        const request = yield* expectNode(h.server, isServerError)
+        assert.deepStrictEqual(request.attrs, {
+          id: 'IMG-EXP',
+          to: ME_USER,
+          type: 'server-error',
+        })
+        assert.deepStrictEqual(
+          child(request, 'rmr').pipe(Option.getOrThrow).attrs,
+          {
+            jid: PEER,
+            from_me: 'false',
+          },
+        )
+        assert.strictEqual(reuploadRequestId(request, mediaKey), 'IMG-EXP')
+
+        // The phone uploads it again and says where.
+        yield* h.cdn.put(newPath, blob.data)
+        yield* h.server.send(
+          mediaRetryNotification({
+            messageId: 'IMG-EXP',
+            chat: PEER,
+            mediaKey,
+            result: MediaRetryResultType.SUCCESS,
+            directPath: newPath,
+          }),
+        )
+        assert.isTrue(equals(yield* Fiber.join(download), plaintext))
+
+        const reupload = yield* h.next('MediaReupload')
+        assert.deepStrictEqual(reupload.key, {
+          remoteJid: PEER,
+          fromMe: false,
+          id: 'IMG-EXP',
+        })
+        assert.deepStrictEqual(Result.getOrThrow(reupload.result), {
+          directPath: newPath,
+        })
+        // The notification is acknowledged and still handed on.
+        const ack = yield* expectNode(h.server, isNoticeAck)
+        assert.strictEqual(ack.attrs.id, 'IMG-EXP')
+        const unhandled = yield* h.next('UnhandledNode')
+        assert.strictEqual(unhandled.node.attrs.type, 'mediaretry')
+        // The stored message is left as it was.
+        assert.deepStrictEqual(
+          yield* h.stores.messages.get(stored.key).pipe(Effect.orDie),
+          Option.some(stored),
+        )
+      }),
+    )
+
+    it.effect('does not ask when told not to, or when it has no key', () =>
+      Effect.gen(function* () {
+        const h = yield* scenario()
+        const path = '/v/t62.7118-24/old-2?ccb=11-4&oh=test'
+        const { message } = yield* cdnImage(h, garbage(90), path, garbage(32))
+        const stored = yield* peerSendsMessage(h, message, 'IMG-GONE')
+        yield* h.cdn.expire(path)
+
+        const refused = yield* h.client
+          .downloadMedia(stored, { reupload: false })
+          .pipe(Effect.flip)
+        assert.strictEqual(refused.reason, 'Media')
+        assert.strictEqual(
+          refused.cause instanceof MediaError
+            ? refused.cause.reason
+            : undefined,
+          'Expired',
+        )
+        // A bare message names no key the phone could be asked about.
+        const bare = yield* h.client.downloadMedia(message).pipe(Effect.flip)
+        assert.strictEqual(bare.reason, 'Media')
+
+        yield* barrier(h)
+        assert.lengthOf(yield* sentMatching(h.server, isServerError), 0)
+      }),
+    )
+
+    it.effect('reports a phone that cannot upload the media again', () =>
+      Effect.gen(function* () {
+        const h = yield* scenario()
+        const mediaKey = garbage(32)
+        const path = '/v/t62.7118-24/old-3?ccb=11-4&oh=test'
+        const { message } = yield* cdnImage(h, garbage(90), path, mediaKey)
+        const first = yield* peerSendsMessage(h, message, 'IMG-ERR')
+        const second = yield* peerSendsMessage(h, message, 'IMG-LOST')
+        yield* h.cdn.expire(path)
+
+        // `<error code="2"/>` instead of an encrypted answer.
+        const failing = yield* h.client
+          .downloadMedia(first)
+          .pipe(Effect.forkChild)
+        yield* expectNode(h.server, isServerError)
+        yield* h.server.send(
+          node(
+            'notification',
+            { from: ME_USER, id: 'IMG-ERR', type: 'mediaretry' },
+            [
+              node('rmr', { jid: PEER, from_me: 'false' }),
+              node('error', { code: '2' }),
+            ],
+          ),
+        )
+        const error = yield* Fiber.join(failing).pipe(Effect.flip)
+        assert.strictEqual(error.reason, 'Media')
+        const reupload = yield* h.next('MediaReupload')
+        assert.strictEqual(reupload.key.id, 'IMG-ERR')
+        assert.isTrue(Result.isFailure(reupload.result))
+
+        // The phone no longer has it: NOT_FOUND means it is gone for good.
+        const lost = yield* h.client
+          .requestMediaReupload(second)
+          .pipe(Effect.forkChild)
+        yield* expectNode(h.server, isServerError)
+        yield* h.server.send(
+          mediaRetryNotification({
+            messageId: 'IMG-LOST',
+            chat: PEER,
+            mediaKey,
+            result: MediaRetryResultType.NOT_FOUND,
+          }),
+        )
+        const gone = yield* Fiber.join(lost).pipe(Effect.flip)
+        assert.strictEqual(gone.reason, 'Media')
+        assert.strictEqual(
+          gone.cause instanceof MediaError ? gone.cause.reason : undefined,
+          'Expired',
+        )
+        const answer = yield* h.next('MediaReupload')
+        assert.strictEqual(answer.key.id, 'IMG-LOST')
+        assert.strictEqual(
+          Result.isFailure(answer.result)
+            ? answer.result.failure.reason
+            : undefined,
+          'Expired',
+        )
+      }),
+    )
+
+    it.effect(
+      'gives up when the phone does not answer, then starts afresh',
+      () =>
+        Effect.gen(function* () {
+          const h = yield* scenario()
+          const mediaKey = garbage(32)
+          const path = '/v/t62.7118-24/old-4?ccb=11-4&oh=test'
+          const { message } = yield* cdnImage(h, garbage(90), path, mediaKey)
+          const stored = yield* peerSendsMessage(h, message, 'IMG-SILENT')
+          yield* h.cdn.expire(path)
+
+          const waiting = yield* h.client
+            .requestMediaReupload(stored)
+            .pipe(Effect.forkChild)
+          yield* expectNode(h.server, isServerError)
+          yield* TestClock.adjust(Duration.seconds(61))
+          const error = yield* Fiber.join(waiting).pipe(Effect.flip)
+          assert.strictEqual(error.reason, 'Connection')
+          assert.include(error.message, 'no re-upload answer')
+
+          // A late answer is announced and wakes nobody.
+          yield* h.server.send(
+            mediaRetryNotification({
+              messageId: 'IMG-SILENT',
+              chat: PEER,
+              mediaKey,
+              result: MediaRetryResultType.SUCCESS,
+              directPath: '/v/late',
+            }),
+          )
+          const late = yield* h.next('MediaReupload')
+          assert.deepStrictEqual(Result.getOrThrow(late.result), {
+            directPath: '/v/late',
+          })
+
+          // The next request is a request of its own.
+          const again = yield* h.client
+            .requestMediaReupload(stored)
+            .pipe(Effect.forkChild)
+          const request = yield* expectNode(h.server, isServerError)
+          assert.strictEqual(reuploadRequestId(request, mediaKey), 'IMG-SILENT')
+          yield* h.server.send(
+            mediaRetryNotification({
+              messageId: 'IMG-SILENT',
+              chat: PEER,
+              mediaKey,
+              result: MediaRetryResultType.SUCCESS,
+              directPath: '/v/second',
+            }),
+          )
+          assert.deepStrictEqual(yield* Fiber.join(again), {
+            directPath: '/v/second',
+          })
+        }),
+    )
+
+    it.effect('shares one re-upload request between concurrent callers', () =>
+      Effect.gen(function* () {
+        const h = yield* scenario()
+        const mediaKey = garbage(32)
+        const path = '/v/t62.7118-24/old-5?ccb=11-4&oh=test'
+        const { message } = yield* cdnImage(h, garbage(90), path, mediaKey)
+        const stored = yield* peerSendsMessage(h, message, 'IMG-TWICE')
+
+        const start = h.client
+          .requestMediaReupload(stored)
+          .pipe(Effect.forkChild({ startImmediately: true }))
+        const first = yield* start
+        const second = yield* start
+        yield* expectNode(h.server, isServerError)
+        yield* barrier(h)
+        yield* h.server.send(
+          mediaRetryNotification({
+            messageId: 'IMG-TWICE',
+            chat: PEER,
+            mediaKey,
+            result: MediaRetryResultType.SUCCESS,
+            directPath: '/v/shared',
+          }),
+        )
+        assert.deepStrictEqual(yield* Fiber.join(first), {
+          directPath: '/v/shared',
+        })
+        assert.deepStrictEqual(yield* Fiber.join(second), {
+          directPath: '/v/shared',
+        })
+        yield* barrier(h, 'BARRIER-2')
+        assert.lengthOf(yield* sentMatching(h.server, isServerError), 1)
+      }),
+    )
+
+    it.effect('ignores a media retry it cannot read', () =>
+      Effect.gen(function* () {
+        const h = yield* scenario()
+        // Neither `<rmr>` nor anything to decrypt.
+        const unreadable = node('notification', {
+          from: ME_USER,
+          id: 'NOTE-1',
+          type: 'mediaretry',
+        })
+        yield* h.server.send(unreadable)
+        // And one for a message we never stored: no key, so no answer.
+        yield* h.server.send(
+          node(
+            'notification',
+            { from: ME_USER, id: 'UNKNOWN-1', type: 'mediaretry' },
+            [
+              node('rmr', { jid: PEER, from_me: 'false' }),
+              node('encrypt', {}, [
+                node('enc_p', {}, garbage(40)),
+                node('enc_iv', {}, garbage(12)),
+              ]),
+            ],
+          ),
+        )
+        assert.deepStrictEqual(
+          (yield* h.next('UnhandledNode')).node,
+          unreadable,
+        )
+        // The second is announced as a failure; nobody waited for it.
+        const unknown = yield* h.next('MediaReupload')
+        assert.strictEqual(unknown.key.id, 'UNKNOWN-1')
+        assert.isTrue(Result.isFailure(unknown.result))
+        yield* expectNode(h.server, isNoticeAck)
+        yield* expectNode(h.server, isNoticeAck)
+      }),
+    )
+
+    // -- history sync ------------------------------------------------------------
+
+    it.effect('imports an inline chunk the phone announces', () =>
+      Effect.gen(function* () {
+        const h = yield* scenario()
+        const phone = yield* attachPhone(h)
+        yield* sendPeerMessage(
+          h,
+          phone,
+          inlineChunk(F.bootstrapChunkZlib),
+          'HS-1',
+        )
+
+        const event = yield* h.next('HistorySync')
+        assert.isTrue(event.isLatest)
+        assert.isUndefined(event.peerDataRequestSessionId)
+        assert.strictEqual(
+          event.chunk.syncType,
+          HistorySyncType.INITIAL_BOOTSTRAP,
+        )
+        assert.strictEqual(event.chunk.chunkOrder, 1)
+        assert.strictEqual(event.chunk.progress, 12)
+        assert.deepStrictEqual(
+          event.chunk.messages.map(message => message.key.id),
+          [BOOTSTRAP_MESSAGE_ID],
+        )
+
+        // The ack and the peer receipt every peer message gets, then the one
+        // that tells the phone to send the next chunk.
+        const histSync = yield* expectNode(
+          h.server,
+          stanza =>
+            stanza.tag === 'receipt' && stanza.attrs.type === 'hist_sync',
+        )
+        assert.deepStrictEqual(histSync.attrs, {
+          id: 'HS-1',
+          to: ME_USER,
+          type: 'hist_sync',
+        })
+        assert.deepStrictEqual(yield* repliesTo(h.server, 'HS-1'), [
+          'ack',
+          'receipt:peer_msg',
+          'receipt:hist_sync',
+        ])
+
+        // The chunk's messages are in the store when the event arrives.
+        const imported = yield* h.stores.messages
+          .get({ remoteJid: BOB_PN, fromMe: false, id: BOOTSTRAP_MESSAGE_ID })
+          .pipe(Effect.orDie)
+        assert.deepStrictEqual(imported, Option.some(event.chunk.messages[0]))
+
+        // The chunk is noted, and the LID it names is remembered both ways.
+        const creds = yield* storedCreds(h.stores)
+        assert.deepStrictEqual(creds.processedHistoryMessages, [
+          {
+            key: { remoteJid: ME_USER, fromMe: true, id: 'HS-1' },
+            messageTimestamp: NOW_S,
+          },
+        ])
+        assert.deepStrictEqual(
+          yield* h.stores.auth
+            .getKeys('lid-mapping', ['5511999998888', '98765432109876_reverse'])
+            .pipe(Effect.orDie),
+          {
+            '5511999998888': '98765432109876',
+            '98765432109876_reverse': '5511999998888',
+          },
+        )
+      }),
+    )
+
+    it.effect(
+      'downloads a chunk from the CDN, and only the first is the latest',
+      () =>
+        Effect.gen(function* () {
+          const h = yield* scenario()
+          const phone = yield* attachPhone(h)
+          yield* sendPeerMessage(
+            h,
+            phone,
+            inlineChunk(F.bootstrapChunkZlib),
+            'HS-1',
+          )
+          assert.isTrue((yield* h.next('HistorySync')).isLatest)
+
+          const mediaKey = garbage(32)
+          const blob = MediaCrypto.encryptWithKey(
+            hexToBytes(F.recentChunkZlib),
+            mediaKey,
+            'history',
+          )
+          const directPath = '/v/t62.7118-24/history-2?ccb=11-4&oh=test'
+          yield* h.cdn.put(directPath, blob.data)
+          yield* sendPeerMessage(
+            h,
+            phone,
+            historyMessage({
+              syncType: HistorySyncType.RECENT,
+              mediaKey,
+              directPath,
+              fileSha256: blob.fileSha256,
+              fileEncSha256: blob.fileEncSha256,
+              fileLength: BigInt(blob.fileLength),
+              chunkOrder: 2,
+              progress: 37,
+            }),
+            'HS-2',
+          )
+          const event = yield* h.next('HistorySync')
+          assert.isFalse(event.isLatest)
+          assert.strictEqual(event.chunk.syncType, HistorySyncType.RECENT)
+          assert.strictEqual(event.chunk.chunkOrder, 2)
+          assert.lengthOf(event.chunk.messages, 10)
+          const requests = yield* h.cdn.requests
+          assert.deepStrictEqual(
+            requests.map(request => request.url),
+            [`https://mmg.whatsapp.net${directPath}`],
+          )
+
+          const creds = yield* storedCreds(h.stores)
+          assert.deepStrictEqual(
+            creds.processedHistoryMessages.map(entry => entry.key.id),
+            ['HS-1', 'HS-2'],
+          )
+
+          // Everything the chunk carries beyond messages went to the auth store:
+          // LID mappings, and the trusted-contact token of the group.
+          const mappings = History.lidMappingEntries(event.chunk.lidMappings)
+          assert.isAbove(Object.keys(mappings).length, 0)
+          assert.deepStrictEqual(
+            yield* h.stores.auth
+              .getKeys('lid-mapping', Object.keys(mappings))
+              .pipe(Effect.orDie),
+            mappings,
+          )
+          const tokens = History.tcTokenEntries(event.chunk.chats, {})
+          assert.lengthOf(Object.keys(tokens), 1)
+          assert.deepStrictEqual(
+            yield* h.stores.auth
+              .getKeys('tctoken', Object.keys(tokens))
+              .pipe(Effect.orDie),
+            tokens,
+          )
+        }),
+    )
+
+    it.effect('processes chunks one at a time, in the order they arrive', () =>
+      Effect.gen(function* () {
+        const h = yield* scenario()
+        const phone = yield* attachPhone(h)
+        yield* sendPeerMessage(
+          h,
+          phone,
+          inlineChunk(F.statusChunkZlib, {
+            syncType: HistorySyncType.INITIAL_STATUS_V3,
+          }),
+          'HS-A',
+        )
+        yield* sendPeerMessage(
+          h,
+          phone,
+          inlineChunk(F.pushNameChunkZlib, {
+            syncType: HistorySyncType.PUSH_NAME,
+          }),
+          'HS-B',
+        )
+        yield* sendPeerMessage(
+          h,
+          phone,
+          inlineChunk(F.bootstrapChunkZlib),
+          'HS-C',
+        )
+        const events = [
+          yield* h.next('HistorySync'),
+          yield* h.next('HistorySync'),
+          yield* h.next('HistorySync'),
+        ]
+        assert.deepStrictEqual(
+          events.map(event => event.chunk.syncType),
+          [
+            HistorySyncType.INITIAL_STATUS_V3,
+            HistorySyncType.PUSH_NAME,
+            HistorySyncType.INITIAL_BOOTSTRAP,
+          ],
+        )
+        assert.deepStrictEqual(
+          events.map(event => event.isLatest),
+          [true, false, false],
+        )
+        assert.lengthOf(events[0]?.chunk.statusMessages ?? [], 2)
+        assert.deepStrictEqual(events[1]?.chunk.contacts[0], {
+          id: '5521988887777@s.whatsapp.net',
+          notify: 'Alice S.',
+        })
+        const creds = yield* storedCreds(h.stores)
+        assert.deepStrictEqual(
+          creds.processedHistoryMessages.map(entry => entry.key.id),
+          ['HS-A', 'HS-B', 'HS-C'],
+        )
+      }),
+    )
+
+    it.effect('acknowledges the chunks it does not process', () =>
+      Effect.gen(function* () {
+        const h = yield* scenario()
+        const phone = yield* attachPhone(h)
+        yield* sendPeerMessage(
+          h,
+          phone,
+          historyMessage({ syncType: HistorySyncType.NO_HISTORY }),
+          'HS-NONE',
+        )
+        // FULL history is only wanted when the configuration says so.
+        yield* sendPeerMessage(
+          h,
+          phone,
+          inlineChunk(F.recentChunkZlib, { syncType: HistorySyncType.FULL }),
+          'HS-FULL',
+        )
+        yield* sendPeerMessage(
+          h,
+          phone,
+          inlineChunk(F.bootstrapChunkZlib),
+          'HS-1',
+        )
+        const event = yield* h.next('HistorySync')
+        assert.strictEqual(
+          event.chunk.syncType,
+          HistorySyncType.INITIAL_BOOTSTRAP,
+        )
+        // Skipped chunks did not use up "the first".
+        assert.isTrue(event.isLatest)
+        yield* expectNode(
+          h.server,
+          stanza =>
+            stanza.tag === 'receipt' &&
+            stanza.attrs.type === 'hist_sync' &&
+            stanza.attrs.id === 'HS-1',
+        )
+        const creds = yield* storedCreds(h.stores)
+        assert.deepStrictEqual(
+          creds.processedHistoryMessages.map(entry => entry.key.id),
+          ['HS-1'],
+        )
+        for (const id of ['HS-NONE', 'HS-FULL']) {
+          assert.deepStrictEqual(yield* repliesTo(h.server, id), [
+            'ack',
+            'receipt:peer_msg',
+            'receipt:hist_sync',
+          ])
+        }
+      }),
+    )
+
+    it.effect(
+      'processes the full history when the configuration asks for it',
+      () =>
+        Effect.gen(function* () {
+          const h = yield* scenario({ config: { syncFullHistory: true } })
+          const phone = yield* attachPhone(h)
+          yield* sendPeerMessage(
+            h,
+            phone,
+            inlineChunk(F.recentChunkZlib, { syncType: HistorySyncType.FULL }),
+            'HS-FULL',
+          )
+          const event = yield* h.next('HistorySync')
+          assert.strictEqual(event.chunk.syncType, HistorySyncType.RECENT)
+          assert.lengthOf(event.chunk.messages, 10)
+        }),
+    )
+
+    it.effect(
+      'drops a history notification that does not come from our account',
+      () =>
+        Effect.gen(function* () {
+          const h = yield* scenario()
+          const phone = yield* attachPhone(h)
+          yield* sendPeerMessage(
+            h,
+            h.peer,
+            inlineChunk(F.bootstrapChunkZlib),
+            'SPOOF-1',
+          )
+          yield* sendPeerMessage(
+            h,
+            phone,
+            inlineChunk(F.recentChunkZlib, {
+              syncType: HistorySyncType.RECENT,
+            }),
+            'HS-1',
+          )
+          // The first chunk anyone hears of is the genuine one, and it is the first.
+          const event = yield* h.next('HistorySync')
+          assert.strictEqual(event.chunk.syncType, HistorySyncType.RECENT)
+          assert.isTrue(event.isLatest)
+          const creds = yield* storedCreds(h.stores)
+          assert.deepStrictEqual(
+            creds.processedHistoryMessages.map(entry => entry.key.id),
+            ['HS-1'],
+          )
+          // The stanza itself is handled like any other: acked and receipted,
+          // but the phone is not told to send more.
+          assert.deepStrictEqual(yield* repliesTo(h.server, 'SPOOF-1'), [
+            'ack',
+            'receipt:peer_msg',
+          ])
+        }),
+    )
+
+    it.effect('carries on after a chunk that cannot be downloaded', () =>
+      Effect.gen(function* () {
+        const h = yield* scenario()
+        const phone = yield* attachPhone(h)
+        yield* sendPeerMessage(
+          h,
+          phone,
+          historyMessage({
+            syncType: HistorySyncType.RECENT,
+            mediaKey: garbage(32),
+            directPath: '/v/t62.7118-24/missing?ccb=11-4&oh=test',
+          }),
+          'HS-BAD',
+        )
+        yield* sendPeerMessage(
+          h,
+          phone,
+          inlineChunk(F.bootstrapChunkZlib),
+          'HS-1',
+        )
+        // Nothing was announced for the broken chunk: the first event is the next one.
+        const event = yield* h.next('HistorySync')
+        assert.strictEqual(
+          event.chunk.syncType,
+          HistorySyncType.INITIAL_BOOTSTRAP,
+        )
+        // And the client still handles everything else.
+        yield* peerSays(h, 'still here', 'AFTER-1')
+        assert.deepStrictEqual(yield* repliesTo(h.server, 'HS-BAD'), [
+          'ack',
+          'receipt:peer_msg',
+          'receipt:hist_sync',
+        ])
+      }),
+    )
+
+    it.effect('carries on after a chunk that is not a history sync', () =>
+      Effect.gen(function* () {
+        const h = yield* scenario()
+        const phone = yield* attachPhone(h)
+        yield* sendPeerMessage(
+          h,
+          phone,
+          historyMessage({
+            syncType: HistorySyncType.RECENT,
+            initialHistBootstrapInlinePayload: garbage(40),
+          }),
+          'HS-JUNK',
+        )
+        yield* sendPeerMessage(
+          h,
+          phone,
+          inlineChunk(F.bootstrapChunkZlib),
+          'HS-1',
+        )
+        const event = yield* h.next('HistorySync')
+        assert.strictEqual(
+          event.chunk.syncType,
+          HistorySyncType.INITIAL_BOOTSTRAP,
+        )
+      }),
+    )
+
+    it.effect('stores a big chunk 500 messages at a time', () =>
+      Effect.gen(function* () {
+        const upserts: Array<number> = []
+        const h = yield* scenario({ upserts })
+        const phone = yield* attachPhone(h)
+        const conversation = {
+          id: BOB_PN,
+          messages: Array.from({ length: 1200 }, (_, i) => ({
+            message: {
+              key: { remoteJid: BOB_PN, fromMe: false, id: `BULK-${i}` },
+              message: { conversation: `message ${i}` },
+              messageTimestamp: BigInt(NOW_S - 5000 + i),
+            },
+            msgOrderId: BigInt(i),
+          })),
+        }
+        const payload = yield* deflate(
+          HistorySync.encode({
+            syncType: HistorySyncType.RECENT,
+            conversations: [conversation],
+            chunkOrder: 3,
+          }),
+        )
+        yield* sendPeerMessage(
+          h,
+          phone,
+          historyMessage({
+            syncType: HistorySyncType.RECENT,
+            initialHistBootstrapInlinePayload: payload,
+          }),
+          'HS-BULK',
+        )
+        const event = yield* h.next('HistorySync')
+        assert.lengthOf(event.chunk.messages, 1200)
+        // The notification itself was one message; the chunk went in slices.
+        assert.deepStrictEqual(
+          upserts.filter(size => size > 1),
+          [500, 500, 200],
+        )
+        const last = yield* h.stores.messages
+          .get({ remoteJid: BOB_PN, fromMe: false, id: 'BULK-1199' })
+          .pipe(Effect.orDie)
+        assert.isTrue(Option.isSome(last))
+      }),
+    )
+
+    it.effect(
+      "neither stores nor announces the phone's protocol messages",
+      () =>
+        Effect.gen(function* () {
+          const h = yield* scenario()
+          const phone = yield* attachPhone(h)
+          yield* sendPeerMessage(
+            h,
+            phone,
+            inlineChunk(F.bootstrapChunkZlib),
+            'HS-1',
+          )
+          yield* sendPeerMessage(
+            h,
+            phone,
+            {
+              protocolMessage: {
+                type: ProtocolMessageType.PEER_DATA_OPERATION_REQUEST_RESPONSE_MESSAGE,
+                peerDataOperationRequestResponseMessage: {
+                  peerDataOperationRequestType:
+                    PeerDataOperationRequestType.PLACEHOLDER_MESSAGE_RESEND,
+                  stanzaId: 'REQ-1',
+                  peerDataOperationResult: [
+                    {
+                      placeholderMessageResendResponse: {
+                        webMessageInfoBytes: WebMessageInfo.encode({
+                          key: {
+                            remoteJid: PEER,
+                            fromMe: false,
+                            id: 'RESENT-1',
+                          },
+                          message: { conversation: 'sent again' },
+                          messageTimestamp: BigInt(NOW_S - 60),
+                        }),
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+            'RESP-1',
+          )
+          yield* h.server.send(
+            yield* h.peer.encryptFor(
+              { jid: ME, bundle: yield* clientBundle(h.stores) },
+              textMessage('an ordinary message'),
+              { id: 'MARK-1' },
+            ),
+          )
+
+          // Everything announced up to the ordinary message. The messages heard
+          // of are the one the phone sent again and the ordinary one; neither
+          // protocol message is among them.
+          const events = yield* h.client.events.pipe(
+            Stream.takeUntil(
+              event =>
+                event._tag === 'MessagesUpsert' &&
+                event.messages.some(m => m.key.id === 'MARK-1'),
+            ),
+            Stream.runCollect,
+          )
+          assert.deepStrictEqual(
+            events.flatMap(event =>
+              event._tag === 'MessagesUpsert'
+                ? event.messages.map(m => m.key.id)
+                : [],
+            ),
+            ['RESENT-1', 'MARK-1'],
+          )
+          // They were acted on all the same.
+          const answer = events.find(isEvent('PeerDataResponse'))
+          assert.strictEqual(answer?.response.stanzaId, 'REQ-1')
+          const [sync] = yield* h.client.events.pipe(
+            Stream.filter(isEvent('HistorySync')),
+            Stream.take(1),
+            Stream.runCollect,
+          )
+          assert.strictEqual(
+            sync?.chunk.syncType,
+            HistorySyncType.INITIAL_BOOTSTRAP,
+          )
+
+          // Nothing of them is in the store: only the three real messages.
+          for (const id of ['HS-1', 'RESP-1']) {
+            assert.isTrue(
+              Option.isNone(
+                yield* h.stores.messages
+                  .get({ remoteJid: ME_USER, fromMe: true, id })
+                  .pipe(Effect.orDie),
+              ),
+            )
+          }
+          assert.lengthOf(yield* h.stores.messages.list(ME_USER), 0)
+          assert.deepStrictEqual(
+            (yield* h.stores.messages.list(PEER)).map(m => m.key.id).sort(),
+            ['MARK-1', 'RESENT-1'],
+          )
+          // They are still acknowledged, and the phone told to go on.
+          yield* expectNode(
+            h.server,
+            stanza =>
+              stanza.tag === 'receipt' &&
+              stanza.attrs.type === 'hist_sync' &&
+              stanza.attrs.id === 'HS-1',
+          )
+          assert.deepStrictEqual(yield* repliesTo(h.server, 'HS-1'), [
+            'ack',
+            'receipt:peer_msg',
+            'receipt:hist_sync',
+          ])
+          yield* barrier(h)
+          assert.deepStrictEqual(yield* repliesTo(h.server, 'RESP-1'), [
+            'ack',
+            'receipt:peer_msg',
+          ])
+        }),
+    )
+
+    it.effect('drops the repeat of a peer message without a stub', () =>
+      Effect.gen(function* () {
+        const h = yield* scenario()
+        const phone = yield* attachPhone(h)
+        const stanza = yield* phone.encryptFor(
+          { jid: ME, bundle: yield* clientBundle(h.stores) },
+          inlineChunk(F.bootstrapChunkZlib),
+          { id: 'HS-1', attrs: { category: 'peer' } },
+        )
+        yield* h.server.send(stanza)
+        yield* h.next('HistorySync')
+        yield* h.server.send(stanza)
+        // A later message proves the repeat has been handled.
+        yield* peerSays(h, 'marker', 'MARK-1')
+        yield* barrier(h)
+
+        // No stub was stored, nothing was announced for the repeat (the
+        // marker is the first message anyone heard of), and it was not queued
+        // a second time.
+        assert.lengthOf(yield* h.stores.messages.list(ME_USER), 0)
+        assert.deepStrictEqual(
+          (yield* h.stores.messages.list(PEER)).map(m => m.key.id),
+          ['MARK-1'],
+        )
+        assert.lengthOf(
+          (yield* storedCreds(h.stores)).processedHistoryMessages,
+          1,
+        )
+        // Both deliveries were acked without error and nobody was asked to retry.
+        const acks = yield* sentMatching(h.server, withId('ack', 'HS-1'))
+        assert.lengthOf(acks, 2)
+        assert.isTrue(acks.every(ack => ack.attrs.error === undefined))
+        assert.lengthOf(
+          yield* sentMatching(
+            h.server,
+            stanza => stanza.attrs.type === 'retry',
+          ),
+          0,
+        )
+        assert.deepStrictEqual(yield* repliesTo(h.server, 'HS-1'), [
+          'ack',
+          'receipt:peer_msg',
+          'receipt:hist_sync',
+          'ack',
+          'receipt:peer_msg',
+        ])
+      }),
+    )
+
+    // -- requesting history ------------------------------------------------------
+
+    it.effect('asks the phone for older messages with a peer message', () =>
+      Effect.gen(function* () {
+        const h = yield* scenario()
+        const phone = yield* attachPhone(h)
+        const oldest = yield* peerSendsMessage(
+          h,
+          textMessage('the oldest I have'),
+          'OLD-1',
+        )
+
+        const id = yield* h.client.requestHistory({
+          chatJid: PEER,
+          oldestMessage: oldest,
+          count: 25,
+        })
+        const stanza = yield* expectNode(h.server, withId('message', id))
+        assert.deepStrictEqual(stanza.attrs, {
+          id,
+          to: ME_USER,
+          type: 'text',
+          category: 'peer',
+          push_priority: 'high_force',
+        })
+        // One enc for the phone, directly in the stanza; no participants. The
+        // first message to the phone starts a session, so it carries our identity.
+        assert.deepStrictEqual(encTypes(stanza), ['pkmsg'])
+        assert.lengthOf(children(stanza, 'enc'), 1)
+        assert.isTrue(Option.isNone(child(stanza, 'participants')))
+        assert.isTrue(hasDeviceIdentity(stanza))
+        assert.deepStrictEqual(
+          child(stanza, 'meta').pipe(Option.getOrThrow).attrs,
+          { appdata: 'default' },
+        )
+
+        const read = yield* phone.decryptIncoming(stanza)
+        assert.strictEqual(read.key.id, id)
+        assert.strictEqual(
+          read.message.protocolMessage?.type,
+          ProtocolMessageType.PEER_DATA_OPERATION_REQUEST_MESSAGE,
+        )
+        const request =
+          read.message.protocolMessage?.peerDataOperationRequestMessage
+        assert.strictEqual(
+          request?.peerDataOperationRequestType,
+          PeerDataOperationRequestType.HISTORY_SYNC_ON_DEMAND,
+        )
+        assert.strictEqual(request?.historySyncOnDemandRequest?.chatJid, PEER)
+        assert.strictEqual(
+          request?.historySyncOnDemandRequest?.oldestMsgId,
+          'OLD-1',
+        )
+        assert.strictEqual(
+          request?.historySyncOnDemandRequest?.onDemandMsgCount,
+          25,
+        )
+        assert.strictEqual(
+          request?.historySyncOnDemandRequest?.oldestMsgTimestampMs,
+          BigInt(NOW_S * 1000),
+        )
+
+        // The request is kept like any message we sent.
+        const kept = yield* h.stores.messages
+          .get({ remoteJid: ME_USER, fromMe: true, id })
+          .pipe(Effect.orDie)
+        assert.strictEqual(
+          Option.getOrThrow(kept).status,
+          WebMessageInfoStatus.PENDING,
+        )
+
+        // Once the phone has answered on the session, requests are plain msgs.
+        yield* sendPeerMessage(
+          h,
+          phone,
+          {
+            protocolMessage: {
+              type: ProtocolMessageType.PEER_DATA_OPERATION_REQUEST_RESPONSE_MESSAGE,
+              peerDataOperationRequestResponseMessage: { stanzaId: id },
+            },
+          },
+          'RESP-1',
+        )
+        yield* h.next('PeerDataResponse')
+        const next = yield* h.client.requestHistory({
+          chatJid: PEER,
+          oldestMessage: oldest,
+          count: 10,
+        })
+        const again = yield* expectNode(h.server, withId('message', next))
+        assert.deepStrictEqual(encTypes(again), ['msg'])
+        assert.isFalse(hasDeviceIdentity(again))
+        assert.notStrictEqual(next, id)
+      }),
+    )
+
+    it.effect('answers to a history request come back as events', () =>
+      Effect.gen(function* () {
+        const h = yield* scenario()
+        const phone = yield* attachPhone(h)
+        const oldest = yield* peerSendsMessage(
+          h,
+          textMessage('the oldest I have'),
+          'OLD-1',
+        )
+        const id = yield* h.client.requestHistory({
+          chatJid: PEER,
+          oldestMessage: oldest,
+          count: 25,
+        })
+        const request = yield* expectNode(h.server, withId('message', id))
+        yield* phone.decryptIncoming(request)
+
+        // The phone answers on the session it just got, then sends the chunk.
+        yield* sendPeerMessage(
+          h,
+          phone,
+          {
+            protocolMessage: {
+              type: ProtocolMessageType.PEER_DATA_OPERATION_REQUEST_RESPONSE_MESSAGE,
+              peerDataOperationRequestResponseMessage: {
+                peerDataOperationRequestType:
+                  PeerDataOperationRequestType.HISTORY_SYNC_ON_DEMAND,
+                stanzaId: id,
+              },
+            },
+          },
+          'RESP-1',
+        )
+        const response = yield* h.next('PeerDataResponse')
+        assert.strictEqual(response.response.stanzaId, id)
+        assert.deepStrictEqual(response.messages, [])
+
+        yield* sendPeerMessage(
+          h,
+          phone,
+          inlineChunk(F.bootstrapChunkZlib, {
+            syncType: HistorySyncType.ON_DEMAND,
+            peerDataRequestSessionId: 'SESSION-7',
+          }),
+          'HS-OD',
+        )
+        const chunk = yield* h.next('HistorySync')
+        assert.strictEqual(chunk.peerDataRequestSessionId, 'SESSION-7')
+        // An on-demand chunk is never the first, and does not count as one.
+        assert.isFalse(chunk.isLatest)
+        yield* expectNode(
+          h.server,
+          stanza =>
+            stanza.tag === 'receipt' &&
+            stanza.attrs.type === 'hist_sync' &&
+            stanza.attrs.id === 'HS-OD',
+        )
+        assert.lengthOf(
+          (yield* storedCreds(h.stores)).processedHistoryMessages,
+          0,
+        )
+        assert.deepStrictEqual(yield* repliesTo(h.server, 'HS-OD'), [
+          'ack',
+          'receipt:peer_msg',
+          'receipt:hist_sync',
+        ])
+      }),
+    )
+
+    it.effect('refuses to ask for no messages', () =>
+      Effect.gen(function* () {
+        const h = yield* scenario()
+        const oldest = yield* peerSendsMessage(h, textMessage('x'), 'OLD-1')
+        for (const count of [0, -3, 1.5]) {
+          const error = yield* h.client
+            .requestHistory({ chatJid: PEER, oldestMessage: oldest, count })
+            .pipe(Effect.flip)
+          assert.strictEqual(error.reason, 'Protocol')
+        }
+        yield* barrier(h)
+        assert.lengthOf(
+          yield* sentMatching(
+            h.server,
+            stanza => stanza.attrs.category === 'peer',
+          ),
+          0,
+        )
+      }),
+    )
+
+    it.effect('fails to ask for history while the connection is not open', () =>
+      Effect.gen(function* () {
+        const h = yield* scenario({ login: false })
+        const oldest: StoredMessage = {
+          key: { remoteJid: PEER, fromMe: false, id: 'OLD-1' },
+          timestamp: NOW_S,
+          status: WebMessageInfoStatus.READ,
+        }
+        const error = yield* h.client
+          .requestHistory({ chatJid: PEER, oldestMessage: oldest, count: 5 })
+          .pipe(Effect.flip)
+        assert.strictEqual(error.reason, 'NotConnected')
+      }),
+    )
+
+    // -- peer data responses -----------------------------------------------------
+
+    it.effect(
+      'stores the messages the phone sends again for placeholders',
+      () =>
+        Effect.gen(function* () {
+          const h = yield* scenario()
+          const phone = yield* attachPhone(h)
+          const resent = WebMessageInfo.encode({
+            key: { remoteJid: PEER, fromMe: false, id: 'RESENT-1' },
+            message: { conversation: 'a message that was lost' },
+            messageTimestamp: BigInt(NOW_S - 60),
+          })
+          yield* sendPeerMessage(
+            h,
+            phone,
+            {
+              protocolMessage: {
+                type: ProtocolMessageType.PEER_DATA_OPERATION_REQUEST_RESPONSE_MESSAGE,
+                peerDataOperationRequestResponseMessage: {
+                  peerDataOperationRequestType:
+                    PeerDataOperationRequestType.PLACEHOLDER_MESSAGE_RESEND,
+                  stanzaId: 'REQ-1',
+                  peerDataOperationResult: [
+                    {
+                      placeholderMessageResendResponse: {
+                        webMessageInfoBytes: resent,
+                      },
+                    },
+                    // One that is not a message, and one that carries none.
+                    {
+                      placeholderMessageResendResponse: {
+                        webMessageInfoBytes: Uint8Array.of(7),
+                      },
+                    },
+                    {},
+                  ],
+                },
+              },
+            },
+            'RESP-1',
+          )
+
+          const upsert = yield* h.next(
+            'MessagesUpsert',
+            e => e.messages[0]?.key.id === 'RESENT-1',
+          )
+          assert.strictEqual(upsert.type, 'notify')
+          const response = yield* h.next('PeerDataResponse')
+          assert.strictEqual(response.response.stanzaId, 'REQ-1')
+          assert.deepStrictEqual(response.messages, upsert.messages)
+          assert.lengthOf(response.messages, 1)
+
+          const key = { remoteJid: PEER, fromMe: false, id: 'RESENT-1' }
+          const kept = yield* h.stores.messages.get(key).pipe(Effect.orDie)
+          assert.strictEqual(
+            textOfStored(Option.getOrThrow(kept)),
+            'a message that was lost',
+          )
+          yield* expectNode(
+            h.server,
+            stanza => stanza.tag === 'receipt' && stanza.attrs.id === 'RESP-1',
+          )
+          assert.deepStrictEqual(yield* repliesTo(h.server, 'RESP-1'), [
+            'ack',
+            'receipt:peer_msg',
+          ])
+        }),
+    )
+
+    it.effect('ignores a peer data response that is not from our account', () =>
+      Effect.gen(function* () {
+        const h = yield* scenario()
+        const phone = yield* attachPhone(h)
+        const answer = (id: string) =>
+          ({
+            protocolMessage: {
+              type: ProtocolMessageType.PEER_DATA_OPERATION_REQUEST_RESPONSE_MESSAGE,
+              peerDataOperationRequestResponseMessage: {
+                peerDataOperationRequestType:
+                  PeerDataOperationRequestType.PLACEHOLDER_MESSAGE_RESEND,
+                stanzaId: id,
+                peerDataOperationResult: [
+                  {
+                    placeholderMessageResendResponse: {
+                      webMessageInfoBytes: WebMessageInfo.encode({
+                        key: {
+                          remoteJid: PEER,
+                          fromMe: false,
+                          id: `PLANTED-${id}`,
+                        },
+                        message: { conversation: id },
+                      }),
+                    },
+                  },
+                ],
+              },
+            },
+          }) satisfies Message
+        yield* sendPeerMessage(h, h.peer, answer('FORGED'), 'RESP-X')
+        yield* sendPeerMessage(h, phone, answer('GENUINE'), 'RESP-1')
+        const response = yield* h.next('PeerDataResponse')
+        assert.strictEqual(response.response.stanzaId, 'GENUINE')
+        assert.isTrue(
+          Option.isNone(
+            yield* h.stores.messages
+              .get({ remoteJid: PEER, fromMe: false, id: 'PLANTED-FORGED' })
+              .pipe(Effect.orDie),
+          ),
+        )
+        assert.isTrue(
+          Option.isSome(
+            yield* h.stores.messages
+              .get({ remoteJid: PEER, fromMe: false, id: 'PLANTED-GENUINE' })
+              .pipe(Effect.orDie),
+          ),
         )
       }),
     )
