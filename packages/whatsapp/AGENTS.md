@@ -29,9 +29,11 @@ All three must pass before a module is considered done.
   `TextEncoder`/`TextDecoder`, `DecompressionStream`, and the `@noble/*`
   packages for crypto. Randomness comes from Effect's `Crypto.Crypto` service.
 - Imports from the `effect` package only (`effect`, `effect/socket`,
-  `effect/sql`, `effect/encoding`, `effect/testing`). Platform packages
-  (`@effect/platform-*`, `@effect/sql-*`) are dev dependencies used in tests
-  and by consumers, never by `src/` at runtime.
+  `effect/sql`, `effect/encoding`, `effect/http`, `effect/testing`). Platform
+  packages (`@effect/platform-*`, `@effect/sql-*`) are dev dependencies used
+  in tests and by consumers, never by `src/` at runtime. HTTP goes through the
+  `HttpClient.HttpClient` service of `effect/http`, which the consumer provides
+  (`FetchHttpClient.layer`); tests use `testing/FakeMediaServer.ts`.
 - `@noble/*` imports use the subpath form with the `.js` suffix the v2 exports maps require, e.g. `@noble/hashes/sha2.js`,
   `@noble/curves/ed25519`. Check the installed `.d.ts` for the exact API.
 
@@ -84,9 +86,13 @@ lists the renames.
 
 Reference encodings are produced once with a throwaway Bun script in the
 scratchpad directory (never committed) that imports the vendored Baileys source
-or the `libsignal`/`curve25519-js`/`protobufjs` dev dependencies, prints hex,
-and is then pasted into `src/fixtures/`. Bun runs the TypeScript in
-`.repos/baileys/src/WABinary` directly, so no build step is needed.
+or the `libsignal`/`curve25519-js` dev dependencies, prints hex, and is then
+pasted into `src/fixtures/`. Bun runs the TypeScript in
+`.repos/baileys/src/WABinary` directly, so no build step is needed. Protobuf
+vectors come from `protobufjs@8` loading `.repos/baileys/WAProto/WAProto.proto`;
+install it in a throwaway package inside the scratchpad, not in this workspace.
+Node's `crypto` and `zlib` are fine in those scripts (never in `src/`) for
+media encryption and compressed history vectors.
 
 ## Commit scope
 
