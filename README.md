@@ -2,14 +2,14 @@
 
 A Bun + Turborepo monorepo.
 
-| Workspace             | Description                                                      |
-| --------------------- | ---------------------------------------------------------------- |
-| `apps/web`            | Foldkit application built with Effect                            |
-| `packages/tsconfig`   | Shared TypeScript config                                         |
-| `packages/whatsapp`   | Effect WhatsApp Web client (browser, Node, Bun)                  |
-| `packages/browser-ai` | Effect AI provider for in-browser LLMs (Transformers.js, WebGPU) |
-| `packages/ui`         | Design system: Foldkit UI in the shadcn Mira style               |
-| `apps/design`         | Design-system site: showcase, component pages, blocks            |
+| Workspace                  | Description                                                      |
+| -------------------------- | ---------------------------------------------------------------- |
+| `apps/web`                 | Foldkit application built with Effect                            |
+| `apps/design`              | Design-system site: showcase, component pages, blocks            |
+| `packages/ui`              | Design system: Foldkit UI in the shadcn Mira style               |
+| `packages/tsconfig`        | Shared TypeScript config                                         |
+| `packages/whatsapp`        | Effect WhatsApp Web client (browser, Node, Bun)                  |
+| `packages/ai-transformers` | Effect AI provider for in-browser LLMs (Transformers.js, WebGPU) |
 
 ## Getting Started
 

@@ -5,7 +5,7 @@ This is a Bun workspaces monorepo orchestrated by Turborepo.
 - `apps/web`: the Foldkit app. Read [`apps/web/AGENTS.md`](./apps/web/AGENTS.md) and [`apps/web/FOLDKIT.md`](./apps/web/FOLDKIT.md) before touching it.
 - `packages/tsconfig`: shared TypeScript config (`@robotina/tsconfig/base.json`), extended by each workspace's `tsconfig.json`.
 - `packages/whatsapp`: the Effect WhatsApp client library. Read [`packages/whatsapp/AGENTS.md`](./packages/whatsapp/AGENTS.md) and [`packages/whatsapp/DESIGN.md`](./packages/whatsapp/DESIGN.md) before touching it.
-- `packages/browser-ai`: the Effect AI provider for in-browser models (Transformers.js). Read [`packages/browser-ai/AGENTS.md`](./packages/browser-ai/AGENTS.md) and [`packages/browser-ai/DESIGN.md`](./packages/browser-ai/DESIGN.md) before touching it.
+- `packages/ai-transformers`: the Effect AI provider for in-browser models (Transformers.js). Read [`packages/ai-transformers/AGENTS.md`](./packages/ai-transformers/AGENTS.md) and [`packages/ai-transformers/DESIGN.md`](./packages/ai-transformers/DESIGN.md) before touching it.
 - `packages/ui`: the design system, Foldkit UI components styled as Tailwind class strings in the shadcn Mira style. Read [`packages/ui/AGENTS.md`](./packages/ui/AGENTS.md) before touching it.
 - `apps/design`: the design-system site (showcase, component pages, blocks), a Foldkit app over `packages/ui`. Read [`apps/design/AGENTS.md`](./apps/design/AGENTS.md) before touching it.
 - `.repos`: vendored upstream sources (Foldkit, Effect v4, Baileys, Transformers.js, browser-ai) as git subtrees. They're read-only references and must never be imported. Read [`.repos/AGENTS.md`](./.repos/AGENTS.md) before using them.
@@ -33,18 +33,18 @@ Use scoped commit messages:
 
 The scope names the area the commit touches and always comes first. Pick it from the paths changed:
 
-| Scope          | Covers                                                                                                 |
-| -------------- | ------------------------------------------------------------------------------------------------------ |
-| `web`          | `apps/web` (go narrower when it fits: `web/auth`, `web/chat`)                                          |
-| `tsconfig`     | `packages/tsconfig`; new workspaces use their directory name the same way                              |
-| `whatsapp`     | `packages/whatsapp` (go narrower when it fits: `whatsapp/signal`, `whatsapp/noise`)                    |
-| `browser-ai`   | `packages/browser-ai` (go narrower when it fits: `browser-ai/engine`, `browser-ai/worker`)             |
-| `ui`           | `packages/ui` (go narrower when it fits: `ui/button`, `ui/theme`)                                      |
-| `design`       | `apps/design` (go narrower when it fits: `design/showcase`, `design/blocks`)                           |
-| `repos/<name>` | the `.repos/<name>` subtree and its pin (`repos/effect`); `repos` for `.repos` docs                    |
-| `build`        | root tooling: `turbo.json`, root `package.json`, `bun.lock`, `.oxfmtrc.json`, CI (`.github/workflows`) |
-| `agents`       | agent instructions: `AGENTS.md` files outside `.repos`                                                 |
-| `treewide`     | changes that cut across the whole tree                                                                 |
+| Scope             | Covers                                                                                                    |
+| ----------------- | --------------------------------------------------------------------------------------------------------- |
+| `web`             | `apps/web` (go narrower when it fits: `web/auth`, `web/chat`)                                             |
+| `tsconfig`        | `packages/tsconfig`; new workspaces use their directory name the same way                                 |
+| `whatsapp`        | `packages/whatsapp` (go narrower when it fits: `whatsapp/signal`, `whatsapp/noise`)                       |
+| `ai-transformers` | `packages/ai-transformers` (go narrower when it fits: `ai-transformers/engine`, `ai-transformers/worker`) |
+| `ui`              | `packages/ui` (go narrower when it fits: `ui/button`, `ui/theme`)                                         |
+| `design`          | `apps/design` (go narrower when it fits: `design/showcase`, `design/blocks`)                              |
+| `repos/<name>`    | the `.repos/<name>` subtree and its pin (`repos/effect`); `repos` for `.repos` docs                       |
+| `build`           | root tooling: `turbo.json`, root `package.json`, `bun.lock`, `.oxfmtrc.json`, CI (`.github/workflows`)    |
+| `agents`          | agent instructions: `AGENTS.md` files outside `.repos`                                                    |
+| `treewide`        | changes that cut across the whole tree                                                                    |
 
 - A commit that spans areas uses the narrowest scope covering all of them, or lists two with a comma (`web, tsconfig: ...`). If neither fits, use `treewide`.
 - Write the description in lowercase and the imperative mood (`add`, `fix`, `bump`), with no trailing period. Keep the subject line within 72 characters.

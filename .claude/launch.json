@@ -2,12 +2,12 @@
   "version": "0.0.1",
   "configurations": [
     {
-      "name": "browser-ai-harness",
+      "name": "ai-transformers-harness",
       "runtimeExecutable": "bun",
       "runtimeArgs": [
         "run",
         "--cwd",
-        "packages/browser-ai",
+        "packages/ai-transformers",
         "dev",
         "--",
         "--port",
