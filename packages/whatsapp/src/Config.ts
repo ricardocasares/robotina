@@ -34,6 +34,16 @@ export interface WhatsAppConfigService {
   readonly noiseRootPublicKey: Uint8Array
   readonly syncFullHistory: boolean
   readonly markOnlineOnConnect: boolean
+  /**
+   * The media CDN host that serves a `directPath` when downloading. Uploads go
+   * to the hosts the server lists in its `media_conn` reply instead.
+   */
+  readonly mediaHost: string
+  /**
+   * Time allowed for one media upload attempt (the request and its reply);
+   * when it passes, the next upload host is tried.
+   */
+  readonly mediaUploadTimeout: Duration.Duration
 }
 
 /** WhatsApp's long-term certificate root (`WhatsAppLongTerm1`). */
@@ -55,6 +65,8 @@ export const defaultConfig: WhatsAppConfigService = {
   noiseRootPublicKey: WA_ROOT_PUBLIC_KEY,
   syncFullHistory: false,
   markOnlineOnConnect: true,
+  mediaHost: 'mmg.whatsapp.net',
+  mediaUploadTimeout: Duration.seconds(30),
 }
 
 /**
