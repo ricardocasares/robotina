@@ -63,8 +63,9 @@ import { makeTestAuthority } from './NoiseCertificate'
  * Stanzas the client sends are tracked three ways: `sent` keeps all of them,
  * `expect` hands them out one at a time to the test that waits for them, and
  * `nodes` carries the ones no handler answered. With `autoReply` (the default)
- * the server answers pings, pre-key counts and uploads and `passive` queries
- * like the real one does; `handle` adds or overrides replies.
+ * the server answers pings, pre-key counts and uploads, `media_conn` queries
+ * (with `mediaHosts`) and `passive` queries like the real one does; `handle`
+ * adds or overrides replies.
  *
  * @module
  */
@@ -78,6 +79,11 @@ export interface FakeServerOptions {
    * says otherwise, which is how tests provoke timeouts.
    */
   readonly autoReply?: boolean
+  /**
+   * The hosts the `media_conn` reply lists, in order. Defaults to
+   * `['mmg.test']`. Pair them with `FakeMediaServer`'s `hosts`.
+   */
+  readonly mediaHosts?: ReadonlyArray<string>
 }
 
 /** A one-time pre-key the client uploaded. */
@@ -170,6 +176,8 @@ const utf8 = new TextEncoder()
 
 const QR_PREFIX = 'https://wa.me/settings/linked_devices#'
 
+const DEFAULT_MEDIA_HOSTS: ReadonlyArray<string> = ['mmg.test']
+
 /** A reply rule: stanzas that `matches` are answered with what `reply` yields. */
 interface Responder {
   readonly matches: NodePredicate
@@ -194,8 +202,21 @@ const resultFor = (
 
 const answer = (reply: BinaryNode) => Effect.succeed(Option.some(reply))
 
+/** The `media_conn` reply: an upload token and the CDN hosts to upload to. */
+const mediaConnNode = (hosts: ReadonlyArray<string>): BinaryNode =>
+  makeNode(
+    'media_conn',
+    { auth: 'test-auth', ttl: '300', auth_ttl: '21600', max_buckets: '12' },
+    hosts.map(hostname =>
+      makeNode('host', { hostname, maxContentLengthBytes: '134217728' }),
+    ),
+  )
+
 /** The replies the real server gives to the client's routine IQs. */
-const defaultResponders = (preKeyCount: number): ReadonlyArray<Responder> => [
+const defaultResponders = (
+  preKeyCount: number,
+  mediaHosts: ReadonlyArray<string>,
+): ReadonlyArray<Responder> => [
   {
     matches: node => isIq(node, 'w:p') && hasChild(node, 'ping'),
     reply: node => answer(resultFor(node)),
@@ -213,6 +234,13 @@ const defaultResponders = (preKeyCount: number): ReadonlyArray<Responder> => [
   {
     matches: node => isIq(node, 'encrypt') && hasChild(node, 'list'),
     reply: node => answer(resultFor(node)),
+  },
+  {
+    matches: node =>
+      isIq(node, 'w:m') &&
+      node.attrs.type === 'set' &&
+      hasChild(node, 'media_conn'),
+    reply: node => answer(resultFor(node, [mediaConnNode(mediaHosts)])),
   },
   {
     matches: node => isIq(node, 'passive'),
@@ -707,7 +735,10 @@ export const make = Effect.fn('FakeServer.make')(function* (
   const responders =
     options.autoReply === false
       ? []
-      : defaultResponders(options.preKeyCount ?? 0)
+      : defaultResponders(
+          options.preKeyCount ?? 0,
+          options.mediaHosts ?? DEFAULT_MEDIA_HOSTS,
+        )
   const server = yield* makeServer(writer, responders)
 
   yield* handshake(server, reader, { staticKeyPair, certificate }).pipe(
