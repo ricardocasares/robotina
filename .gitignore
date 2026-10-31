@@ -33,3 +33,6 @@ Thumbs.db
 
 # Vitest cache
 .vitest/
+
+# WhatsApp CLI session database
+apps/cli/data/
