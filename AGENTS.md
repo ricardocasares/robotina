@@ -8,7 +8,7 @@ This is a Bun workspaces monorepo orchestrated by Turborepo.
 - `packages/ai-transformers`: the Effect AI provider for in-browser models (Transformers.js). Read [`packages/ai-transformers/AGENTS.md`](./packages/ai-transformers/AGENTS.md) and [`packages/ai-transformers/DESIGN.md`](./packages/ai-transformers/DESIGN.md) before touching it.
 - `packages/ui`: the design system, Foldkit UI components styled as Tailwind class strings in the shadcn Mira style. Read [`packages/ui/AGENTS.md`](./packages/ui/AGENTS.md) before touching it.
 - `apps/design`: the design-system site (showcase, component pages, blocks), a Foldkit app over `packages/ui`. Read [`apps/design/AGENTS.md`](./apps/design/AGENTS.md) before touching it.
-- `apps/cli`: a small Bun terminal client over `packages/whatsapp` (link a device by QR or pairing code, print events, send a few commands), with its session in a SQLite file under `apps/cli/data/` (ignored by git). Run it with `bun run --cwd apps/cli start [--phone <number>] [--db <path>]`.
+- `apps/cli`: a small Bun terminal client over `packages/whatsapp` (link a device by QR or pairing code, print events, send a few commands), with its session in a SQLite file under `apps/cli/data/` (ignored by git). Read [`apps/cli/AGENTS.md`](./apps/cli/AGENTS.md) before touching it.
 - `.repos`: vendored upstream sources (Foldkit, Effect v4, Baileys, Transformers.js, browser-ai) as git subtrees. They're read-only references and must never be imported. Read [`.repos/AGENTS.md`](./.repos/AGENTS.md) before using them.
 
 ## Conventions
