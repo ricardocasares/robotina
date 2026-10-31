@@ -573,12 +573,85 @@ export type PeerDataOperationRequestResponseMessage = Protobuf.Type<
   typeof PeerDataOperationRequestResponseMessage
 >
 
+/** `Message.AppStateSyncKeyId`: the id of an app-state key (a few bytes). */
+export const AppStateSyncKeyId = Protobuf.message('Message.AppStateSyncKeyId', {
+  keyId: Protobuf.bytes(1),
+})
+export type AppStateSyncKeyId = Protobuf.Type<typeof AppStateSyncKeyId>
+
+export const AppStateSyncKeyFingerprint = Protobuf.message(
+  'Message.AppStateSyncKeyFingerprint',
+  {
+    rawId: Protobuf.uint32(1),
+    currentIndex: Protobuf.uint32(2),
+    deviceIndexes: Protobuf.repeated(Protobuf.uint32(3)),
+  },
+)
+export type AppStateSyncKeyFingerprint = Protobuf.Type<
+  typeof AppStateSyncKeyFingerprint
+>
+
+/** `Message.AppStateSyncKeyData`: the 32-byte key and when it was made (ms). */
+export const AppStateSyncKeyData = Protobuf.message(
+  'Message.AppStateSyncKeyData',
+  {
+    keyData: Protobuf.bytes(1),
+    fingerprint: Protobuf.message_(2, AppStateSyncKeyFingerprint),
+    timestamp: Protobuf.int64(3),
+  },
+)
+export type AppStateSyncKeyData = Protobuf.Type<typeof AppStateSyncKeyData>
+
+export const AppStateSyncKey = Protobuf.message('Message.AppStateSyncKey', {
+  keyId: Protobuf.message_(1, AppStateSyncKeyId),
+  keyData: Protobuf.message_(2, AppStateSyncKeyData),
+})
+export type AppStateSyncKey = Protobuf.Type<typeof AppStateSyncKey>
+
+/** `Message.AppStateSyncKeyShare`: the phone hands a companion its app-state keys. */
+export const AppStateSyncKeyShare = Protobuf.message(
+  'Message.AppStateSyncKeyShare',
+  {
+    keys: Protobuf.repeated(Protobuf.message_(1, AppStateSyncKey)),
+  },
+)
+export type AppStateSyncKeyShare = Protobuf.Type<typeof AppStateSyncKeyShare>
+
+/** `Message.AppStateSyncKeyRequest`: a companion asks the phone for keys it lacks. */
+export const AppStateSyncKeyRequest = Protobuf.message(
+  'Message.AppStateSyncKeyRequest',
+  {
+    keyIds: Protobuf.repeated(Protobuf.message_(1, AppStateSyncKeyId)),
+  },
+)
+export type AppStateSyncKeyRequest = Protobuf.Type<
+  typeof AppStateSyncKeyRequest
+>
+
+/** `Message.AppStateFatalExceptionNotification`: a device gave up on collections. */
+export const AppStateFatalExceptionNotification = Protobuf.message(
+  'Message.AppStateFatalExceptionNotification',
+  {
+    collectionNames: Protobuf.repeated(Protobuf.string(1)),
+    timestamp: Protobuf.int64(2),
+  },
+)
+export type AppStateFatalExceptionNotification = Protobuf.Type<
+  typeof AppStateFatalExceptionNotification
+>
+
 export const ProtocolMessage = Protobuf.message('Message.ProtocolMessage', {
   key: Protobuf.message_(1, MessageKey),
   type: Protobuf.enum_(2, ProtocolMessageType),
   ephemeralExpiration: Protobuf.uint32(4),
   ephemeralSettingTimestamp: Protobuf.int64(5),
   historySyncNotification: Protobuf.message_(6, HistorySyncNotification),
+  appStateSyncKeyShare: Protobuf.message_(7, AppStateSyncKeyShare),
+  appStateSyncKeyRequest: Protobuf.message_(8, AppStateSyncKeyRequest),
+  appStateFatalExceptionNotification: Protobuf.message_(
+    10,
+    AppStateFatalExceptionNotification,
+  ),
   editedMessage: Protobuf.lazy<Message>(14, () => Message),
   timestampMs: Protobuf.int64(15),
   peerDataOperationRequestMessage: Protobuf.message_(

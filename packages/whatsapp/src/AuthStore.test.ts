@@ -77,7 +77,13 @@ const everyKind = {
     '1': { '15551112222:1@s.whatsapp.net': true, '15553334444@lid': false },
   },
   'app-state-sync-key': { '1': bytes(32, 23) },
-  'app-state-sync-version': { '1': bytes(48, 24) },
+  'app-state-sync-version': {
+    '1': {
+      version: 3,
+      hash: bytes(128, 24),
+      indexValueMap: { 'aW5kZXg=': bytes(32, 27) },
+    },
+  },
   'lid-mapping': { '1': '15551112222@lid' },
   'device-list': { '1': ['0', '1', '7'] },
   'identity-key': { '1': bytes(32, 25) },

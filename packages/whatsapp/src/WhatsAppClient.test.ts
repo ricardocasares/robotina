@@ -16,9 +16,12 @@ import { TestClock } from 'effect/testing'
 import { assert, layer } from '@effect/vitest'
 import { hexToBytes } from '@noble/hashes/utils.js'
 
+import * as AppState from './AppState'
+import { ChatModification } from './AppState'
 import { AuthCreds } from './AuthCreds'
 import type { MessageKey } from './AuthCreds'
 import { AuthStore } from './AuthStore'
+import type { LtHashState } from './AuthStore'
 import {
   allChildren,
   child,
@@ -34,6 +37,7 @@ import { Connection } from './Connection'
 import { Curve, aesGcmDecrypt, aesGcmEncrypt, equals, sha256 } from './Crypto'
 import { ConnectionState, WhatsAppEvent } from './Events'
 import * as History from './HistorySync'
+import { S_WHATSAPP_NET } from './Jid'
 import { Media, MediaError } from './Media'
 import type { MediaInput } from './Media'
 import * as MediaCrypto from './MediaCrypto'
@@ -57,6 +61,8 @@ import {
   WebMessageInfoStubType,
 } from './proto/Message'
 import type { HistorySyncNotification } from './proto/Message'
+import { make as makeAppState } from './testing/FakeAppState'
+import type { FakeAppState, FakeAppStateOptions } from './testing/FakeAppState'
 import { make as makeMediaServer } from './testing/FakeMediaServer'
 import type { FakeMediaServer } from './testing/FakeMediaServer'
 import { bundleFromCreds, make as makePeer, textOf } from './testing/FakePeer'
@@ -575,7 +581,65 @@ const inlineChunk = (
 
 /** The chat of the bootstrap fixture and the id of its message. */
 const BOB_PN = '5511999998888@s.whatsapp.net'
+const BOB_LID = '98765432109876@lid'
 const BOOTSTRAP_MESSAGE_ID = '3EB0B033'
+
+// -- app state ----------------------------------------------------------------
+
+/** The account's app-state key, as the fake server and the phone hold it. */
+const APP_KEY = { id: Uint8Array.of(0x11, 0x22, 0x33), keyData: garbage(32) }
+
+const isSyncQuery = isIq('w:sync:app:state', 'set')
+
+/** A fake app-state server, behind the harness' server and CDN. */
+const attachAppState = Effect.fnUntraced(function* (
+  h: Harness,
+  options: Partial<FakeAppStateOptions> = {},
+) {
+  const appState = yield* makeAppState({ key: APP_KEY, cdn: h.cdn, ...options })
+  yield* appState.attach(h.server)
+  return appState
+})
+
+const archiveOf = (jid: string, archived: boolean) =>
+  AppState.patchFor(
+    jid,
+    ChatModification.Archive({ archived, lastMessages: [] }),
+    NOW_MS,
+  )
+
+/**
+ * Gives the (not yet logged in) device the account's key and the given
+ * collection states, as a device that synced before would have them.
+ */
+const seedKeyed = Effect.fnUntraced(function* (
+  h: Harness,
+  appState: FakeAppState,
+  states: Partial<Record<AppState.Collection, LtHashState>> = {},
+) {
+  yield* h.stores.auth
+    .setKeys({
+      'app-state-sync-key': { [appState.keyId]: APP_KEY.keyData },
+      'app-state-sync-version': states,
+    })
+    .pipe(Effect.orDie)
+  const creds = yield* storedCreds(h.stores)
+  yield* h.stores.auth
+    .saveCreds({ ...creds, myAppStateKeyId: appState.keyId })
+    .pipe(Effect.orDie)
+})
+
+/** A logged-in device that already holds the key and has synced empty collections. */
+const keyedScenario = Effect.fnUntraced(function* () {
+  const h = yield* scenario({ login: false })
+  const appState = yield* attachAppState(h)
+  yield* seedKeyed(h, appState)
+  yield* h.server.loginSuccess({ lid: ME_LID })
+  yield* h.nextState('Open')
+  // The login sync asks for every collection; wait for it to be answered.
+  yield* expectNode(h.server, isSyncQuery)
+  return { h, appState }
+})
 
 // ---------------------------------------------------------------------------
 // Tests
@@ -3738,6 +3802,458 @@ layer(Fixtures.layer.pipe(Layer.provideMerge(layerTestCrypto)))(
               .get({ remoteJid: PEER, fromMe: false, id: 'PLANTED-GENUINE' })
               .pipe(Effect.orDie),
           ),
+        )
+      }),
+    )
+
+    // -- app state ---------------------------------------------------------------
+
+    it.effect(
+      'syncs every collection once the phone shares the app-state key',
+      () =>
+        Effect.gen(function* () {
+          const h = yield* scenario()
+          const phone = yield* attachPhone(h)
+          const appState = yield* attachAppState(h)
+          // What the account already has, written by the phone.
+          yield* appState.write(archiveOf(BOB_PN, true))
+          yield* appState.write(
+            AppState.patchFor(
+              BOB_PN,
+              ChatModification.Mute({
+                muted: true,
+                until: Option.some(NOW_MS + 3_600_000),
+              }),
+              NOW_MS,
+            ),
+          )
+          yield* appState.write({
+            collection: 'critical_block',
+            index: ['setting_pushName'],
+            value: {
+              timestamp: BigInt(NOW_MS),
+              pushNameSetting: { name: 'Rick' },
+            },
+            operation: 'set',
+            apiVersion: 1,
+          })
+          yield* appState.write({
+            collection: 'critical_unblock_low',
+            index: ['contact', BOB_PN],
+            value: {
+              timestamp: BigInt(NOW_MS),
+              contactAction: { fullName: 'Bob Example', lidJid: BOB_LID },
+            },
+            operation: 'set',
+            apiVersion: 2,
+          })
+
+          // Nothing to sync with before the key arrives.
+          assert.lengthOf(yield* sentMatching(h.server, isSyncQuery), 0)
+          yield* sendPeerMessage(h, phone, appState.keyShare, 'KEY-1')
+
+          const pushName = yield* h.next('AppStateSync')
+          assert.strictEqual(pushName.collection, 'critical_block')
+          assert.strictEqual(pushName.version, 1)
+          assert.deepStrictEqual(
+            pushName.changes.map(change => change.action),
+            [AppState.Action.PushName({ name: 'Rick' })],
+          )
+          const contact = yield* h.next('AppStateSync')
+          assert.strictEqual(contact.collection, 'critical_unblock_low')
+          assert.deepStrictEqual(
+            contact.changes.map(change => change.action),
+            [
+              AppState.Action.Contact({
+                jid: BOB_PN,
+                name: 'Bob Example',
+                firstName: undefined,
+                username: undefined,
+                lid: BOB_LID,
+                pn: BOB_PN,
+              }),
+            ],
+          )
+          const mute = yield* h.next('AppStateSync')
+          assert.strictEqual(mute.collection, 'regular_high')
+          assert.deepStrictEqual(
+            mute.changes.map(change => change.action),
+            [
+              AppState.Action.Mute({
+                jid: BOB_PN,
+                muted: true,
+                until: Option.some(NOW_MS + 3_600_000),
+              }),
+            ],
+          )
+          const archive = yield* h.next('AppStateSync')
+          assert.strictEqual(archive.collection, 'regular_low')
+          assert.deepStrictEqual(
+            archive.changes.map(change => change.action),
+            [AppState.Action.Archive({ jid: BOB_PN, archived: true })],
+          )
+          assert.deepStrictEqual(archive.changes[0]?.mutation.index, [
+            'archive',
+            BOB_PN,
+          ])
+
+          // The key is kept and is now the one we write with; the push name
+          // and the contact's LID are remembered.
+          const creds = yield* storedCreds(h.stores)
+          assert.strictEqual(creds.myAppStateKeyId, appState.keyId)
+          assert.strictEqual(creds.me?.name, 'Rick')
+          assert.deepStrictEqual(
+            yield* h.stores.auth
+              .getKeys('app-state-sync-key', [appState.keyId])
+              .pipe(Effect.orDie),
+            { [appState.keyId]: APP_KEY.keyData },
+          )
+          assert.deepStrictEqual(
+            yield* h.stores.auth
+              .getKeys('lid-mapping', [
+                '5511999998888',
+                '98765432109876_reverse',
+              ])
+              .pipe(Effect.orDie),
+            {
+              '5511999998888': BOB_LID,
+              '98765432109876_reverse': BOB_PN,
+            },
+          )
+          // Every collection was asked for from scratch, and the versions
+          // stored match the server's.
+          const requests = yield* appState.requests
+          assert.deepStrictEqual(
+            requests[0]?.map(attrs => [attrs.name, attrs.return_snapshot]),
+            AppState.COLLECTIONS.map(name => [name, 'true']),
+          )
+          assert.deepStrictEqual(
+            yield* h.stores.auth
+              .getKeys('app-state-sync-version', ['regular_low'])
+              .pipe(Effect.orDie),
+            { regular_low: yield* appState.state('regular_low') },
+          )
+          // The key share itself is not a message to keep.
+          assert.isTrue(
+            Option.isNone(
+              yield* h.stores.messages
+                .get({ remoteJid: ME_USER, fromMe: true, id: 'KEY-1' })
+                .pipe(Effect.orDie),
+            ),
+          )
+        }),
+    )
+
+    it.effect('catches up on login from the stored version, page by page', () =>
+      Effect.gen(function* () {
+        const h = yield* scenario({ login: false })
+        const appState = yield* attachAppState(h, { pageSize: 1 })
+        yield* appState.write(archiveOf(BOB_PN, true))
+        yield* seedKeyed(h, appState, {
+          regular_low: yield* appState.state('regular_low'),
+        })
+        // What happened while this device was away.
+        yield* appState.write(archiveOf(BOB_PN, false))
+        yield* appState.write(
+          AppState.patchFor(
+            BOB_PN,
+            ChatModification.Pin({ pinned: true }),
+            NOW_MS,
+          ),
+        )
+
+        yield* h.server.loginSuccess({ lid: ME_LID })
+        yield* h.nextState('Open')
+        const first = yield* h.next('AppStateSync')
+        assert.strictEqual(first.collection, 'regular_low')
+        assert.strictEqual(first.version, 2)
+        assert.deepStrictEqual(
+          first.changes.map(change => change.action),
+          [AppState.Action.Archive({ jid: BOB_PN, archived: false })],
+        )
+        const second = yield* h.next('AppStateSync')
+        assert.strictEqual(second.version, 3)
+        assert.deepStrictEqual(
+          second.changes.map(change => change.action),
+          [AppState.Action.Pin({ jid: BOB_PN, pinned: true })],
+        )
+
+        const requests = yield* appState.requests
+        assert.deepStrictEqual(
+          requests[0]?.find(attrs => attrs.name === 'regular_low'),
+          { name: 'regular_low', version: '1', return_snapshot: 'false' },
+        )
+        assert.deepStrictEqual(requests[1], [
+          { name: 'regular_low', version: '2', return_snapshot: 'false' },
+        ])
+        assert.deepStrictEqual(
+          yield* h.stores.auth
+            .getKeys('app-state-sync-version', ['regular_low'])
+            .pipe(Effect.orDie),
+          { regular_low: yield* appState.state('regular_low') },
+        )
+      }),
+    )
+
+    it.effect('resyncs a collection the server says changed', () =>
+      Effect.gen(function* () {
+        const { h, appState } = yield* keyedScenario()
+        yield* appState.write(
+          AppState.patchFor(
+            BOB_PN,
+            ChatModification.Mute({ muted: true, until: Option.none() }),
+            NOW_MS,
+          ),
+        )
+        yield* h.server.send(
+          node(
+            'notification',
+            {
+              from: S_WHATSAPP_NET,
+              id: 'SYNC-1',
+              type: 'server_sync',
+              t: String(NOW_S),
+            },
+            [node('collection', { name: 'regular_high', version: '1' })],
+          ),
+        )
+        const event = yield* h.next('AppStateSync')
+        assert.strictEqual(event.collection, 'regular_high')
+        assert.deepStrictEqual(
+          event.changes.map(change => change.action),
+          [
+            AppState.Action.Mute({
+              jid: BOB_PN,
+              muted: true,
+              until: Option.none(),
+            }),
+          ],
+        )
+        yield* expectNode(h.server, isNoticeAck)
+      }),
+    )
+
+    it.effect('downloads a patch whose mutations are on the CDN', () =>
+      Effect.gen(function* () {
+        const h = yield* scenario({ login: false })
+        const appState = yield* attachAppState(h)
+        yield* appState.write(archiveOf(BOB_PN, true))
+        yield* seedKeyed(h, appState, {
+          regular_low: yield* appState.state('regular_low'),
+        })
+        yield* appState.write(archiveOf(BOB_PN, false), { external: true })
+        yield* h.server.loginSuccess({ lid: ME_LID })
+        yield* h.nextState('Open')
+        const event = yield* h.next('AppStateSync')
+        assert.strictEqual(event.version, 2)
+        assert.deepStrictEqual(
+          event.changes.map(change => change.action),
+          [AppState.Action.Archive({ jid: BOB_PN, archived: false })],
+        )
+        // Patches, not a snapshot, were asked for; the blob came from the CDN.
+        assert.deepStrictEqual(
+          (yield* appState.requests)[0]?.find(
+            attrs => attrs.name === 'regular_low',
+          ),
+          { name: 'regular_low', version: '1', return_snapshot: 'false' },
+        )
+        assert.isAtLeast(
+          (yield* h.cdn.requests).filter(request =>
+            request.url.includes('/v/app-state/'),
+          ).length,
+          1,
+        )
+      }),
+    )
+
+    it.effect('publishes a chat change as a patch the server accepts', () =>
+      Effect.gen(function* () {
+        const { h, appState } = yield* keyedScenario()
+        const lastMessages = [
+          {
+            key: { remoteJid: BOB_PN, fromMe: false, id: 'LAST-1' },
+            timestamp: NOW_S,
+          },
+        ]
+        yield* h.client.modifyChat(
+          BOB_PN,
+          ChatModification.Archive({ archived: true, lastMessages }),
+        )
+        const event = yield* h.next('AppStateSync')
+        assert.strictEqual(event.collection, 'regular_low')
+        assert.strictEqual(event.version, 1)
+        assert.deepStrictEqual(
+          event.changes.map(change => change.action),
+          [AppState.Action.Archive({ jid: BOB_PN, archived: true })],
+        )
+        const published = yield* appState.published
+        assert.lengthOf(published, 1)
+        assert.strictEqual(published[0]?.name, 'regular_low')
+        assert.strictEqual(published[0]?.version, 1)
+        assert.deepStrictEqual(published[0]?.mutations[0]?.index, [
+          'archive',
+          BOB_PN,
+        ])
+        assert.deepStrictEqual(
+          published[0]?.mutations[0]?.value.archiveChatAction?.messageRange
+            ?.messages?.[0]?.key,
+          { remoteJid: BOB_PN, fromMe: false, id: 'LAST-1' },
+        )
+
+        // A second change builds on the first; the server checks the chain.
+        yield* h.client.modifyChat(
+          BOB_PN,
+          ChatModification.Pin({ pinned: true }),
+        )
+        const pinned = yield* h.next('AppStateSync')
+        assert.strictEqual(pinned.version, 2)
+        assert.strictEqual(yield* appState.version('regular_low'), 2)
+        assert.deepStrictEqual(
+          yield* h.stores.auth
+            .getKeys('app-state-sync-version', ['regular_low'])
+            .pipe(Effect.orDie),
+          { regular_low: yield* appState.state('regular_low') },
+        )
+        // Each change synced its collection first (a one-collection query),
+        // then sent the patch on top of the version it found.
+        assert.deepStrictEqual(
+          (yield* appState.published).map(patch => patch.version),
+          [1, 2],
+        )
+        assert.deepStrictEqual(
+          (yield* appState.requests)
+            .filter(request => request[0]?.name === 'regular_low')
+            .map(request => request[0]?.version),
+          ['0', '0', '1', '1'],
+        )
+      }),
+    )
+
+    it.effect('refuses a chat change before the phone shared a key', () =>
+      Effect.gen(function* () {
+        const h = yield* scenario()
+        const error = yield* h.client
+          .modifyChat(BOB_PN, ChatModification.Pin({ pinned: true }))
+          .pipe(Effect.flip)
+        assert.strictEqual(error.reason, 'Store')
+        assert.lengthOf(yield* sentMatching(h.server, isSyncQuery), 0)
+      }),
+    )
+
+    it.effect(
+      'parks a collection whose key it lacks and asks the phone for it',
+      () =>
+        Effect.gen(function* () {
+          const h = yield* scenario({ login: false })
+          const appState = yield* attachAppState(h)
+          yield* appState.write(archiveOf(BOB_PN, true))
+          // This device holds a key, but not the one the account writes with.
+          const stale = AppState.keyIdToString(Uint8Array.of(9, 9, 9))
+          yield* h.stores.auth
+            .setKeys({ 'app-state-sync-key': { [stale]: garbage(32) } })
+            .pipe(Effect.orDie)
+          const creds = yield* storedCreds(h.stores)
+          yield* h.stores.auth
+            .saveCreds({ ...creds, myAppStateKeyId: stale })
+            .pipe(Effect.orDie)
+          yield* h.server.loginSuccess({ lid: ME_LID })
+          yield* h.nextState('Open')
+          const phone = yield* attachPhone(h)
+
+          // One request for the key, however many collections wait for it.
+          const request = yield* expectNode(
+            h.server,
+            stanza =>
+              stanza.tag === 'message' && stanza.attrs.category === 'peer',
+          )
+          const read = yield* phone.decryptIncoming(request)
+          assert.strictEqual(
+            read.message.protocolMessage?.type,
+            ProtocolMessageType.APP_STATE_SYNC_KEY_REQUEST,
+          )
+          assert.deepStrictEqual(
+            read.message.protocolMessage?.appStateSyncKeyRequest?.keyIds,
+            [{ keyId: APP_KEY.id }],
+          )
+          assert.lengthOf(
+            yield* sentMatching(
+              h.server,
+              stanza =>
+                stanza.tag === 'message' && stanza.attrs.category === 'peer',
+            ),
+            1,
+          )
+
+          // The phone answers with the key: the parked collections sync.
+          yield* sendPeerMessage(h, phone, appState.keyShare, 'KEY-1')
+          const event = yield* h.next('AppStateSync')
+          assert.strictEqual(event.collection, 'regular_low')
+          assert.deepStrictEqual(
+            event.changes.map(change => change.action),
+            [AppState.Action.Archive({ jid: BOB_PN, archived: true })],
+          )
+          assert.strictEqual(
+            (yield* storedCreds(h.stores)).myAppStateKeyId,
+            appState.keyId,
+          )
+        }),
+    )
+
+    it.effect('ignores a key share that is not from our account', () =>
+      Effect.gen(function* () {
+        const h = yield* scenario()
+        const appState = yield* attachAppState(h)
+        yield* sendPeerMessage(h, h.peer, appState.keyShare, 'KEY-X')
+        yield* expectNode(h.server, withId('receipt', 'KEY-X'))
+        assert.deepStrictEqual(yield* repliesTo(h.server, 'KEY-X'), [
+          'ack',
+          'receipt:peer_msg',
+        ])
+        assert.isUndefined((yield* storedCreds(h.stores)).myAppStateKeyId)
+        assert.deepStrictEqual(
+          yield* h.stores.auth
+            .getKeys('app-state-sync-key', [appState.keyId])
+            .pipe(Effect.orDie),
+          {},
+        )
+        assert.lengthOf(yield* sentMatching(h.server, isSyncQuery), 0)
+      }),
+    )
+
+    it.effect('recovers from a diverged state with a snapshot', () =>
+      Effect.gen(function* () {
+        const h = yield* scenario({ login: false })
+        const appState = yield* attachAppState(h)
+        yield* appState.write(archiveOf(BOB_PN, true))
+        yield* appState.write(archiveOf(BOB_LID, true))
+        // The device believes it is at version 1, with a hash that is not.
+        yield* seedKeyed(h, appState, {
+          regular_low: { version: 1, hash: garbage(128), indexValueMap: {} },
+        })
+        yield* h.server.loginSuccess({ lid: ME_LID })
+        yield* h.nextState('Open')
+        const event = yield* h.next('AppStateSync')
+        assert.strictEqual(event.collection, 'regular_low')
+        assert.strictEqual(event.version, 2)
+        assert.deepStrictEqual(
+          event.changes.map(change => change.action),
+          [
+            AppState.Action.Archive({ jid: BOB_PN, archived: true }),
+            AppState.Action.Archive({ jid: BOB_LID, archived: true }),
+          ],
+        )
+        const forLow = (yield* appState.requests).map(request =>
+          request.find(attrs => attrs.name === 'regular_low'),
+        )
+        assert.deepStrictEqual(forLow, [
+          { name: 'regular_low', version: '1', return_snapshot: 'false' },
+          { name: 'regular_low', version: '1', return_snapshot: 'true' },
+        ])
+        assert.deepStrictEqual(
+          yield* h.stores.auth
+            .getKeys('app-state-sync-version', ['regular_low'])
+            .pipe(Effect.orDie),
+          { regular_low: yield* appState.state('regular_low') },
         )
       }),
     )

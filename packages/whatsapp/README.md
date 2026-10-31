@@ -101,9 +101,11 @@ import {
 decodes every stanza the client sends, answers the routine IQs, and offers
 `pairDevice`, `completePairing`, `loginSuccess`, `streamError` and friends.
 `FakePeer` holds a real Signal identity so tests can exchange encrypted
-messages in both directions, and `FakeMediaServer` is an in-memory media CDN
+messages in both directions, `FakeMediaServer` is an in-memory media CDN
 served as an `HttpClient` layer, so media uploads and downloads run without
-the network too. The package's own end-to-end tests are written this way.
+the network too, and `FakeAppState` plays the server side of app-state sync
+(collections, snapshots on the fake CDN, the patches a client publishes). The
+package's own end-to-end tests are written this way.
 
 ## Layout
 
@@ -114,6 +116,7 @@ the network too. The package's own end-to-end tests are written this way.
 | `Crypto`                                 | X25519, XEdDSA, AES, HMAC, HKDF, PBKDF2 on `@noble/*`              |
 | `MediaCrypto`, `Media`                   | Media encryption, the media CDN (upload, download, re-upload)      |
 | `HistorySync`                            | History-sync chunks: download, inflate, decode, process            |
+| `AppState`, `LtHash`                     | App-state sync: collections, patches, snapshots, the LT-hash       |
 | `Noise`, `FrameCodec`                    | Noise XX handshake, transport encryption and frame framing         |
 | `SignalSession`, `SenderKey`             | Pure Signal protocol state transitions (1:1 and group)             |
 | `SignalRepository`                       | Signal on top of the auth store, with per-address locking          |
@@ -132,9 +135,11 @@ Text messages, reactions, receipts, QR and pairing-code login, groups via
 sender keys, media (images, video, audio, documents and stickers in both
 directions, including re-upload requests for expired media), history sync
 (the chunks the phone sends after linking, and on-demand requests for older
-messages) and persistence are implemented and tested end to end against the
-simulated gateway. App-state sync, newsletters, calls and business features
-are not implemented yet. The library does no media processing: thumbnails,
+messages), app-state sync (archived, pinned, muted and read chats, saved
+contacts, the push name and settings, kept in step with the phone in both
+directions) and persistence are implemented and tested end to end against the
+simulated gateway. Newsletters, calls and business features are not
+implemented yet. The library does no media processing: thumbnails,
 dimensions, durations and waveforms are the caller's to supply. In a browser
 the media CDN needs an `HttpClient` that goes through a proxy, because `fetch`
 cannot set the `Origin` header the CDN expects. The client has not been run

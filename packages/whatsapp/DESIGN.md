@@ -24,20 +24,21 @@ const client = WhatsAppClient.layerWebSocket.pipe(
 Phases are the order modules can be built; modules in the same phase have no
 dependency on each other and are developed in parallel.
 
-| Phase | Module            | File(s)                                                                   | Depends on                           |
-| ----- | ----------------- | ------------------------------------------------------------------------- | ------------------------------------ |
-| 1     | JIDs              | `Jid.ts`                                                                  | –                                    |
-| 1     | Binary nodes      | `BinaryNode.ts`, `BinaryCodec.ts`, `internal/binaryTokens.ts`             | `Jid`                                |
-| 1     | Protobuf          | `Protobuf.ts`, `proto/*.ts`                                               | –                                    |
-| 1     | Crypto primitives | `Crypto.ts`                                                               | `Types`                              |
-| 1     | Media crypto      | `MediaCrypto.ts`                                                          | `Crypto`                             |
-| 1     | Stores            | `AuthStore.ts`, `MessageStore.ts`, `AuthCreds.ts`, `internal/sqlStore.ts` | `Types`                              |
-| 2     | Noise             | `Noise.ts`                                                                | `Crypto`, `proto`, `FrameCodec`      |
-| 2     | Signal            | `SignalSession.ts`, `SenderKey.ts`, `SignalRepository.ts`                 | `Crypto`, `proto`, `AuthStore`       |
-| 3     | Connection        | `Connection.ts`, `Pairing.ts`, `PreKeys.ts`, `testing/FakeServer.ts`      | phases 1–2                           |
-| 4     | Media             | `Media.ts`, `testing/FakeMediaServer.ts`                                  | `Connection`, `MediaCrypto`, `proto` |
-| 4     | History sync      | `HistorySync.ts`, `proto/HistorySync.ts`                                  | `Messages`, `MessageStore`, `proto`  |
-| 4     | Messaging         | `Messages.ts`, `WhatsAppClient.ts`, `Events.ts`                           | phase 3, `Media`, `HistorySync`      |
+| Phase | Module            | File(s)                                                                    | Depends on                                  |
+| ----- | ----------------- | -------------------------------------------------------------------------- | ------------------------------------------- |
+| 1     | JIDs              | `Jid.ts`                                                                   | –                                           |
+| 1     | Binary nodes      | `BinaryNode.ts`, `BinaryCodec.ts`, `internal/binaryTokens.ts`              | `Jid`                                       |
+| 1     | Protobuf          | `Protobuf.ts`, `proto/*.ts`                                                | –                                           |
+| 1     | Crypto primitives | `Crypto.ts`                                                                | `Types`                                     |
+| 1     | Media crypto      | `MediaCrypto.ts`                                                           | `Crypto`                                    |
+| 1     | Stores            | `AuthStore.ts`, `MessageStore.ts`, `AuthCreds.ts`, `internal/sqlStore.ts`  | `Types`                                     |
+| 2     | Noise             | `Noise.ts`                                                                 | `Crypto`, `proto`, `FrameCodec`             |
+| 2     | Signal            | `SignalSession.ts`, `SenderKey.ts`, `SignalRepository.ts`                  | `Crypto`, `proto`, `AuthStore`              |
+| 3     | Connection        | `Connection.ts`, `Pairing.ts`, `PreKeys.ts`, `testing/FakeServer.ts`       | phases 1–2                                  |
+| 4     | Media             | `Media.ts`, `testing/FakeMediaServer.ts`                                   | `Connection`, `MediaCrypto`, `proto`        |
+| 4     | History sync      | `HistorySync.ts`, `proto/HistorySync.ts`                                   | `Messages`, `MessageStore`, `proto`         |
+| 4     | App-state sync    | `AppState.ts`, `LtHash.ts`, `proto/AppState.ts`, `testing/FakeAppState.ts` | `Crypto`, `Messages`, `proto`               |
+| 4     | Messaging         | `Messages.ts`, `WhatsAppClient.ts`, `Events.ts`                            | phase 3, `Media`, `HistorySync`, `AppState` |
 
 Already written and shared by every phase: `Types.ts` (`Bytes`, `KeyPair`,
 `SignedKeyPair`), `Config.ts` (`WhatsAppConfig` reference, `withConfig`,
@@ -198,6 +199,7 @@ numbers are the contract; keep the WhatsApp names):
 - `proto/Signal.ts`: `WhisperMessage { ephemeralKey=1 bytes, counter=2 uint32, previousCounter=3 uint32, ciphertext=4 bytes }`, `PreKeyWhisperMessage { registrationId=5 uint32, preKeyId=1 uint32, signedPreKeyId=6 uint32, baseKey=2 bytes, identityKey=3 bytes, message=4 bytes }`, `SenderKeyDistributionMessage { id=1, iteration=2, chainKey=3, signingKey=4 }`, `SenderKeyMessage { id=1, iteration=2, ciphertext=3 }`.
 - `proto/Message.ts`: `Message` with `conversation` (1), `senderKeyDistributionMessage` (2), `imageMessage` (3), `extendedTextMessage` (6), `documentMessage` (7), `audioMessage` (8), `videoMessage` (9), `protocolMessage` (12), `stickerMessage` (26), `deviceSentMessage` (31), `messageContextInfo` (35), `reactionMessage` (46), `editedMessage` (58, as `FutureProofMessage { message=1 }`), `ephemeralMessage` (40), `viewOnceMessage` (37), `ptvMessage` (66, a `VideoMessage`). Sub-messages: `ExtendedTextMessage` (text, matchedText, description, title, contextInfo), `ContextInfo` (stanzaId=1, participant=2, quotedMessage=3, remoteJid=4, mentionedJid=15 repeated, expiration=25), `ProtocolMessage` (key=1, type=2, ephemeralExpiration=4, historySyncNotification=6, editedMessage=14, timestampMs=15, peerDataOperationRequestMessage=16, peerDataOperationRequestResponseMessage=17), `DeviceSentMessage` (destinationJid=1, message=2, phash=3), `MessageContextInfo` (deviceListMetadata=1, deviceListMetadataVersion=2, messageSecret=3, paddingBytes=4), `DeviceListMetadata` (senderKeyHash=1, senderTimestamp=2, recipientKeyHash=8, recipientTimestamp=9), `ReactionMessage` (key=1, text=2, groupingKey=3, senderTimestampMs=4), `MessageKey` (remoteJid=1, fromMe=2, id=3, participant=4), `WebMessageInfo` (key=1, message=2, messageTimestamp=3, status=4, participant=5, messageC2STimestamp=6, pushName=19, messageStubType=24, messageStubParameters=26 repeated, verifiedBizName=37, userReceipt=40 repeated) and its `Status`/`StubType` enums (only the values used). Media: `ImageMessage`, `VideoMessage`, `AudioMessage`, `DocumentMessage`, `StickerMessage` with the CDN reference fields (`url`, `directPath`, `mediaKey`, `fileSha256`, `fileEncSha256`, `fileLength`, `mediaKeyTimestamp`, `mimetype`) and the per-kind extras (`caption`, `width`/`height`, `seconds`, `ptt`, `gifPlayback`, `fileName`, `jpegThumbnail`, `viewOnce`, ...). History and peer data: `HistorySyncNotification`, `HistorySyncType`, `PeerDataOperationRequestMessage` (+ `HistorySyncOnDemandRequest`, `PlaceholderMessageResendRequest`, `PeerDataOperationRequestType`), `PeerDataOperationRequestResponseMessage` (+ `PeerDataOperationResult`, `PlaceholderMessageResendResponse`), `UserReceipt`. Media retry: `MediaRetryNotification` (+ `MediaRetryResultType`), `ServerErrorReceipt`.
 - `proto/HistorySync.ts`: the history-sync chunk, `HistorySync` (syncType=1, conversations=2, statusV3Messages=3, chunkOrder=5, progress=6, pushnames=7, pastParticipants=12, phoneNumberToLidMappings=15), `Conversation` (the fields the processing reads: id, messages, name, displayName, unreadCount, archived, pinned, muteEndTime, ephemeral settings, conversationTimestamp, lastMsgTimestamp, endOfHistoryTransfer(Type), participant, tcToken(+Timestamp), pnJid, lidJid, username, accountLid, ...), `HistorySyncMsg` (message=1 `WebMessageInfo`, msgOrderId=2), `HistoryGroupParticipant` (the proto's `GroupParticipant`), `Pushname`, `PastParticipants`/`PastParticipant`, `PhoneNumberToLIDMapping`. `syncType`, `Conversation.id` and `GroupParticipant.userJid` have implicit presence in the `.proto`: a chunk without `syncType` on the wire is `INITIAL_BOOTSTRAP`.
+- `proto/AppState.ts`: app-state sync ("syncd"). `SyncdPatch` (version=1, mutations=2, externalMutations=3, snapshotMac=4, patchMac=5, keyId=6, deviceIndex=8), `SyncdSnapshot` (version=1, records=2, mac=3, keyId=4), `SyncdMutation` (operation=1 `SyncdOperation` SET=0/REMOVE=1, record=2), `SyncdMutations`, `SyncdRecord` (index=1, value=2, keyId=3), `SyncdIndex`/`SyncdValue` (blob=1), `KeyId` (id=1), `SyncdVersion` (version=1 uint64), `ExternalBlobReference` (mediaKey=1, directPath=2, handle=3, fileSizeBytes=4, fileSha256=5, fileEncSha256=6), `SyncActionData` (index=1, value=2, padding=3, version=4) and `SyncActionValue` with the actions the client interprets: timestamp=1, starAction=2, contactAction=3, muteAction=4, pinAction=5, pushNameSetting=7, labelEditAction=14, labelAssociationAction=15, localeSetting=16, archiveChatAction=17, deleteMessageForMeAction=18, markChatAsReadAction=20, clearChatAction=21, deleteChatAction=22, unarchiveChatsSetting=23, timeFormatAction=30, pnForLidChatAction=37, lockChatAction=50, lidContactAction=61 (plus `SyncActionMessageRange`/`SyncActionMessage`). The app-state key messages live in `proto/Message.ts`: `AppStateSyncKeyShare` (keys=1 of `AppStateSyncKey { keyId=1, keyData=2 }`, `AppStateSyncKeyId { keyId=1 }`, `AppStateSyncKeyData { keyData=1, fingerprint=2, timestamp=3 }`, `AppStateSyncKeyFingerprint { rawId=1, currentIndex=2, deviceIndexes=3 packed }`), `AppStateSyncKeyRequest` (keyIds=1), `AppStateFatalExceptionNotification` (collectionNames=1, timestamp=2), as `ProtocolMessage` fields 7, 8 and 10.
 
 Verify encodings against `protobufjs` loading the `.proto` file in a
 scratchpad script; keep a handful of vectors in `src/fixtures/proto.ts`.
@@ -228,7 +230,9 @@ layer serialises uniformly:
 ```ts
 export const KeyKind = {
   'pre-key': KeyPair, session: Bytes, 'sender-key': Bytes, 'sender-key-memory': Record<string, boolean>,
-  'app-state-sync-key': Bytes, 'app-state-sync-version': Bytes, 'lid-mapping': String,
+  'app-state-sync-key': Bytes,                 // an app-state key's 32 bytes, by its id (base64)
+  'app-state-sync-version': LtHashState,       // { version: Int, hash: Bytes, indexValueMap: Record<string, Bytes> }, by collection
+  'lid-mapping': String,
   'device-list': Array<String>, 'identity-key': Bytes, tctoken: { token: Bytes; timestamp?: string }
 }
 export type KeyKind = keyof typeof KeyKind
@@ -449,6 +453,13 @@ export type WhatsAppEvent =
       response: PeerDataOperationRequestResponseMessage
       messages: ReadonlyArray<StoredMessage>
     }
+  // App state (see the section below)
+  | {
+      _tag: 'AppStateSync'
+      collection: Collection
+      version: number
+      changes: ReadonlyArray<Change>
+    }
 export class WhatsAppClient extends Context.Service<
   WhatsAppClient,
   {
@@ -482,6 +493,13 @@ export class WhatsAppClient extends Context.Service<
       count: number
     }): Effect<string, SendError>
     readMessages(keys: ReadonlyArray<MessageKey>): Effect<void, SendError>
+    modifyChat(
+      jid: string,
+      modification: ChatModification,
+    ): Effect<void, SendError>
+    syncAppState(
+      collections?: ReadonlyArray<Collection>,
+    ): Effect<void, SendError>
     requestPairingCode(phoneNumber: string): Effect<string, ConnectionError>
     readonly logout: Effect<void, ConnectionError>
   }
@@ -598,6 +616,42 @@ export const lidMappingEntries / tcTokenEntries   // the AuthStore writes
 export const onDemandRequest / placeholderResendRequest: (...) => Message
 ```
 
+### App-state sync (`AppState.ts`, `LtHash.ts`)
+
+How every device of an account keeps the same chat settings (archived,
+pinned, muted, read), saved contacts, the user's own push name and a few
+account settings, and how a companion both follows and makes changes. The
+module is pure; the client (`WhatsAppClient.ts`) owns the storing, querying
+and downloading. Wire facts follow Baileys (`Utils/chat-utils.ts`,
+`Socket/chats.ts`) and whatsmeow (`appstate/`).
+
+- Five **collections**: `critical_block`, `critical_unblock_low`, `regular_high`, `regular_low`, `regular`. Each is a set of records keyed by an **index** (a JSON array, `["archive", "<jid>"]`, `["mute", "<jid>"]`, `["pin_v1", "<jid>"]`, `["markChatAsRead", "<jid>"]`, `["star", jid, msgId, fromMe "1"|"0", participant|"0"]`, `["deleteMessageForMe", ...the same]`, `["clearChat", jid, "1", "0"]`, `["deleteChat", jid, "1"]`, `["contact", jid]`, `["setting_pushName"]`, `["setting_locale"]`, `["setting_unarchiveChats"]`, `["label_edit", id]`, `["label_jid", id, jid]`, `["label_message", id, jid, msgId]`, ...) whose value is a `SyncActionValue`, versioned by an integer per collection.
+- **Fetch**: `<iq type="set" xmlns="w:sync:app:state" to="s.whatsapp.net"><sync><collection name version return_snapshot="true|false"/>…</sync></iq>` → `<iq type="result"><sync><collection name version has_more_patches?><snapshot>ExternalBlobReference</snapshot>? <patches><patch>SyncdPatch</patch>…</patches>? <error code text/>? </collection>…</sync></iq>`. A device at version 0 (or forcing one) asks for a snapshot; otherwise it gets the patches after its version, possibly across several replies (`has_more_patches`). A patch's `version` may be absent in a reply: it is the previous one plus one. Snapshots, and the `externalMutations` of a large patch, are blobs on the media CDN (media type `app-state`, HKDF label `App State`), downloaded like media; the former decodes to `SyncdSnapshot`, the latter to `SyncdMutations`.
+- **Publish**: the same IQ with `<collection name version=<version before> return_snapshot="false"><patch>SyncdPatch</patch></collection>`, one mutation per patch, encrypted under the device's own key (`creds.myAppStateKeyId`). The server refuses a stale version (an `<error>` reply).
+- **Keys**: 32-byte app-state keys the phone sends in an `APP_STATE_SYNC_KEY_SHARE` peer message (`fromMe` only) right after linking and whenever it rotates them; stored under `app-state-sync-key` by id (base64 of the wire bytes); the newest becomes `myAppStateKeyId`. A key a collection needs and the device lacks is asked for with an `APP_STATE_SYNC_KEY_REQUEST` peer message (`keyRequest`). `expandKey = HKDF-SHA256(key, info = "WhatsApp Mutation Keys", 160)` → `indexKey ‖ valueEncryptionKey ‖ valueMacKey ‖ snapshotMacKey ‖ patchMacKey`.
+- **Records**: `index.blob = HMAC-SHA256(indexKey, indexJson)`; `value.blob = iv ‖ AES-256-CBC(valueEncryptionKey, iv, SyncActionData) ‖ valueMac` with `valueMac = HMAC-SHA512(valueMacKey, op ‖ keyId ‖ ciphertext ‖ u64be(len(op ‖ keyId)))[0..32)`, `op` = 0x01 for SET and 0x02 for REMOVE.
+- **LT-hash** (`LtHash.ts`): 64 little-endian `uint16` words (128 bytes), the sum of `HKDF-SHA256(valueMac, info = "WhatsApp Patch Integrity", 128)` over the live records' value MACs, with wrap-around; a REMOVE or a SET of an existing index subtracts the previous value MAC first. `LtHashState = { version, hash, indexValueMap }` keeps the value MAC per live index MAC so the subtraction is possible. `snapshotMac = HMAC-SHA256(snapshotMacKey, hash ‖ u64be(version) ‖ name)` authenticates the state after a patch (`SyncdPatch.snapshotMac`) or of a snapshot (`SyncdSnapshot.mac`); `patchMac = HMAC-SHA256(patchMacKey, snapshotMac ‖ valueMacs… ‖ u64be(version) ‖ name)` authenticates a patch. Decoding verifies them all and fails with `Mac` when one does not match; a record whose value MAC or decryption fails is skipped but still mixed into the hash (the server's MACs cover it).
+- **Client behaviour** (`WhatsAppClient.ts`): one worker fiber runs syncs one at a time under a lock shared with `modifyChat`. A sync of every collection is requested on login when `myAppStateKeyId` is set, and on the first key share of a connection otherwise; a `<notification type="server_sync"><collection name/></notification>` requests its collection. A collection that needs a missing key is parked and the key requested once; the next key share resyncs the parked ones. One whose data does not verify is tried once more from a snapshot, then given up on (logged). Only mutations from versions after the stored one are announced (`DecodeOptions.since`); the last mutation per index wins. `modifyChat` syncs the collection, encodes the record on top of the stored state (`encodePatch`), sends it and stores the new state, then announces the change itself. Side effects of changes: `contactAction`/`pnForLidChatAction` LID↔PN pairs go to `lid-mapping`, a `pushNameSetting` into `creds.me.name`.
+
+```ts
+export const COLLECTIONS; export type Collection
+export class AppStateError  // reason: 'MissingKey' (keyId) | 'Mac' | 'Decode' | 'Protocol'
+export const expandKey: (keyData: Uint8Array) => MutationKeys
+export const keyIdToString / keyIdFromString              // wire id ↔ store id (base64)
+export const valueMac / indexMac / snapshotMac / patchMac  // pure, see above
+export interface Mutation { operation: 'set' | 'remove'; index: ReadonlyArray<string>; value: SyncActionValue; apiVersion?: number }
+export const decodeSnapshot: (name, snapshot: SyncdSnapshot, keys: Keys, options?: { since? }) => Result<Decoded, AppStateError>
+export const decodePatches: (name, patches: ReadonlyArray<ResolvedPatch>, initial: LtHashState, keys, options?) => Result<Decoded, AppStateError>
+export const keyIdsOf / decodeExternalMutations / decodeSnapshotBlob
+export const encodePatch: (input: PatchInput, key: { id; keys }, state: LtHashState, iv: Uint8Array) => { patch: SyncdPatch; state: LtHashState }
+export const syncQuery / patchQuery / parseSyncReply / serverSyncCollections / blobReference
+export const keyShareOf: (message: Message) => Option<ReadonlyArray<SharedKey>>;  export const keyRequest: (keyIds) => Message
+export type Action = TaggedEnum<{ Archive, Pin, Mute, MarkRead, Star, DeleteMessage, ClearChat, DeleteChat, Lock, Contact, PushName, LidMapping, Setting, Label, LabelAssociation, Unknown }>
+export const actionOf: (mutation: Mutation) => Action;  export const changesOf;  export const lidMappingEntries
+export type ChatModification = TaggedEnum<{ Archive, Pin, Mute, MarkRead, Star, DeleteMessage, ClearChat, DeleteChat, Contact }>
+export const patchFor: (jid: string, modification: ChatModification, timestampMs: number) => PatchInput  // collection and apiVersion as WhatsApp Web uses them
+```
+
 ## Testing strategy
 
 Every protocol layer is tested from both sides so a test can play WhatsApp:
@@ -605,13 +659,15 @@ Every protocol layer is tested from both sides so a test can play WhatsApp:
 - `testing/MemorySocket.ts`: `makePair: Effect<{ client: Socket.Socket; server: Socket.Socket; close }, never, Scope>` built with `Socket.make`, two `Queue`s and a close signal. A `pull` on a closed side fails with `SocketError` (`SocketCloseError`), exactly like the WebSocket implementation, and `write` after close fails. Frames written before the next pull are coalesced into one batch, so consumers must run them through `FrameCodec.makeDecoder`.
 - `testing/FakeServer.ts`: owns the server socket, runs the Noise responder with a self-signed certificate chain (root key pair generated per server; the client under test is configured with its public key), decodes/encodes frames and binary nodes, and exposes `nodes: Stream<BinaryNode>` / `send(node)` plus scripted flows: `expectClientHello`, `completeHandshake(decodeClientPayload)`, `pairDevice({ refs })`, `pairSuccess({ phoneIdentity })`, `loginSuccess({ lid })`, `deliverMessage(from, encFn)`. It also hosts a simulated remote peer (`FakeServer.peer(jid)`) with its own identity, signed pre-key and one-time pre-keys so tests exercise the real Signal flow in both directions: the peer answers `usync` and `encrypt` IQs and decrypts what the client sends.
 - `testing/FakeMediaServer.ts`: an in-memory media CDN served as an `HttpClient` layer. It accepts the upload `POST`s on its hosts (recording URL, headers and body), serves `GET`s by `directPath`, and lets a test expire a blob (410), fail or delay a host and deliver a body in chunks. `FakeServer` answers the `media_conn` query with `FakeServerOptions.mediaHosts`.
+- `testing/FakeAppState.ts`: the server side of app-state sync, attached to a `FakeServer` as the responder for `w:sync:app:state`. It keeps the five collections with their records, versions and LT-hashes, serves snapshots through the `FakeMediaServer` and patches (paged with `pageSize`, external through the CDN on request), verifies and appends the patches the client publishes (refusing a stale version with 409), and offers the `keyShare` peer message for the phone to send and the server-side `state` of a collection to seed a device with.
 - Unit tests for codecs use fixtures generated from the reference implementations: `protobufjs` over the vendored `WAProto.proto` for protobuf, Node's `crypto`/`zlib` (in throwaway scripts only) for media encryption and compressed history chunks.
-- Integration tests (`WhatsAppClient.test.ts`) drive the whole stack through `MemorySocket` + `FakeServer` (+ `FakeMediaServer`): fresh install → QR → pair → restart → login → receive a message → reply → receipts, media in both directions including an expired download and its re-upload, history chunks from the phone, all with `TestClock` for timers where possible.
+- Integration tests (`WhatsAppClient.test.ts`) drive the whole stack through `MemorySocket` + `FakeServer` (+ `FakeMediaServer`, `FakeAppState`): fresh install → QR → pair → restart → login → receive a message → reply → receipts, media in both directions including an expired download and its re-upload, history chunks from the phone, app-state sync from a key share, from a stored version, from a `server_sync` notification and after a diverged state, chat changes published as patches, all with `TestClock` for timers where possible.
+- The app-state key expansion, LT-hash and MACs are checked against vectors from `whatsapp-rust-bridge` (the WebAssembly module Baileys v7 uses) in `src/fixtures/appState.ts`.
 
 ## Out of scope for the first version
 
-App-state sync (LT-hash), newsletters, calls, business features, LID↔PN
-migration beyond storing the mappings received in stanzas and history chunks,
-ranged (partial) media downloads, and media processing (thumbnails,
+Newsletters, calls, business features beyond labels, LID↔PN migration beyond
+storing the mappings received in stanzas, history chunks and app-state
+contacts, ranged (partial) media downloads, and media processing (thumbnails,
 dimensions, durations, waveforms are the caller's). The module boundaries
 leave room for them.

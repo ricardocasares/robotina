@@ -27,7 +27,7 @@ export * as SignalSession from './SignalSession'
 
 // Credentials, storage and the Signal repository
 export { Account, AuthCreds, Me, MessageKey, SignalIdentity } from './AuthCreds'
-export { AuthStore, AuthStoreError, KeyKind } from './AuthStore'
+export { AuthStore, AuthStoreError, KeyKind, LtHashState } from './AuthStore'
 export type { KeyData, KeyValue } from './AuthStore'
 export { MessageStore, MessageStoreError, StoredMessage } from './MessageStore'
 export {
@@ -70,6 +70,12 @@ export type {
   SendTextOptions,
   WhatsAppClientService,
 } from './WhatsAppClient'
+
+// App-state sync: the collections every device of the account shares, the
+// changes they carry (`AppState.Action`) and the changes a consumer makes
+// (`AppState.ChatModification`, for `WhatsAppClient.modifyChat`).
+export * as AppState from './AppState'
+export * as LtHash from './LtHash'
 
 // Media (upload, download, re-upload requests) and history sync. The CDN
 // client needs an `HttpClient.HttpClient`, for example `FetchHttpClient.layer`.
