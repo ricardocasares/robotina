@@ -24,14 +24,28 @@ export class AuthStoreError extends Schema.TaggedError<AuthStoreError>()(
   },
 ) {}
 
+/**
+ * What a device remembers about an app-state collection (`AppState.ts`): its
+ * version, the LT-hash of its live records and, per live index MAC (base64),
+ * the value MAC that hash includes. Stored under `app-state-sync-version`
+ * by collection name.
+ */
+export const LtHashState = Schema.Struct({
+  version: Schema.Int,
+  hash: Bytes,
+  indexValueMap: Schema.Record(Schema.String, Bytes),
+})
+export type LtHashState = typeof LtHashState.Type
+
 /** The schema of the values stored under each kind of Signal key material. */
 export const KeyKind = {
   'pre-key': KeyPair,
   session: Bytes,
   'sender-key': Bytes,
   'sender-key-memory': Schema.Record(Schema.String, Schema.Boolean),
+  /** An app-state key's 32 bytes, by its id in base64. */
   'app-state-sync-key': Bytes,
-  'app-state-sync-version': Bytes,
+  'app-state-sync-version': LtHashState,
   'lid-mapping': Schema.String,
   'device-list': Schema.Array(Schema.String),
   'identity-key': Bytes,

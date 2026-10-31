@@ -50,6 +50,7 @@ import {
   Duration,
   Effect,
   HashMap,
+  HashSet,
   Layer,
   Option,
   PubSub,
@@ -65,9 +66,42 @@ import type { Scope } from 'effect'
 import type { HttpClient } from 'effect/http'
 import type { Socket } from 'effect/socket'
 
+import {
+  AppStateError,
+  COLLECTIONS,
+  lidMappingEntries as appStateLidMappings,
+  blobReference,
+  changesOf,
+  decodeExternalMutations,
+  decodePatches,
+  decodeSnapshot,
+  decodeSnapshotBlob,
+  emptyState,
+  encodePatch,
+  expandKey,
+  keyIdFromString,
+  keyIdsOf,
+  keyRequest,
+  keyShareOf,
+  parseSyncReply,
+  patchFor,
+  patchQuery,
+  serverSyncCollections,
+  syncQuery,
+} from './AppState'
+import type {
+  Change,
+  ChatModification,
+  Collection,
+  CollectionReply,
+  CollectionRequest,
+  Keys,
+  ResolvedPatch,
+} from './AppState'
 import type { AuthCreds, MessageKey } from './AuthCreds'
 import { AuthStore } from './AuthStore'
 import type { AuthStoreError } from './AuthStore'
+import type { LtHashState } from './AuthStore'
 import { allChildren, child, children, node } from './BinaryNode'
 import type { BinaryNode } from './BinaryNode'
 import { WhatsAppConfig } from './Config'
@@ -211,6 +245,7 @@ type Failure =
   | MessageError
   | MediaError
   | HistorySyncError
+  | AppStateError
 
 /** Folds the errors of the modules below into the client's own. */
 const toSendError = (error: Failure): SendError => {
@@ -244,6 +279,8 @@ const toSendError = (error: Failure): SendError => {
         error.message,
         error,
       )
+    case 'AppStateError':
+      return sendError('Protocol', error.message, error)
   }
 }
 
@@ -361,6 +398,29 @@ export interface WhatsAppClientService {
   ): Effect.Effect<string, SendError>
   /** Tells senders their messages were read: one `read` receipt per chat and author. */
   readMessages(keys: ReadonlyArray<MessageKey>): Effect.Effect<void, SendError>
+  /**
+   * Changes a chat on every device of the account: archives, pins, mutes or
+   * marks it read, stars or deletes a message in it, clears or deletes it, or
+   * saves its contact. The change is published as an app-state patch and,
+   * once the server accepted it, announced as an `AppStateSync`. Fails with
+   * `Store` before the phone has shared its app-state keys (right after
+   * linking) and with `Iq` when the server refuses the patch.
+   */
+  modifyChat(
+    jid: string,
+    modification: ChatModification,
+  ): Effect.Effect<void, SendError>
+  /**
+   * Fetches what changed in the given app-state collections (all five by
+   * default) and announces it as `AppStateSync` events. The client does this
+   * by itself after login, when the phone shares a key and when the server
+   * says a collection changed; call it to be sure the state is current. A
+   * collection that waits for a key or does not verify is skipped (and
+   * logged); only connection and store failures fail the call.
+   */
+  syncAppState(
+    collections?: ReadonlyArray<Collection>,
+  ): Effect.Effect<void, SendError>
   /** Sends one receipt for messages of a chat. */
   sendReceipt(
     jid: string,
@@ -449,6 +509,20 @@ interface HistoryJob {
   readonly timestamp: number
 }
 
+/** The app-state bookkeeping of one connection. */
+interface AppStateEnv {
+  /** One sync or patch at a time: both read and write the stored versions. */
+  readonly lock: Semaphore.Semaphore
+  /** Sync requests for the worker fiber, oldest first. */
+  readonly jobs: Queue.Queue<ReadonlyArray<Collection>>
+  /** Collections parked until the phone shares the key they need. */
+  readonly blocked: Ref.Ref<HashSet.HashSet<Collection>>
+  /** Key ids already asked of the phone, so a blocked collection asks once. */
+  readonly requested: Ref.Ref<HashSet.HashSet<string>>
+  /** Whether every collection was synced (or asked to be) on this connection. */
+  readonly synced: Ref.Ref<boolean>
+}
+
 interface Env {
   readonly connection: Connection['Service']
   readonly store: AuthStore['Service']
@@ -468,6 +542,7 @@ interface Env {
   readonly reuploads: Ref.Ref<Reuploads>
   /** History-sync notifications for the worker fiber, oldest first. */
   readonly history: Queue.Queue<HistoryJob>
+  readonly appState: AppStateEnv
 }
 
 /** Who we are, as the stored credentials say. */
@@ -1765,7 +1840,8 @@ const processMessage = Effect.fnUntraced(function* (
       message,
       content =>
         Option.isSome(notificationOf(content)) ||
-        Option.isSome(peerDataResponseOf(content)),
+        Option.isSome(peerDataResponseOf(content)) ||
+        Option.isSome(keyShareOf(content)),
     )
   if (Option.isSome(stored) && !internal) {
     yield* keep(env, stored.value, stanza.attrs.offline ? 'append' : 'notify')
@@ -1778,6 +1854,9 @@ const processMessage = Effect.fnUntraced(function* (
   if (Option.isSome(message) && Option.isNone(failure)) {
     yield* receivePeerDataResponse(env, decoded, message.value).pipe(
       logged('peer data response'),
+    )
+    yield* receiveKeyShare(env, decoded, message.value).pipe(
+      logged('app-state key share'),
     )
   }
   if (decoded.type === 'newsletter') return yield* ack()
@@ -2190,6 +2269,451 @@ const handleAck = Effect.fn('WhatsAppClient.handleAck')(function* (
 })
 
 // ---------------------------------------------------------------------------
+// App state
+// ---------------------------------------------------------------------------
+
+/** How often one `syncAppState` call asks again when a collection `has_more_patches`. */
+const MAX_SYNC_ROUNDS = 10
+
+/** Attempts per collection before giving up on it in one call: the second one asks for a snapshot. */
+const MAX_SYNC_ATTEMPTS = 2
+
+/** Hands collections to the sync worker. */
+const requestSync = (
+  env: Env,
+  collections: ReadonlyArray<Collection>,
+): Effect.Effect<void> =>
+  Queue.offer(env.appState.jobs, collections).pipe(Effect.asVoid)
+
+/**
+ * The login hook: a device that already holds an app-state key catches up on
+ * every collection. One that does not (just linked) waits for the key share
+ * the phone sends next, which triggers the first sync.
+ */
+const syncOnOpen = Effect.fnUntraced(function* (env: Env) {
+  const creds = yield* loadCreds(env)
+  if (creds.myAppStateKeyId === undefined) return
+  yield* Ref.set(env.appState.synced, true)
+  yield* requestSync(env, COLLECTIONS)
+})
+
+/** The expanded app-state keys with these store ids; unknown ids are left out. */
+const loadKeys = (
+  env: Env,
+  ids: ReadonlyArray<string>,
+): Effect.Effect<Keys, SendError> =>
+  ids.length === 0
+    ? Effect.succeed(new Map())
+    : env.store.getKeys('app-state-sync-key', ids).pipe(
+        Effect.mapError(toSendError),
+        Effect.map(
+          found =>
+            new Map(
+              Object.entries(found).map(([id, keyData]) => [
+                id,
+                expandKey(keyData),
+              ]),
+            ),
+        ),
+      )
+
+/** The stored state of a collection, or the empty one. */
+const stateOf = (
+  env: Env,
+  name: Collection,
+): Effect.Effect<LtHashState, SendError> =>
+  env.store.getKeys('app-state-sync-version', [name]).pipe(
+    Effect.mapError(toSendError),
+    Effect.map(found => found[name] ?? emptyState()),
+  )
+
+const saveState = (
+  env: Env,
+  name: Collection,
+  state: LtHashState,
+): Effect.Effect<void, SendError> =>
+  env.store
+    .setKeys({ 'app-state-sync-version': { [name]: state } })
+    .pipe(Effect.mapError(toSendError))
+
+/** Downloads a snapshot or external-mutations blob from the CDN. */
+const downloadBlob = (
+  env: Env,
+  reference: Parameters<typeof blobReference>[0],
+): Effect.Effect<Uint8Array, SendError> =>
+  env.media
+    .download(blobReference(reference), 'app-state')
+    .pipe(Effect.mapError(toSendError))
+
+/** Patches with their external mutations downloaded and merged in. */
+const resolvePatches = (
+  env: Env,
+  patches: CollectionReply['patches'],
+): Effect.Effect<ReadonlyArray<ResolvedPatch>, SendError> =>
+  Effect.forEach(patches, patch => {
+    const inline = patch.mutations ?? []
+    if (patch.externalMutations === undefined) {
+      return Effect.succeed({ patch, mutations: inline })
+    }
+    return downloadBlob(env, patch.externalMutations).pipe(
+      Effect.flatMap(bytes =>
+        Effect.fromResult(decodeExternalMutations(bytes)).pipe(
+          Effect.mapError(toSendError),
+        ),
+      ),
+      Effect.map(external => ({ patch, mutations: [...inline, ...external] })),
+    )
+  })
+
+/** Later changes to an index replace earlier ones. */
+const mergeChanges = (
+  ...batches: ReadonlyArray<ReadonlyArray<Change>>
+): ReadonlyArray<Change> => {
+  const byIndex = new Map<string, Change>()
+  for (const batch of batches) {
+    for (const change of batch) {
+      byIndex.set(JSON.stringify(change.mutation.index), change)
+    }
+  }
+  return [...byIndex.values()]
+}
+
+/**
+ * Applies one collection of a sync reply to `state`: the snapshot first
+ * (downloaded), then the patches. Only changes from versions after `since`
+ * are reported. Fails with `AppStateError` when the data does not verify or
+ * needs a key we lack, and with `SendError` when a download or the store
+ * failed.
+ */
+const applyCollection = Effect.fn('WhatsAppClient.applyCollection')(function* (
+  env: Env,
+  reply: CollectionReply,
+  state: LtHashState,
+  since: number,
+) {
+  const { name } = reply
+  let current = state
+  let changes: ReadonlyArray<Change> = []
+  if (Option.isSome(reply.snapshot)) {
+    const bytes = yield* downloadBlob(env, reply.snapshot.value)
+    const snapshot = yield* Effect.fromResult(decodeSnapshotBlob(bytes))
+    const keys = yield* loadKeys(env, keyIdsOf([], snapshot))
+    const decoded = yield* Effect.fromResult(
+      decodeSnapshot(name, snapshot, keys, { since }),
+    )
+    if (decoded.skipped > 0) {
+      yield* Effect.logWarning(
+        `skipped ${decoded.skipped} ${name} snapshot records that did not verify`,
+      )
+    }
+    current = decoded.state
+    changes = changesOf(decoded.mutations)
+  }
+  if (reply.patches.length > 0) {
+    const resolved = yield* resolvePatches(env, reply.patches)
+    const keys = yield* loadKeys(env, keyIdsOf(resolved))
+    const decoded = yield* Effect.fromResult(
+      decodePatches(name, resolved, current, keys, { since }),
+    )
+    if (decoded.skipped > 0) {
+      yield* Effect.logWarning(
+        `skipped ${decoded.skipped} ${name} records that did not verify`,
+      )
+    }
+    current = decoded.state
+    changes = mergeChanges(changes, changesOf(decoded.mutations))
+  }
+  return { state: current, changes }
+})
+
+/**
+ * What changes mean to the client itself: LID mappings go to the store, a
+ * new push name into the credentials. Then the consumer hears about them.
+ */
+const announceChanges = Effect.fnUntraced(function* (
+  env: Env,
+  collection: Collection,
+  version: number,
+  changes: ReadonlyArray<Change>,
+) {
+  if (changes.length === 0) return
+  const actions = changes.map(change => change.action)
+  const mappings = appStateLidMappings(actions)
+  if (Object.keys(mappings).length > 0) {
+    yield* env.store
+      .setKeys({ 'lid-mapping': mappings })
+      .pipe(Effect.mapError(toSendError))
+  }
+  const pushName = Arr.findLast(actions, action => action._tag === 'PushName')
+  if (Option.isSome(pushName) && pushName.value._tag === 'PushName') {
+    const { name } = pushName.value
+    yield* updateCreds(env, creds =>
+      Effect.succeed({
+        value: undefined,
+        creds:
+          creds.me === undefined || creds.me.name === name
+            ? creds
+            : { ...creds, me: { ...creds.me, name } },
+      }),
+    )
+  }
+  yield* publish(
+    env,
+    WhatsAppEvent.AppStateSync({ collection, version, changes }),
+  )
+})
+
+/** Asks the phone for the keys we lack, each once per connection. */
+const requestMissingKeys = Effect.fnUntraced(function* (
+  env: Env,
+  keyIds: ReadonlyArray<string>,
+) {
+  const asked = yield* Ref.get(env.appState.requested)
+  const fresh = keyIds.filter(id => !HashSet.has(asked, id))
+  if (fresh.length === 0) return
+  yield* Ref.update(env.appState.requested, current =>
+    fresh.reduce((set, id) => HashSet.add(set, id), current),
+  )
+  const { me } = yield* openSession(env)
+  yield* sendMessage(env, Jid.normalizeUser(me.id), keyRequest(fresh), {
+    peer: true,
+  })
+})
+
+/** What `syncAppState` still has to do for one collection. */
+interface Pending {
+  attempts: number
+  /** Ask for a snapshot on the next round, whatever the stored version. */
+  forceSnapshot: boolean
+}
+
+/**
+ * The sync itself, to run under the app-state lock. It asks the server for
+ * `collections` from their stored versions (a snapshot for one it never
+ * synced), applies the reply, stores the new versions and announces the
+ * changes, and asks again while a collection has more patches. A collection
+ * whose key the phone has not shared is parked (`blocked`) and the key
+ * requested; one whose data does not verify is tried once more from a
+ * snapshot, then given up on. Only connection and store failures fail the
+ * call.
+ */
+const resync = Effect.fn('WhatsAppClient.resync')(function* (
+  env: Env,
+  collections: ReadonlyArray<Collection>,
+) {
+  yield* openSession(env)
+  const pending = new Map<Collection, Pending>(
+    collections.map(name => [name, { attempts: 0, forceSnapshot: false }]),
+  )
+  const initialVersions = new Map<Collection, number>()
+  for (let round = 0; pending.size > 0 && round < MAX_SYNC_ROUNDS; round++) {
+    const states = new Map<Collection, LtHashState>()
+    const requests: Array<CollectionRequest> = []
+    for (const [name, info] of pending) {
+      const state = yield* stateOf(env, name)
+      states.set(name, state)
+      if (!initialVersions.has(name)) initialVersions.set(name, state.version)
+      requests.push({
+        name,
+        version: state.version,
+        returnSnapshot: info.forceSnapshot || state.version === 0,
+      })
+    }
+    const reply = yield* env.connection
+      .query(syncQuery(requests))
+      .pipe(Effect.mapError(toSendError))
+    const parsed = yield* Effect.fromResult(parseSyncReply(reply)).pipe(
+      Effect.mapError(toSendError),
+    )
+    for (const name of [...pending.keys()]) {
+      const collection = parsed.find(found => found.name === name)
+      const info = pending.get(name)!
+      if (collection === undefined) {
+        yield* Effect.logWarning(`the server did not answer for ${name}`)
+        pending.delete(name)
+        continue
+      }
+      if (Option.isSome(collection.error)) {
+        yield* Effect.logWarning(
+          `the server refused ${name}: ${collection.error.value.code} ${collection.error.value.text}`,
+        )
+        pending.delete(name)
+        continue
+      }
+      const outcome = yield* Effect.result(
+        applyCollection(
+          env,
+          collection,
+          states.get(name)!,
+          initialVersions.get(name)!,
+        ),
+      )
+      if (Result.isSuccess(outcome)) {
+        const { state, changes } = outcome.success
+        yield* saveState(env, name, state)
+        yield* announceChanges(env, name, state.version, changes)
+        yield* Effect.logDebug(`synced ${name} to version ${state.version}`)
+        if (collection.hasMorePatches) info.forceSnapshot = false
+        else pending.delete(name)
+        continue
+      }
+      const error = outcome.failure
+      if (error._tag === 'AppStateError' && error.reason === 'MissingKey') {
+        yield* Effect.logInfo(`${name} waits for ${error.message}`)
+        yield* Ref.update(env.appState.blocked, HashSet.add(name))
+        if (error.keyId !== undefined) {
+          yield* requestMissingKeys(env, [error.keyId]).pipe(
+            logged('app-state key request'),
+          )
+        }
+        pending.delete(name)
+        continue
+      }
+      info.attempts++
+      if (info.attempts >= MAX_SYNC_ATTEMPTS) {
+        yield* Effect.logWarning(
+          `giving up on ${name} after ${info.attempts} attempts: ${error.message}`,
+        )
+        pending.delete(name)
+        continue
+      }
+      yield* Effect.logInfo(
+        `${name} did not apply (${error.message}); asking for a snapshot`,
+      )
+      info.forceSnapshot = true
+    }
+  }
+})
+
+/** `resync` under the lock, as the worker and the public method run it. */
+const syncAppState = (
+  env: Env,
+  collections: ReadonlyArray<Collection>,
+): Effect.Effect<void, SendError, Services> =>
+  env.appState.lock.withPermits(1)(resync(env, collections))
+
+/**
+ * The phone shared app-state keys (an `APP_STATE_SYNC_KEY_SHARE` peer
+ * message, believed only when `fromMe`). They go to the store, the last one
+ * becomes the key this device writes with, and whatever waited for a key is
+ * synced: every collection on the first share of a connection, otherwise the
+ * blocked ones.
+ */
+const receiveKeyShare = Effect.fnUntraced(function* (
+  env: Env,
+  decoded: DecodedMessageStanza,
+  message: Message,
+) {
+  const shared = keyShareOf(message)
+  if (Option.isNone(shared)) return
+  if (!decoded.key.fromMe) {
+    return yield* Effect.logWarning(
+      `dropping spoofed app-state key share from ${decoded.author}`,
+    )
+  }
+  const keys = shared.value
+  if (keys.length === 0) {
+    return yield* Effect.logInfo('the phone shared no app-state keys')
+  }
+  yield* env.store
+    .setKeys({
+      'app-state-sync-key': Object.fromEntries(
+        keys.map(key => [key.id, key.keyData]),
+      ),
+    })
+    .pipe(Effect.mapError(toSendError))
+  const newest = keys[keys.length - 1]!.id
+  yield* updateCreds(env, creds =>
+    Effect.succeed({
+      value: undefined,
+      creds:
+        creds.myAppStateKeyId === newest
+          ? creds
+          : { ...creds, myAppStateKeyId: newest },
+    }),
+  )
+  yield* Ref.update(env.appState.requested, current =>
+    keys.reduce((set, key) => HashSet.remove(set, key.id), current),
+  )
+  const synced = yield* Ref.getAndSet(env.appState.synced, true)
+  if (!synced) {
+    yield* Ref.set(env.appState.blocked, HashSet.empty<Collection>())
+    return yield* requestSync(env, COLLECTIONS)
+  }
+  const blocked = yield* Ref.getAndSet(
+    env.appState.blocked,
+    HashSet.empty<Collection>(),
+  )
+  if (HashSet.size(blocked) > 0) {
+    yield* requestSync(env, [...blocked])
+  }
+})
+
+/**
+ * Publishes a change to a chat: syncs its collection first, so the patch
+ * builds on the server's version, then encodes the record under our own key,
+ * sends it and stores the new version. The change is announced like one
+ * from another device.
+ */
+const modifyChat = Effect.fn('WhatsAppClient.modifyChat')(function* (
+  env: Env,
+  jid: string,
+  modification: ChatModification,
+) {
+  const { creds } = yield* openSession(env)
+  const keyId = creds.myAppStateKeyId
+  if (keyId === undefined) {
+    return yield* sendError(
+      'Store',
+      'the phone has not shared an app-state key yet',
+    )
+  }
+  const wireId = keyIdFromString(keyId)
+  if (Option.isNone(wireId)) {
+    return yield* sendError('Store', `app-state key id ${keyId} is not base64`)
+  }
+  const own = (yield* loadKeys(env, [keyId])).get(keyId)
+  if (own === undefined) {
+    return yield* sendError(
+      'Store',
+      `app-state key ${keyId} is not in the store`,
+    )
+  }
+  const now = yield* Clock.currentTimeMillis
+  const input = patchFor(Jid.normalizeUser(jid), modification, now)
+  yield* env.appState.lock.withPermits(1)(
+    Effect.gen(function* () {
+      yield* resync(env, [input.collection])
+      const state = yield* stateOf(env, input.collection)
+      const iv = yield* randomBytes(16)
+      const encoded = encodePatch(
+        input,
+        { id: wireId.value, keys: own },
+        state,
+        iv,
+      )
+      yield* env.connection
+        .query(patchQuery(input.collection, state.version, encoded.patch))
+        .pipe(Effect.mapError(toSendError))
+      yield* saveState(env, input.collection, encoded.state)
+      yield* announceChanges(
+        env,
+        input.collection,
+        encoded.state.version,
+        changesOf([
+          {
+            operation: input.operation,
+            index: input.index,
+            value: input.value,
+            apiVersion: input.apiVersion,
+          },
+        ]),
+      )
+    }),
+  )
+})
+
+// ---------------------------------------------------------------------------
 // Dispatch and construction
 // ---------------------------------------------------------------------------
 
@@ -2254,6 +2778,10 @@ const handleNotice = Effect.fn('WhatsAppClient.handleNotice')(function* (
   yield* send(env, ackStanza(stanza, undefined))
   if (stanza.tag === 'notification' && stanza.attrs.type === 'mediaretry') {
     yield* handleMediaRetry(env, stanza).pipe(logged('media retry'))
+  }
+  if (stanza.tag === 'notification' && stanza.attrs.type === 'server_sync') {
+    const collections = serverSyncCollections(stanza)
+    if (collections.length > 0) yield* requestSync(env, collections)
   }
   yield* publish(env, WhatsAppEvent.UnhandledNode({ node: stanza }))
 })
@@ -2324,6 +2852,16 @@ const make = Effect.fn('WhatsAppClient.make')(function* (): Effect.fn.Return<
       Queue.unbounded<HistoryJob>(),
       Queue.shutdown,
     ),
+    appState: {
+      lock: yield* Semaphore.make(1),
+      jobs: yield* Effect.acquireRelease(
+        Queue.unbounded<ReadonlyArray<Collection>>(),
+        Queue.shutdown,
+      ),
+      blocked: yield* Ref.make(HashSet.empty<Collection>()),
+      requested: yield* Ref.make(HashSet.empty<string>()),
+      synced: yield* Ref.make(false),
+    },
   }
   const services = Context.make(Crypto.Crypto, crypto).pipe(
     Context.add(SignalRepository, repository),
@@ -2341,7 +2879,15 @@ const make = Effect.fn('WhatsAppClient.make')(function* (): Effect.fn.Return<
     ),
   )
   const forwardEvents = Stream.fromPull(Effect.succeed(eventPull)).pipe(
-    Stream.runForEach(event => publish(env, event)),
+    Stream.runForEach(event =>
+      publish(env, event).pipe(
+        Effect.andThen(
+          event._tag === 'ConnectionUpdate' && event.state._tag === 'Open'
+            ? syncOnOpen(env).pipe(logged('app-state sync on login'))
+            : Effect.void,
+        ),
+      ),
+    ),
   )
   yield* Effect.all([consumeNodes, forwardEvents], {
     concurrency: 'unbounded',
@@ -2353,6 +2899,17 @@ const make = Effect.fn('WhatsAppClient.make')(function* (): Effect.fn.Return<
   yield* Queue.take(env.history).pipe(
     Effect.flatMap(job =>
       processHistory(env, job).pipe(logged(`history sync ${job.key.id}`)),
+    ),
+    Effect.forever,
+    Effect.forkIn(scope),
+  )
+
+  // App-state syncs the same way: one at a time, failures logged.
+  yield* Queue.take(env.appState.jobs).pipe(
+    Effect.flatMap(collections =>
+      run(syncAppState(env, collections)).pipe(
+        logged(`app-state sync of ${collections.join(', ')}`),
+      ),
     ),
     Effect.forever,
     Effect.forkIn(scope),
@@ -2378,6 +2935,9 @@ const make = Effect.fn('WhatsAppClient.make')(function* (): Effect.fn.Return<
     requestMediaReupload: message => run(requestMediaReupload(env, message)),
     requestHistory: options => run(requestHistory(env, options)),
     readMessages: keys => run(readMessages(env, keys)),
+    modifyChat: (jid, modification) => run(modifyChat(env, jid, modification)),
+    syncAppState: collections =>
+      run(syncAppState(env, collections ?? COLLECTIONS)),
     sendReceipt: (jid, participant, messageIds, type) =>
       run(sendReceipt(env, jid, participant, messageIds, type)),
     requestPairingCode: phoneNumber =>

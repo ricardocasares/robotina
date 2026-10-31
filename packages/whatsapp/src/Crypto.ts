@@ -89,6 +89,9 @@ export const md5 = (data: Uint8Array): Uint8Array => nobleMd5(data)
 export const hmacSha256 = (key: Uint8Array, data: Uint8Array): Uint8Array =>
   hmac(nobleSha256, key, data)
 
+export const hmacSha512 = (key: Uint8Array, data: Uint8Array): Uint8Array =>
+  hmac(nobleSha512, key, data)
+
 /**
  * HKDF-SHA256 (RFC 5869) producing `length` bytes. An omitted `salt` is the
  * empty salt of the RFC, which HMAC treats as `HashLen` zero bytes; callers

@@ -1,6 +1,7 @@
 import { Data } from 'effect'
 import type { Result } from 'effect'
 
+import type { Change, Collection } from './AppState'
 import type { MessageKey } from './AuthCreds'
 import type { BinaryNode } from './BinaryNode'
 import type { HistoryChunk } from './HistorySync'
@@ -108,6 +109,19 @@ export type WhatsAppEvent = Data.TaggedEnum<{
   PeerDataResponse: {
     readonly response: PeerDataOperationRequestResponseMessage
     readonly messages: ReadonlyArray<StoredMessage>
+  }
+  /**
+   * One app-state collection caught up with the account: the changes since
+   * the version the device had (every record of a collection the device had
+   * never synced), each with what it means. Changes this device made with
+   * `modifyChat` are announced the same way once the server accepted them.
+   * The LID mappings they carry are already in the `AuthStore`, and a new
+   * push name in the credentials.
+   */
+  AppStateSync: {
+    readonly collection: Collection
+    readonly version: number
+    readonly changes: ReadonlyArray<Change>
   }
   /** A stanza nothing in the client interprets yet. */
   UnhandledNode: { readonly node: BinaryNode }
