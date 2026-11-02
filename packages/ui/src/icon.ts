@@ -332,3 +332,63 @@ export const logIn = (className: string = DEFAULT_CLASS_NAME): Html =>
     path('M15 12H3'),
     path('M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4'),
   ])
+
+export const house = (className: string = DEFAULT_CLASS_NAME): Html =>
+  lucide(className, [
+    path('M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8'),
+    path(
+      'M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+    ),
+  ])
+
+export const download = (className: string = DEFAULT_CLASS_NAME): Html =>
+  lucide(className, [
+    path('M12 15V3'),
+    path('M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4'),
+    path('m7 10 5 5 5-5'),
+  ])
+
+export const hardDrive = (className: string = DEFAULT_CLASS_NAME): Html =>
+  lucide(className, [
+    path('M22 12H2'),
+    path(
+      'M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z',
+    ),
+    path('M6 16h.01'),
+    path('M10 16h.01'),
+  ])
+
+export const wifi = (className: string = DEFAULT_CLASS_NAME): Html =>
+  lucide(className, [
+    path('M12 20h.01'),
+    path('M2 8.82a15 15 0 0 1 20 0'),
+    path('M5 12.859a10 10 0 0 1 14 0'),
+    path('M8.5 16.429a5 5 0 0 1 7 0'),
+  ])
+
+export const wifiOff = (className: string = DEFAULT_CLASS_NAME): Html =>
+  lucide(className, [
+    path('M12 20h.01'),
+    path('M8.5 16.429a5 5 0 0 1 7 0'),
+    path('M5 12.859a10 10 0 0 1 5.17-2.69'),
+    path('M19 12.859a10 10 0 0 0-2.007-1.523'),
+    path('M2 8.82a15 15 0 0 1 4.177-2.643'),
+    path('M22 8.82a15 15 0 0 0-11.288-3.764'),
+    path('m2 2 20 20'),
+  ])
+
+export const scale = (className: string = DEFAULT_CLASS_NAME): Html =>
+  lucide(className, [
+    path('m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z'),
+    path('m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z'),
+    path('M7 21h10'),
+    path('M12 3v18'),
+    path('M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2'),
+  ])
+
+export const circleX = (className: string = DEFAULT_CLASS_NAME): Html =>
+  lucide(className, [
+    circle('12', '12', '10'),
+    path('m15 9-6 6'),
+    path('m9 9 6 6'),
+  ])
