@@ -1,116 +1,343 @@
-import { Option } from 'effect'
+import { Effect, Option, Stream } from 'effect'
 import {
   Command,
+  type Locator,
   ManagedResource,
+  Mount,
   click,
   expect,
+  focus,
   given,
   role,
   scene,
+  selector,
   text,
+  within,
 } from 'foldkit/scene'
+import { modifyFields } from 'foldkit/struct'
 import { describe, test } from 'vitest'
 
-import {
-  Compute,
-  EngineState,
-  Message,
-  Model,
-  managedResources,
-  update,
-  view,
-} from './main'
+import { AnchorTooltip } from '@foldkit/ui/tooltip'
+import { Protocol } from '@robotina/ai-transformers'
+import type {
+  ModelCacheService,
+  TransformersClientService,
+} from '@robotina/ai-transformers'
+import { Menu, Tabs, Tooltip } from '@robotina/ui'
 
-const offModel = Model.make({
-  engine: EngineState.Off(),
-  computeCount: 0,
-  maybeSquareResult: Option.none(),
+import { type Engine, EngineState } from './ai/engine'
+import * as Shell from './layout/shell'
+import { managedResources } from './managedResource'
+import { Message } from './message'
+import type { Model } from './model'
+import { AppRoute } from './route'
+import { NavigateInternal, enterRoute, update } from './update'
+import { view } from './view'
+
+const runtime: Protocol.RuntimeInfo = {
+  version: 'test',
+  environment: 'worker',
+  webgpu: true,
+  fp16: true,
+}
+
+const unused = Effect.die('the engine is not used in this test')
+
+const fakeClient: TransformersClientService = {
+  info: Effect.succeed(runtime),
+  progress: Effect.succeed(Stream.empty),
+  load: () => unused,
+  generate: () => Stream.empty,
+  embed: () => unused,
+  tokenize: () => unused,
+  decide: () => unused,
+  isCached: () => Effect.succeed(false),
+  cachedFiles: () => Effect.succeed([]),
+  removeCached: () => Effect.void,
+}
+
+const fakeCache: ModelCacheService = {
+  isCached: () => Effect.succeed(false),
+  models: Effect.succeed([]),
+  files: () => Effect.succeed([]),
+  size: () => Effect.succeed(0),
+  remove: () => Effect.void,
+  clear: Effect.void,
+}
+
+const fakeEngine: Engine = { client: fakeClient, cache: fakeCache, runtime }
+
+const anchorTooltip = Mount.resolve(
+  AnchorTooltip,
+  Tooltip.Message.CompletedAnchorTooltip(),
+)
+
+const startingModel: Model = {
+  route: AppRoute.Home(),
+  theme: { preference: 'System', systemTheme: 'Light' },
+  themeMenu: Menu.init({ id: 'theme-menu', isAnimated: true }),
+  connectivity: 'Online',
+  engine: EngineState.Starting(),
+  shell: Shell.init(),
+  maybeSettings: Option.none(),
+}
+
+const offlineModel: Model = modifyFields(startingModel, {
+  connectivity: () => 'Offline',
 })
 
-const readyModel = Model.make({
-  engine: EngineState.Ready({ engineId: 'engine-1' }),
-  computeCount: 2,
-  maybeSquareResult: Option.none(),
-})
+const modelsModel: Model = enterRoute(
+  startingModel,
+  AppRoute.SettingsModels({ kind: 'language' }),
+).model
 
-describe('view', () => {
-  test('initial view shows the engine off with a Start button', () => {
+describe('routes', () => {
+  test('the home route shows the welcome card and a link to the models', () => {
     scene(
       { update, view },
-      given(offModel),
-      expect(text('Engine is off.')).toExist(),
-      expect(role('button', { name: 'Start engine' })).toExist(),
-      expect(role('button', { name: 'Stop engine' })).toBeAbsent(),
-      expect(role('button', { name: 'Compute next square' })).toBeDisabled(),
-      expect(text('No result yet.')).toExist(),
-    )
-  })
-
-  test('clicking Start engine enters the booting state and shows Stop', () => {
-    scene(
-      { update, view },
-      given(offModel),
-      click(role('button', { name: 'Start engine' })),
-      expect(text('Booting engine...')).toExist(),
-      expect(role('button', { name: 'Stop engine' })).toExist(),
-      expect(role('button', { name: 'Start engine' })).toBeAbsent(),
-    )
-  })
-
-  test('a ready engine shows its id and the Stop button', () => {
-    scene(
-      { update, view },
-      given(readyModel),
-      expect(text('Engine ready: engine-1')).toExist(),
-      expect(role('button', { name: 'Stop engine' })).toExist(),
+      given(startingModel),
       expect(
-        role('button', { name: 'Compute next square' }),
-      ).not.toBeDisabled(),
-    )
-  })
-
-  test('clicking Compute fires the Compute command and renders the result', () => {
-    scene(
-      { update, view },
-      given(readyModel),
-      click(role('button', { name: 'Compute next square' })),
-      Command.expectExact(Compute({ value: 3 })),
-      Command.resolve(Compute, Message.CompletedCompute({ result: 9 })),
-      expect(text('Square result: 9')).toExist(),
-    )
-  })
-
-  test('the engine lifecycle drives boot, ready, and stop through the resource steps', () => {
-    scene(
-      { update, view },
-      given(offModel),
-      click(role('button', { name: 'Start engine' })),
-      expect(text('Booting engine...')).toExist(),
-      ManagedResource.acquire(managedResources.engine, {
-        engineId: 'engine-1',
-        square: value => value * value,
-      }),
-      expect(text('Engine ready: engine-1')).toExist(),
-      expect(
-        role('button', { name: 'Compute next square' }),
-      ).not.toBeDisabled(),
-      click(role('button', { name: 'Stop engine' })),
-      ManagedResource.release(managedResources.engine),
-      expect(text('Engine is off.')).toExist(),
-    )
-  })
-
-  test('a failed engine boot shows the failure reason', () => {
-    scene(
-      { update, view },
-      given(offModel),
-      click(role('button', { name: 'Start engine' })),
-      ManagedResource.failAcquire(
-        managedResources.engine,
-        'Error: crypto unavailable',
+        role('heading', { name: 'Robotina runs its models in your browser' }),
+      ).toExist(),
+      expect(role('link', { name: 'Choose models' })).toHaveAttr(
+        'href',
+        '/settings/models/language',
       ),
-      expect(text('Engine failed: Error: crypto unavailable')).toExist(),
-      expect(role('button', { name: 'Start engine' })).toExist(),
+      expect(role('navigation', { name: 'Main' })).toExist(),
+      expect(role('button', { name: 'Theme' })).toExist(),
+    )
+  })
+
+  test('the sidebar marks the current destination', () => {
+    scene(
+      { update, view },
+      given(startingModel),
+      expect(role('link', { name: 'Home' })).toHaveAttr('aria-current', 'page'),
+      expect(role('link', { name: 'Settings' })).toHaveAttr(
+        'href',
+        '/settings/models/language',
+      ),
+    )
+  })
+
+  test('the models route shows the settings heading and the section nav', () => {
+    scene(
+      { update, view },
+      given(modelsModel),
+      expect(role('heading', { name: 'Settings' })).toExist(),
+      expect(role('navigation', { name: 'Settings sections' })).toExist(),
+      expect(role('link', { name: 'Models' })).toHaveAttr(
+        'href',
+        '/settings/models/language',
+      ),
+      expect(role('link', { name: 'Settings' })).toHaveAttr(
+        'aria-current',
+        'page',
+      ),
+    )
+  })
+
+  test('the decision tab renders the same area', () => {
+    scene(
+      { update, view },
+      given(
+        enterRoute(startingModel, AppRoute.SettingsModels({ kind: 'decision' }))
+          .model,
+      ),
+      expect(role('heading', { name: 'Settings' })).toExist(),
+      expect(role('navigation', { name: 'Settings sections' })).toExist(),
+    )
+  })
+
+  test('an unknown address shows the not-found page with a way home', () => {
+    scene(
+      { update, view },
+      given(
+        enterRoute(startingModel, AppRoute.NotFound({ path: '/nowhere' }))
+          .model,
+      ),
+      expect(role('heading', { name: 'Page not found' })).toExist(),
+      expect(role('link', { name: 'Go home' })).toHaveAttr('href', '/'),
+    )
+  })
+})
+
+describe('settings flow', () => {
+  test('choosing the decision tab navigates to its address', () => {
+    scene(
+      { update, view },
+      given(modelsModel),
+      click(role('tab', { name: 'Decision models' })),
+      Command.expectHas(NavigateInternal({ url: '/settings/models/decision' })),
+      Command.resolve(NavigateInternal, Message.CompletedNavigateInternal()),
+      Command.resolve(Tabs.FocusTab, Tabs.Message.CompletedFocusTab()),
+    )
+  })
+})
+
+describe('engine restart from the Models page', () => {
+  test('Start again on the Models page starts the failed engine again', () => {
+    scene(
+      { update, view },
+      given(
+        modifyFields(modelsModel, {
+          engine: () => EngineState.Failed({ reason: 'no worker' }),
+        }),
+      ),
+      expect(role('button', { name: 'Engine failed' })).toExist(),
+      click(role('button', { name: 'Start again' })),
+      expect(role('button', { name: 'Starting engine' })).toExist(),
+      expect(role('button', { name: 'Engine failed' })).toBeAbsent(),
+    )
+  })
+})
+
+describe('shell', () => {
+  test('collapsing the sidebar leaves the rail with its toggle', () => {
+    scene(
+      { update, view },
+      given(startingModel),
+      click(role('button', { name: 'Collapse sidebar' })),
+      expect(role('button', { name: 'Expand sidebar' })).toExist(),
+      expect(role('link', { name: 'Home' })).toExist(),
+      click(role('button', { name: 'Expand sidebar' })),
+      expect(role('button', { name: 'Collapse sidebar' })).toExist(),
+    )
+  })
+})
+
+const connectivityButton = (name: string) => role('button', { name })
+
+const engineButton = (name: string) => role('button', { name })
+
+const iconOf = (button: Locator) => within(button, selector('svg'))
+
+const announcement = selector('[aria-live="polite"]')
+
+describe('status icons in the top bar', () => {
+  test('the sidebar has no status footer any more', () => {
+    scene(
+      { update, view },
+      given(startingModel),
+      expect(role('button', { name: 'Retry' })).toBeAbsent(),
+      expect(text('Starting engine…')).toBeAbsent(),
+      expect(text('Online')).toBeAbsent(),
+    )
+  })
+
+  test('an online browser shows a green wifi icon', () => {
+    scene(
+      { update, view },
+      given(startingModel),
+      expect(connectivityButton('Online')).toExist(),
+      expect(iconOf(connectivityButton('Online'))).toHaveClass('text-brand'),
+      expect(connectivityButton('Offline')).toBeAbsent(),
+    )
+  })
+
+  test('an offline browser shows a red wifi-off icon', () => {
+    scene(
+      { update, view },
+      given(offlineModel),
+      expect(connectivityButton('Offline')).toExist(),
+      expect(iconOf(connectivityButton('Offline'))).toHaveClass(
+        'text-destructive',
+      ),
+      expect(connectivityButton('Online')).toBeAbsent(),
+    )
+  })
+
+  test('the connectivity tooltip explains what offline means', () => {
+    scene(
+      { update, view },
+      given(offlineModel),
+      focus(connectivityButton('Offline')),
+      anchorTooltip,
+      expect(text('Offline. Downloads wait for a connection.')).toExist(),
+    )
+  })
+
+  test('a starting engine is a grey pulsing icon with its tooltip', () => {
+    scene(
+      { update, view },
+      given(startingModel),
+      expect(iconOf(engineButton('Starting engine'))).toHaveClass(
+        'text-muted-foreground',
+      ),
+      expect(iconOf(engineButton('Starting engine'))).toHaveClass(
+        'animate-pulse',
+      ),
+      focus(engineButton('Starting engine')),
+      anchorTooltip,
+      expect(text('Starting the engine…')).toExist(),
+    )
+  })
+
+  test('acquiring the engine turns the icon green and the tooltip names the runtime', () => {
+    scene(
+      { update, view },
+      given(startingModel),
+      ManagedResource.acquire(managedResources.engine, fakeEngine),
+      expect(iconOf(engineButton('Engine ready'))).toHaveClass('text-brand'),
+      expect(engineButton('Starting engine')).toBeAbsent(),
+      focus(engineButton('Engine ready')),
+      anchorTooltip,
+      expect(text('Engine ready · WebGPU with fp16')).toExist(),
+    )
+  })
+
+  test('a failed acquisition turns the icon red and the tooltip gives the reason', () => {
+    scene(
+      { update, view },
+      given(startingModel),
+      ManagedResource.failAcquire(managedResources.engine, 'no worker'),
+      expect(iconOf(engineButton('Engine failed'))).toHaveClass(
+        'text-destructive',
+      ),
+      focus(engineButton('Engine failed')),
+      anchorTooltip,
+      expect(text('Engine failed: no worker. Click to start again.')).toExist(),
+    )
+  })
+
+  test('clicking the failed engine icon starts it again', () => {
+    scene(
+      { update, view },
+      given(startingModel),
+      ManagedResource.failAcquire(managedResources.engine, 'no worker'),
+      click(engineButton('Engine failed')),
+      expect(engineButton('Starting engine')).toExist(),
+      expect(engineButton('Engine failed')).toBeAbsent(),
+      ManagedResource.acquire(managedResources.engine, fakeEngine),
+      expect(engineButton('Engine ready')).toExist(),
+    )
+  })
+
+  test('a running engine icon has no click handler, a failed one has', () => {
+    scene(
+      { update, view },
+      given(startingModel),
+      expect(engineButton('Starting engine')).not.toHaveHandler('click'),
+      expect(engineButton('Starting engine')).toHaveHandler('mouseenter'),
+      ManagedResource.acquire(managedResources.engine, fakeEngine),
+      expect(engineButton('Engine ready')).not.toHaveHandler('click'),
+      expect(engineButton('Engine ready')).toHaveHandler('focus'),
+    )
+    scene(
+      { update, view },
+      given(startingModel),
+      ManagedResource.failAcquire(managedResources.engine, 'no worker'),
+      expect(engineButton('Engine failed')).toHaveHandler('click'),
+    )
+  })
+
+  test('one live region reads both statuses', () => {
+    scene(
+      { update, view },
+      given(offlineModel),
+      expect(announcement).toHaveText('Offline. Starting engine.'),
+      ManagedResource.acquire(managedResources.engine, fakeEngine),
+      expect(announcement).toHaveText('Offline. Engine ready.'),
     )
   })
 })

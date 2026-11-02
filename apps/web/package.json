@@ -3,8 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "portless": "robotina",
   "scripts": {
-    "dev": "vite",
+    "dev": "portless robotina vite",
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
@@ -14,6 +15,8 @@
   "dependencies": {
     "@effect/platform-browser": "4.0.0",
     "@foldkit/ui": "0.169.0",
+    "@robotina/ai-transformers": "workspace:*",
+    "@robotina/ui": "workspace:*",
     "effect": "4.0.0",
     "foldkit": "0.169.0"
   },
@@ -23,8 +26,8 @@
     "@foldkit/devtools-mcp": "0.25.0",
     "@foldkit/oxlint-plugin": "0.15.3",
     "@foldkit/vite-plugin": "0.28.0",
-    "@tailwindcss/vite": "^4.3.3",
     "@robotina/tsconfig": "workspace:*",
+    "@tailwindcss/vite": "^4.3.3",
     "happy-dom": "^20.14.5",
     "oxlint": "1.85.0",
     "oxlint-tsgolint": "7.0.2003",

@@ -1,0 +1,7 @@
+{
+  "apps": {
+    "apps/web": { "name": "robotina" },
+    "apps/design": { "name": "design" },
+    "packages/ai-transformers": { "name": "ai-transformers" }
+  }
+}

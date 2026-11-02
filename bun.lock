@@ -62,6 +62,8 @@
       "dependencies": {
         "@effect/platform-browser": "4.0.0",
         "@foldkit/ui": "0.169.0",
+        "@robotina/ai-transformers": "workspace:*",
+        "@robotina/ui": "workspace:*",
         "effect": "4.0.0",
         "foldkit": "0.169.0",
       },

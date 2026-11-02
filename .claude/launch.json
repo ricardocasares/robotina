@@ -2,6 +2,10 @@
   "version": "0.0.1",
   "configurations": [
     {
+      "name": "web",
+      "url": "https://robotina.local"
+    },
+    {
       "name": "ai-transformers-harness",
       "runtimeExecutable": "bun",
       "runtimeArgs": [
