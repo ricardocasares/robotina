@@ -24,6 +24,11 @@ This app lives at `apps/design` in a Bun + Turborepo monorepo (see the root
 `AGENTS.md`). The Foldkit subtree is at `.repos/foldkit` (where `FOLDKIT.md`
 says `repos/foldkit`), read-only and never imported.
 
+The dev server starts only with `bun dev` from the repository root, which
+runs Vite through portless in LAN mode and serves the site at
+`https://design.local`; never start `vite` or this workspace's `dev`
+directly.
+
 ### What is generated
 
 [`src/catalogue.ts`](./src/catalogue.ts) lists every component, card and

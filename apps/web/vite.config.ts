@@ -6,7 +6,7 @@ import tailwindcss from '@tailwindcss/vite'
 export default defineConfig({
   plugins: [tailwindcss(), foldkit()],
   server: {
-    // `bun run dev:https` serves the app through portless, which names it
+    // `bun dev` serves the app through portless, which names it
     // `robotina.local` on the LAN (`.localhost` is allowed by default).
     allowedHosts: ['.robotina.local'],
   },

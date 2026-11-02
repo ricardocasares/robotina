@@ -33,8 +33,10 @@ Run from this directory or scope from the root with
   runs can go at once.
 - `bun run lint`: oxlint, then the Effect type-aware rules. Warnings fail.
 - `bun run format` (root): oxfmt. Run it before handing work over.
-- `bun run dev`: the harness page on Vite (`harness/`). `bun run dev:https`
-  serves it through `portless` at `https://ai-transformers.localhost`. The page
+- `bun dev` (from the repository root, the only way to start it): the harness
+  page (`harness/`) on Vite through `portless` in LAN mode, at
+  `https://ai-transformers.local`. Never start `vite` or this package's `dev`
+  directly. The page
   drives every transport, model loading with progress, chat with tools,
   thinking and media, embeddings and the cache; use it to see a change
   working in a real browser, not only in tests.

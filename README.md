@@ -15,8 +15,19 @@ A Bun + Turborepo monorepo.
 
 ```bash
 bun install
+portless proxy start --lan   # once per boot; binds 443, asks for sudo
 bun dev
 ```
+
+`bun dev` is the only way to start the dev servers. It serves each one on
+its own `.local` name through
+[portless](https://github.com/vercel-labs/portless) on the LAN:
+
+| Workspace                            | URL                           |
+| ------------------------------------ | ----------------------------- |
+| `apps/web`                           | https://robotina.local        |
+| `apps/design`                        | https://design.local          |
+| `packages/ai-transformers` (harness) | https://ai-transformers.local |
 
 ## Tasks
 

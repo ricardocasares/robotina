@@ -266,21 +266,24 @@ started while the browser knows it is offline. It is advisory: `Online` means
 
 ## Development
 
-The dev server runs through portless in LAN mode and nowhere else:
+The dev server runs through portless in LAN mode and nowhere else, started
+from the repository root:
 
 ```bash
 portless proxy start --lan      # once per boot; binds 443, asks for sudo
-bun run --cwd apps/web dev      # portless robotina vite → https://robotina.local
+bun dev                         # turbo run dev → https://robotina.local and the others
 ```
 
-`dev` is `portless robotina vite`: portless picks the Vite port, registers
-`robotina.local` with the proxy and advertises it on the LAN, so phones on
-the same network reach the same origin. Never run `vite` directly, and test
-only against `https://robotina.local`. `vite.config.ts` lists
-`.robotina.local` in `server.allowedHosts` for that; `portless.json` at the
-repository root names the other dev servers (`design`, `ai-transformers`).
-`portless doctor` checks the proxy. The Claude desktop app's
-`.claude/launch.json` has a `web` entry that attaches to that URL.
+`bun dev` is the only way to start the app. Turborepo runs each workspace's
+`dev` script; this one is `portless robotina vite`: portless picks the Vite
+port, registers `robotina.local` with the proxy and advertises it on the
+LAN, so phones on the same network reach the same origin. Never run `vite`
+or this workspace's `dev` directly, and test only against
+`https://robotina.local`. `vite.config.ts` lists `.robotina.local` in
+`server.allowedHosts` for that; `portless.json` at the repository root names
+the other dev servers (`design.local`, `ai-transformers.local`).
+`portless doctor` checks the proxy. There is no `.claude/launch.json`:
+open the URL in a browser once `bun dev` is running.
 
 Checks, from this directory:
 

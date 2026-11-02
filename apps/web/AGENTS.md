@@ -55,10 +55,12 @@ Format only the files you touched, from the repository root:
 checkout: the Effect lint step patches `node_modules` and the root format
 touches the whole tree; the integrator runs both once at the end.
 
-The dev server is `bun run dev`, which runs Vite through portless in LAN
-mode and serves `https://robotina.local`; that is the only way to run the app,
-so never start `vite` directly and test only against that origin (the proxy
-must be running: `portless proxy start --lan`). Drive a browser with
+Start the dev server with `bun dev` from the repository root, which runs
+Vite through portless in LAN mode and serves `https://robotina.local` (and
+the design site at `https://design.local`). That is the only way to run the
+app: never start `vite` directly or run `dev` inside `apps/web`, and test
+only against that origin (the proxy must be running:
+`portless proxy start --lan`). Drive a browser with
 `agent-browser --session <your-task> open https://robotina.local`, then
 `snapshot`, `click`, `screenshot`, `network requests`.
 
