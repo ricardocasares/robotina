@@ -198,7 +198,8 @@ to reconnect. For a single-page assistant, prefer the dedicated worker.
 [`harness/`](./harness/) is a complete working app with all three transports:
 [`main.ts`](./harness/main.ts) (page), [`worker.ts`](./harness/worker.ts),
 [`sw.ts`](./harness/sw.ts) and [`vite.config.ts`](./harness/vite.config.ts).
-Run it with `bun run dev`.
+Run it with `bun dev` from the repository root; it is served at
+`https://ai-transformers.local`.
 
 ## Download progress
 
@@ -474,6 +475,7 @@ See [`DESIGN.md`](./DESIGN.md) for the architecture and
 bun run typecheck      # tsc
 bun run test           # unit tests (Node)
 bun run test:browser   # engine, cache and transport tests in headless Chrome with WebGPU
-bun run dev            # the harness page at http://localhost:5173
-bun run dev:https      # the same through portless at https://ai-transformers.localhost
 ```
+
+The harness page is started with `bun dev` from the repository root, which
+serves it through portless at `https://ai-transformers.local`.

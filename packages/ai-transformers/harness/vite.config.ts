@@ -5,6 +5,11 @@ import { ortWasm } from './ortWasm'
 export default defineConfig({
   root: 'harness',
   plugins: [ortWasm()],
+  server: {
+    // `bun dev` serves the harness through portless, which names it
+    // `ai-transformers.local` on the LAN (`.localhost` is allowed by default).
+    allowedHosts: ['.ai-transformers.local'],
+  },
   optimizeDeps: {
     exclude: ['@huggingface/transformers', 'onnxruntime-web'],
     include: [

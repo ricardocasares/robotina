@@ -987,8 +987,8 @@ Browser test files and what each proves:
 
 ## Harness
 
-`harness/` is a Vite page (`bun run dev`, or `bun run dev:https` through
-`portless` when a secure origin other than localhost is needed) with: a
+`harness/` is a Vite page (served by `bun dev` from the repository root
+through `portless` at `https://ai-transformers.local`) with: a
 transport switch (main thread, worker, service worker), model picker with
 download progress, streaming chat with tool and thinking display, image and
 audio attachments, an embeddings similarity panel, a decisions panel (one
