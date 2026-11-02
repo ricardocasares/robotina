@@ -8,6 +8,11 @@ import { islandAttributes } from './src/islands.ts'
 
 export default defineConfig({
   plugins: [tailwindcss(), foldkit(), markdown({ islands: islandAttributes })],
+  server: {
+    // `bun dev` serves the site through portless, which names it
+    // `design.local` on the LAN (`.localhost` is allowed by default).
+    allowedHosts: ['.design.local'],
+  },
   optimizeDeps: {
     entries: ['src/entry.ts'],
   },
