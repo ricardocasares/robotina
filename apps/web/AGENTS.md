@@ -42,6 +42,12 @@ through the integrator, never from a task.
 - **The URL is the source of truth for navigation.** A tab or section that
   changes the content is a link; a Submodel asks its parent to navigate
   through an `OutMessage`.
+- **A parent never builds a child's Message** (the `foldkit/no-child-message-construction-in-root`
+  lint rule). A fact the parent learns and the child must apply (a QR code
+  arrived, the route named a chat, a new connection attempt started) is a
+  capability the child exports (`receiveQrCode`, `enterRoute`,
+  `informConnecting`): a function from the child Model to an update record,
+  which the parent folds with `Update.foldChildStep`.
 
 ### Verifying your work
 

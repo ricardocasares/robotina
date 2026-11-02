@@ -5,9 +5,12 @@ import { Url } from 'foldkit/url'
 
 import { Protocol } from '@robotina/ai-transformers'
 import { Menu, Theme } from '@robotina/ui'
+import { Me } from '@robotina/whatsapp'
 
 import { Connectivity } from './domain/connectivity'
+import { ConnectionSnapshot, Link } from './domain/session'
 import * as Shell from './layout/shell'
+import * as ChatArea from './page/chat/page'
 import * as Settings from './page/settings/page'
 
 export const Message = defineMessageUnion({
@@ -23,8 +26,21 @@ export const Message = defineMessageUnion({
   FailedStartEngine: { reason: Schema.String },
   StoppedEngine: {},
   ClickedRestartEngine: {},
+  StartedDatabase: { link: Link },
+  FailedStartDatabase: { reason: Schema.String },
+  StoppedDatabase: {},
+  StartedSession: { snapshot: ConnectionSnapshot },
+  FailedStartSession: { reason: Schema.String },
+  StoppedSession: {},
+  ChangedConnection: { snapshot: ConnectionSnapshot },
+  ReceivedQrCode: { qr: Schema.String },
+  SucceededPairing: { me: Me },
+  CompletedWaitBeforeReconnect: { attempt: Schema.Int },
+  CompletedResetCredentials: {},
+  FailedResetCredentials: { reason: Schema.String },
   GotShellMessage: { message: Shell.Message },
   GotSettingsMessage: { message: Settings.Message },
+  GotChatMessage: { message: ChatArea.Message },
 })
 
 export type Message = typeof Message.Type

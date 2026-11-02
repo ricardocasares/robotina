@@ -10,14 +10,19 @@ import { Button, Dialog, Icon, Nav, Separator, Tooltip, cn } from '@robotina/ui'
 import { EngineState, describeRuntime } from '../ai/engine'
 import * as Connectivity from '../domain/connectivity'
 import { DEFAULT_KIND } from '../domain/modelCatalogue'
-import { type AppRoute, homeRouter, settingsModelsRouter } from '../route'
+import {
+  type AppRoute,
+  chatRouter,
+  homeRouter,
+  settingsModelsRouter,
+} from '../route'
 import { mark } from './logo'
 
 /**
  * The app frame: a sidebar in the `sidebar-*` tokens that collapses to an
  * icon rail, a top bar, and a slot for the page. Below 768px the sidebar
  * leaves the layout and opens as a Dialog sheet from the left. The sidebar
- * holds the brand and the `Nav` of destinations. The top bar holds the page
+ * holds the brand and the `Nav` of destinations, Chat first. The top bar holds the page
  * title and, on the right, two status icon buttons (connectivity and the
  * engine, each the trigger of a `Tooltip` with the longer text) followed by
  * the header actions.
@@ -32,7 +37,7 @@ import { mark } from './logo'
 
 // DOMAIN
 
-const Destination = Schema.Literals(['Home', 'Settings'])
+const Destination = Schema.Literals(['Chat', 'Home', 'Settings'])
 type Destination = typeof Destination.Type
 
 const DESTINATIONS: ReadonlyArray<Destination> = Destination.literals
@@ -162,6 +167,7 @@ const NAV_ITEM_CLASS_NAME =
 
 const destinationHref = (destination: Destination): string =>
   Match.value(destination).pipe(
+    Match.when('Chat', () => chatRouter()),
     Match.when('Home', () => homeRouter()),
     Match.when('Settings', () => settingsModelsRouter({ kind: DEFAULT_KIND })),
     Match.exhaustive,
@@ -170,6 +176,7 @@ const destinationHref = (destination: Destination): string =>
 const destinationIcon = (destination: Destination): Html =>
   Match.value(destination).pipe(
     Match.withReturnType<Html>(),
+    Match.when('Chat', () => Icon.messageCircle('')),
     Match.when('Home', () => Icon.house('')),
     Match.when('Settings', () => Icon.settings('')),
     Match.exhaustive,
@@ -180,6 +187,10 @@ const isCurrentDestination = (
   route: AppRoute,
 ): boolean =>
   Match.value(destination).pipe(
+    Match.when(
+      'Chat',
+      () => route._tag === 'Chat' || route._tag === 'ChatThread',
+    ),
     Match.when('Home', () => route._tag === 'Home'),
     Match.when(
       'Settings',
@@ -298,7 +309,7 @@ const sheet = (
           {
             attributes: description,
             className: 'sr-only',
-            children: ['Move between Home and Settings.'],
+            children: ['Move between Chat, Home and Settings.'],
           },
           h,
         ),

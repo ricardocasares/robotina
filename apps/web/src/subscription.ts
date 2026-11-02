@@ -1,12 +1,16 @@
-import { Effect, Schema, Stream } from 'effect'
+import { Effect, Option, Schema, Stream, SubscriptionRef } from 'effect'
 import { Subscription } from 'foldkit'
 
 import { Theme } from '@robotina/ui'
 
 import { streamConnectivity } from './domain/connectivity'
+import { attemptOf, fromConnectionState, isAcquired } from './domain/session'
 import { Message } from './message'
 import type { Model } from './model'
+import * as ChatArea from './page/chat/page'
 import * as Settings from './page/settings/page'
+import { SessionEvent, toSessionEvent } from './whatsapp/events'
+import { Session, type SessionService } from './whatsapp/session'
 
 const systemTheme = Subscription.make<Model, Message>()(entry => ({
   systemTheme: entry(
@@ -51,8 +55,77 @@ const settingsSubscriptions = Subscription.lift(Settings.subscriptions)<
   when: { progress: model => model.engine._tag === 'Ready' },
 })
 
+const toRootMessage = (event: SessionEvent): Message =>
+  SessionEvent.match<Message>(event, {
+    ReceivedQrCode: ({ qr }) => Message.ReceivedQrCode({ qr }),
+    SucceededPairing: ({ me }) => Message.SucceededPairing({ me }),
+  })
+
+/** The connection's state (the current one first) and its pairing events, from the client the session holds. */
+const connectionMessages: Stream.Stream<Message, never, SessionService> =
+  Stream.unwrap(
+    Session.get.pipe(
+      Effect.map(({ client }) =>
+        Stream.merge(
+          SubscriptionRef.changes(client.state).pipe(
+            Stream.map(state =>
+              Message.ChangedConnection({
+                snapshot: fromConnectionState(state),
+              }),
+            ),
+          ),
+          client.events.pipe(
+            Stream.map(toSessionEvent),
+            Stream.filter(Option.isSome),
+            Stream.map(maybeEvent => toRootMessage(maybeEvent.value)),
+          ),
+        ),
+      ),
+      Effect.catchTag('ResourceNotAvailable', () =>
+        Effect.succeed(Stream.empty),
+      ),
+    ),
+  )
+
+const NO_ATTEMPT = 0
+
+/** Follows the connection while the session holds a client; the attempt is a dependency, so a new connection restarts the stream. */
+const connection = Subscription.make<Model, Message, SessionService>()(
+  entry => ({
+    connection: entry(
+      { attempt: Schema.Int, isAcquired: Schema.Boolean },
+      {
+        modelToDependencies: model => ({
+          attempt: Option.getOrElse(attemptOf(model.session), () => NO_ATTEMPT),
+          isAcquired: isAcquired(model.session),
+        }),
+        dependenciesToStream: ({ isAcquired: isSessionAcquired }) =>
+          Stream.when(
+            connectionMessages,
+            Effect.sync(() => isSessionAcquired),
+          ),
+      },
+    ),
+  }),
+)
+
+/** The chat area's streams: the directory while the database is ready, the client's events while the session holds a client, and the clock always. */
+const chatSubscriptions = Subscription.lift(ChatArea.subscriptions)<
+  Model,
+  Message
+>({
+  read: model => model.maybeChat,
+  toParentMessage: message => Message.GotChatMessage({ message }),
+  when: {
+    directory: model => model.database._tag === 'Ready',
+    events: model => isAcquired(model.session),
+  },
+})
+
 export const subscriptions = Subscription.aggregate(
   systemTheme,
   connectivity,
   settingsSubscriptions,
+  connection,
+  chatSubscriptions,
 )

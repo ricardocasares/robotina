@@ -2,9 +2,12 @@ import { Array, Option } from 'effect'
 import type { Url } from 'foldkit/url'
 import { describe, expect, test } from 'vitest'
 
+import { decode as decodeJid } from './domain/chatJid'
 import { DEFAULT_KIND, MODEL_KINDS } from './domain/modelCatalogue'
 import {
   AppRoute,
+  chatRouter,
+  chatThreadRouter,
   defaultSettingsHref,
   homeRouter,
   settingsModelsRouter,
@@ -220,6 +223,8 @@ describe('AppRoute', () => {
         Home: () => 'home',
         Settings: () => 'settings',
         SettingsModels: ({ kind }) => `models:${kind}`,
+        Chat: () => 'chat',
+        ChatThread: ({ jid }) => `chat:${jid}`,
         NotFound: ({ path }) => `not found:${path}`,
       })
 
@@ -230,6 +235,40 @@ describe('AppRoute', () => {
     )
     expect(describeRoute(AppRoute.NotFound({ path: '/x' }))).toBe(
       'not found:/x',
+    )
+  })
+})
+
+describe('chat routes', () => {
+  const jid = Option.getOrThrow(decodeJid('5491112345678@s.whatsapp.net'))
+  const groupJid = Option.getOrThrow(decodeJid('120363001234567890@g.us'))
+
+  test('/chat is the chat area with no chat open', () => {
+    expect(urlToAppRoute(makeUrl('/chat'))).toStrictEqual(AppRoute.Chat())
+    expect(chatRouter()).toBe('/chat')
+  })
+
+  test('/chat/<jid> opens that chat, for a person and for a group', () => {
+    expect(
+      urlToAppRoute(makeUrl('/chat/5491112345678@s.whatsapp.net')),
+    ).toStrictEqual(AppRoute.ChatThread({ jid }))
+    expect(
+      urlToAppRoute(makeUrl('/chat/120363001234567890@g.us')),
+    ).toStrictEqual(AppRoute.ChatThread({ jid: groupJid }))
+  })
+
+  test('the thread address round-trips through its router', () => {
+    expect(urlToAppRoute(makeUrl(chatThreadRouter({ jid })))).toStrictEqual(
+      AppRoute.ChatThread({ jid }),
+    )
+  })
+
+  test('a malformed JID is not found rather than an empty chat', () => {
+    expect(urlToAppRoute(makeUrl('/chat/not-a-jid'))).toStrictEqual(
+      AppRoute.NotFound({ path: '/chat/not-a-jid' }),
+    )
+    expect(urlToAppRoute(makeUrl('/chat/123@example.com'))).toStrictEqual(
+      AppRoute.NotFound({ path: '/chat/123@example.com' }),
     )
   })
 })

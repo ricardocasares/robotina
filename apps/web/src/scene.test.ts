@@ -26,6 +26,7 @@ import type {
 import { Menu, Tabs, Tooltip } from '@robotina/ui'
 
 import { type Engine, EngineState } from './ai/engine'
+import { Link, SessionState } from './domain/session'
 import * as Shell from './layout/shell'
 import { managedResources } from './managedResource'
 import { Message } from './message'
@@ -33,6 +34,7 @@ import type { Model } from './model'
 import { AppRoute } from './route'
 import { NavigateInternal, enterRoute, update } from './update'
 import { view } from './view'
+import { DatabaseState } from './whatsapp/database'
 
 const runtime: Protocol.RuntimeInfo = {
   version: 'test',
@@ -78,8 +80,11 @@ const startingModel: Model = {
   themeMenu: Menu.init({ id: 'theme-menu', isAnimated: true }),
   connectivity: 'Online',
   engine: EngineState.Starting(),
+  database: DatabaseState.Starting(),
+  session: SessionState.Idle(),
   shell: Shell.init(),
   maybeSettings: Option.none(),
+  maybeChat: Option.none(),
 }
 
 const offlineModel: Model = modifyFields(startingModel, {
@@ -338,6 +343,88 @@ describe('status icons in the top bar', () => {
       expect(announcement).toHaveText('Offline. Starting engine.'),
       ManagedResource.acquire(managedResources.engine, fakeEngine),
       expect(announcement).toHaveText('Offline. Engine ready.'),
+    )
+  })
+})
+
+describe('chat area', () => {
+  const me = { id: '5491112345678@s.whatsapp.net', name: 'Rick' }
+
+  const chatModel: Model = enterRoute(startingModel, AppRoute.Chat()).model
+
+  const withDatabase =
+    (link: Link) =>
+    (model: Model): Model =>
+      modifyFields(model, { database: () => DatabaseState.Ready({ link }) })
+
+  test('the sidebar lists Chat first and links to the chat area', () => {
+    scene(
+      { update, view },
+      given(startingModel),
+      expect(role('link', { name: 'Chat' })).toHaveAttr('href', '/chat'),
+    )
+  })
+
+  test('the chat route says the chats are opening while the database starts', () => {
+    scene(
+      { update, view },
+      given(chatModel),
+      expect(role('link', { name: 'Chat' })).toHaveAttr('aria-current', 'page'),
+      expect(text('Opening your chats…')).toExist(),
+    )
+  })
+
+  test('an unlinked browser sees the link page', () => {
+    scene(
+      { update, view },
+      given(
+        modifyFields(withDatabase(Link.Unlinked())(chatModel), {
+          session: () => SessionState.Pairing({ attempt: 1 }),
+        }),
+      ),
+      expect(text('Link Robotina to your WhatsApp')).toExist(),
+      expect(role('region', { name: 'Chats' })).toBeAbsent(),
+    )
+  })
+
+  test('a linked browser sees the list and is asked to pick a chat', () => {
+    scene(
+      { update, view },
+      given(
+        modifyFields(withDatabase(Link.Linked({ me }))(chatModel), {
+          session: () => SessionState.Connected({ attempt: 1, me }),
+        }),
+      ),
+      expect(role('region', { name: 'Chats' })).toExist(),
+      expect(text('Select a chat')).toExist(),
+      expect(role('status')).toBeAbsent(),
+    )
+  })
+
+  test('a replaced connection offers to reconnect', () => {
+    scene(
+      { update, view },
+      given(
+        modifyFields(withDatabase(Link.Linked({ me }))(chatModel), {
+          session: () => SessionState.Replaced({ attempt: 2 }),
+        }),
+      ),
+      expect(text('WhatsApp is open elsewhere.')).toExist(),
+      click(role('button', { name: 'Reconnect' })),
+      expect(text('Connecting…')).toExist(),
+    )
+  })
+
+  test('a failed database says so', () => {
+    scene(
+      { update, view },
+      given(
+        modifyFields(chatModel, {
+          database: () => DatabaseState.Failed({ reason: 'no IndexedDB' }),
+        }),
+      ),
+      expect(text('Your chats could not be opened')).toExist(),
+      expect(text('no IndexedDB')).toExist(),
     )
   })
 })

@@ -9,10 +9,11 @@ import {
 import * as Shell from './layout/shell'
 import { Message } from './message'
 import type { Model } from './model'
+import * as ChatArea from './page/chat/page'
 import * as Home from './page/home'
 import * as NotFound from './page/notFound'
 import * as Settings from './page/settings/page'
-import type { AppRoute } from './route'
+import type { AppRoute, ChatRoute } from './route'
 import * as ThemeMenu from './themeMenu'
 
 const SITE_TITLE = 'Robotina'
@@ -25,6 +26,7 @@ const documentTitle = (route: AppRoute): string =>
       'SettingsModels',
       ({ kind }) => `${kindLabel(kind)} | Settings | ${SITE_TITLE}`,
     ),
+    Match.tag('Chat', 'ChatThread', () => `Chats | ${SITE_TITLE}`),
     Match.tag('NotFound', () => `Not found | ${SITE_TITLE}`),
     Match.exhaustive,
   )
@@ -33,6 +35,7 @@ const pageTitle = (route: AppRoute): string =>
   Match.value(route).pipe(
     Match.tag('Home', () => 'Home'),
     Match.tag('Settings', 'SettingsModels', () => 'Settings'),
+    Match.tag('Chat', 'ChatThread', () => 'Chats'),
     Match.tag('NotFound', () => 'Not found'),
     Match.exhaustive,
   )
@@ -58,12 +61,31 @@ const settings = (
       }),
   })
 
+const chat = (model: Model, route: ChatRoute, h: HtmlBuilder<Message>): Html =>
+  Option.match(model.maybeChat, {
+    onNone: () => h.empty,
+    onSome: chatModel =>
+      h.submodel({
+        slotId: 'chat',
+        model: chatModel,
+        view: ChatArea.view,
+        viewInputs: {
+          route,
+          database: model.database,
+          session: model.session,
+        },
+        toParentMessage: message => Message.GotChatMessage({ message }),
+      }),
+  })
+
 const page = (model: Model, h: HtmlBuilder<Message>): Html =>
   Match.value(model.route).pipe(
     Match.tagsExhaustive({
       Home: () => Home.view(h),
       Settings: () => settings(model, DEFAULT_KIND, h),
       SettingsModels: ({ kind }) => settings(model, kind, h),
+      Chat: route => chat(model, route, h),
+      ChatThread: route => chat(model, route, h),
       NotFound: ({ path }) => NotFound.view(path, h),
     }),
   )

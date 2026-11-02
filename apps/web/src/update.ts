@@ -1,4 +1,4 @@
-import { Effect, Match, Option, Schema } from 'effect'
+import { Effect, Match, Option, Predicate, Schema } from 'effect'
 import { Command, Update } from 'foldkit'
 import { UrlRequest, load, pushUrl, replaceUrl } from 'foldkit/navigation'
 import { modifyFields } from 'foldkit/struct'
@@ -9,17 +9,36 @@ import { Theme } from '@robotina/ui'
 import type { DownloadBus } from './ai/download'
 import { type EngineService, EngineState } from './ai/engine'
 import type { ModelKind } from './domain/modelCatalogue'
+import {
+  ConnectionSnapshot,
+  Link,
+  RECONNECT_DELAY,
+  SessionState,
+  applyAcquireFailure,
+  applyAcquired,
+  applyConnection,
+  next as nextAttempt,
+} from './domain/session'
 import * as Shell from './layout/shell'
 import { Message } from './message'
 import type { Model } from './model'
+import * as ChatArea from './page/chat/page'
 import * as Settings from './page/settings/page'
 import {
   type AppRoute,
+  type ChatRoute,
   defaultSettingsHref,
   settingsModelsRouter,
   urlToAppRoute,
 } from './route'
 import { ThemeMenu } from './themeMenu'
+import {
+  Database,
+  type DatabaseService,
+  DatabaseState,
+  linkOfState,
+} from './whatsapp/database'
+import type { SessionService } from './whatsapp/session'
 
 // COMMAND
 
@@ -44,10 +63,49 @@ export const LoadExternal = Command.define('LoadExternal', {
     load(href).pipe(Effect.as(Message.CompletedLoadExternal())),
 })
 
+/** The pause before dialing again after the connection dropped. */
+export const WaitBeforeReconnect = Command.define('WaitBeforeReconnect', {
+  args: { attempt: Schema.Int },
+  messages: [Message.CompletedWaitBeforeReconnect],
+  execute: ({ attempt }) =>
+    Effect.sleep(RECONNECT_DELAY).pipe(
+      Effect.as(Message.CompletedWaitBeforeReconnect({ attempt })),
+    ),
+})
+
+const describeFailure = (failure: unknown): string =>
+  Predicate.hasProperty(failure, 'message') &&
+  Predicate.isString(failure.message)
+    ? failure.message
+    : String(failure)
+
+/** Forgets the credentials WhatsApp rejected, so the next connection registers afresh and shows a QR code. */
+export const ResetCredentials = Command.define('ResetCredentials', {
+  messages: [Message.CompletedResetCredentials, Message.FailedResetCredentials],
+  execute: Database.get.pipe(
+    Effect.flatMap(({ auth }) => auth.clear),
+    Effect.as(Message.CompletedResetCredentials()),
+    Effect.catch(failure =>
+      Effect.succeed(
+        Message.FailedResetCredentials({ reason: describeFailure(failure) }),
+      ),
+    ),
+    Effect.catchDefect(defect =>
+      Effect.succeed(
+        Message.FailedResetCredentials({ reason: String(defect) }),
+      ),
+    ),
+  ),
+})
+
 // FOLDS
 
-/** What the root's Commands may reach: the engine resource and the download bus. */
-export type Requirements = EngineService | DownloadBus
+/** What the root's Commands may reach: the engine resource, the download bus, the database and the session. */
+export type Requirements =
+  | EngineService
+  | DownloadBus
+  | DatabaseService
+  | SessionService
 
 type UpdateReturn = Update.Return<Model, Message, Requirements>
 
@@ -132,6 +190,130 @@ const foldSettingsRefresh: UpdateStep = Update.foldChildStep({
   ...settingsFold,
 })
 
+// SESSION
+
+const setSession =
+  (session: SessionState): UpdateStep =>
+  model => ({ model: modifyFields(model, { session: () => session }) })
+
+const setLink =
+  (link: Link): UpdateStep =>
+  model => ({
+    model: modifyFields(model, {
+      database: database =>
+        DatabaseState.matchOrElse<DatabaseState>(
+          database,
+          { Ready: () => DatabaseState.Ready({ link }) },
+          () => database,
+        ),
+    }),
+  })
+
+/** An open connection proves the browser is linked to the account it logged in to. */
+const recordLinkFromSnapshot =
+  (snapshot: ConnectionSnapshot): UpdateStep =>
+  model =>
+    ConnectionSnapshot.matchOrElse<UpdateReturn>(
+      snapshot,
+      { Open: ({ me }) => setLink(Link.Linked({ me }))(model) },
+      () => ({ model }),
+    )
+
+/** What a new session state sets in motion: a wait before the next attempt, or a credentials reset. */
+const followUpSession =
+  (session: SessionState): UpdateStep =>
+  model =>
+    SessionState.matchOrElse<UpdateReturn>(
+      session,
+      {
+        Reconnecting: ({ attempt }) => ({
+          model,
+          commands: [WaitBeforeReconnect({ attempt })],
+        }),
+        LoggedOut: () => ({ model, commands: [ResetCredentials()] }),
+      },
+      () => ({ model }),
+    )
+
+const chatFold = {
+  read: (model: Model) => model.maybeChat,
+  write: (model: Model, nextChat: ChatArea.Model): Model =>
+    modifyFields(model, { maybeChat: () => Option.some(nextChat) }),
+  toParentMessage: (message: ChatArea.Message): Message =>
+    Message.GotChatMessage({ message }),
+}
+
+const informChatOfSession = (session: SessionState): UpdateStep =>
+  Update.foldChildStep({
+    update: (chat: ChatArea.Model) => ChatArea.informSession(chat, session),
+    ...chatFold,
+    foldOutMessage: foldChatOutMessage,
+  })
+
+/** Moves the session to `session`, runs what it calls for, and tells the chat area. */
+const changeSession =
+  (session: SessionState): UpdateStep =>
+  model =>
+    Update.combine(model, [
+      setSession(session),
+      followUpSession(session),
+      informChatOfSession(session),
+    ])
+
+/** The person asked for a new connection: a fresh QR code, or the connection back. */
+const reconnect: UpdateStep = model =>
+  changeSession(nextAttempt(model.session))(model)
+
+/** What the root does with the chat area's OutMessages: both ask for a new connection attempt. */
+export const foldChatOutMessage = ChatArea.OutMessage.match<UpdateStep>({
+  RequestedRefresh: () => reconnect,
+  RequestedReconnect: () => reconnect,
+})
+
+const foldChat = Update.foldChild({
+  update: ChatArea.update,
+  ...chatFold,
+  foldOutMessage: foldChatOutMessage,
+})
+
+const foldChatQrCode = (qr: string): UpdateStep =>
+  Update.foldChildStep({
+    update: (chat: ChatArea.Model) => ChatArea.receiveQrCode(chat, qr),
+    ...chatFold,
+    foldOutMessage: foldChatOutMessage,
+  })
+
+const foldChatRoute = (
+  route: ChatRoute,
+  isDatabaseReady: boolean,
+): UpdateStep =>
+  Update.foldChildStep({
+    update: (chat: ChatArea.Model) =>
+      ChatArea.enterRoute(chat, route, isDatabaseReady),
+    ...chatFold,
+    foldOutMessage: foldChatOutMessage,
+  })
+
+const foldChatDatabaseReady: UpdateStep = Update.foldChildStep({
+  update: ChatArea.informDatabaseReady,
+  ...chatFold,
+  foldOutMessage: foldChatOutMessage,
+})
+
+const isDatabaseReady = (model: Model): boolean =>
+  model.database._tag === 'Ready'
+
+/** The database is ready: the first connection attempt starts, unless one is already under way. */
+const startFirstSession: UpdateStep = model =>
+  SessionState.matchOrElse<UpdateReturn>(
+    model.session,
+    { Idle: () => changeSession(nextAttempt(model.session))(model) },
+    () => ({ model }),
+  )
+
+const isSameReconnect = (session: SessionState, attempt: number): boolean =>
+  session._tag === 'Reconnecting' && session.attempt === attempt
+
 // ROUTE
 
 const isSettingsRoute = (route: AppRoute): boolean =>
@@ -148,6 +330,13 @@ const ensureSettings: UpdateStep = model => ({
   model: modifyFields(model, {
     maybeSettings: maybeSettings =>
       Option.orElse(maybeSettings, () => Option.some(Settings.init())),
+  }),
+})
+
+const ensureChat: UpdateStep = model => ({
+  model: modifyFields(model, {
+    maybeChat: maybeChat =>
+      Option.orElse(maybeChat, () => Option.some(ChatArea.init())),
   }),
 })
 
@@ -170,7 +359,8 @@ const replaceWithDefaultSettings: UpdateStep = model => ({
  * page keeps its Model across visits. Entering the settings area while the
  * engine is `Ready` refreshes what the Models page knows of the cache; moving
  * between its tabs does not. `/settings` has no content of its own, so it
- * replaces the URL with the default Models tab.
+ * replaces the URL with the default Models tab. The chat area keeps its
+ * Model too, and opens or closes the thread the route names.
  */
 export const enterRoute = (model: Model, route: AppRoute): UpdateReturn => {
   const refreshOnEntry = isSettingsRoute(model.route)
@@ -190,6 +380,13 @@ export const enterRoute = (model: Model, route: AppRoute): UpdateReturn => {
     Match.tag('SettingsModels', () =>
       Update.combine(model, [setRoute(route), ensureSettings, refreshOnEntry]),
     ),
+    Match.tag('Chat', 'ChatThread', chatRoute =>
+      Update.combine(model, [
+        setRoute(route),
+        ensureChat,
+        foldChatRoute(chatRoute, isDatabaseReady(model)),
+      ]),
+    ),
     Match.orElse(() => ({
       model: modifyFields(model, { route: () => route }),
     })),
@@ -201,6 +398,10 @@ export const enterRoute = (model: Model, route: AppRoute): UpdateReturn => {
 const setEngine =
   (engine: EngineState): UpdateStep =>
   model => ({ model: modifyFields(model, { engine: () => engine }) })
+
+const setDatabase =
+  (database: DatabaseState): UpdateStep =>
+  model => ({ model: modifyFields(model, { database: () => database }) })
 
 export const update = (model: Model, message: Message) =>
   Message.match<UpdateReturn>(message, {
@@ -247,9 +448,60 @@ export const update = (model: Model, message: Message) =>
 
     ClickedRestartEngine: () => restartEngine(model),
 
+    StartedDatabase: ({ link }) =>
+      Update.combine(model, [
+        setDatabase(DatabaseState.Ready({ link })),
+        startFirstSession,
+        foldChatDatabaseReady,
+      ]),
+
+    FailedStartDatabase: ({ reason }) =>
+      setDatabase(DatabaseState.Failed({ reason }))(model),
+
+    StoppedDatabase: () => ({ model }),
+
+    StartedSession: ({ snapshot }) =>
+      Update.combine(model, [
+        changeSession(
+          applyAcquired(model.session, snapshot, linkOfState(model.database)),
+        ),
+        recordLinkFromSnapshot(snapshot),
+      ]),
+
+    FailedStartSession: ({ reason }) =>
+      changeSession(applyAcquireFailure(model.session, reason))(model),
+
+    StoppedSession: () => ({ model }),
+
+    ChangedConnection: ({ snapshot }) =>
+      Update.combine(model, [
+        changeSession(applyConnection(model.session, snapshot)),
+        recordLinkFromSnapshot(snapshot),
+      ]),
+
+    ReceivedQrCode: ({ qr }) => foldChatQrCode(qr)(model),
+
+    SucceededPairing: ({ me }) => setLink(Link.Linked({ me }))(model),
+
+    CompletedWaitBeforeReconnect: ({ attempt }) =>
+      isSameReconnect(model.session, attempt)
+        ? changeSession(nextAttempt(model.session))(model)
+        : { model },
+
+    CompletedResetCredentials: () =>
+      Update.combine(model, [
+        setLink(Link.Unlinked()),
+        changeSession(nextAttempt(model.session)),
+      ]),
+
+    FailedResetCredentials: ({ reason }) =>
+      changeSession(SessionState.Failed({ attempt: 0, reason }))(model),
+
     GotShellMessage: ({ message: shellMessage }) =>
       foldShell(model, shellMessage),
 
     GotSettingsMessage: ({ message: settingsMessage }) =>
       foldSettings(model, settingsMessage),
+
+    GotChatMessage: ({ message: chatMessage }) => foldChat(model, chatMessage),
   })

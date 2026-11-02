@@ -16,9 +16,15 @@ export default defineConfig({
   optimizeDeps: {
     entries: ['src/entry.ts'],
     // Transformers.js and ONNX Runtime load WASM and workers of their own and
-    // must not be pre-bundled; the Effect subpaths the provider imports are
-    // listed so the dev server never re-optimises and reloads mid-session.
-    exclude: ['@huggingface/transformers', 'onnxruntime-web'],
+    // must not be pre-bundled, and neither must PGlite, which fetches its
+    // WASM and data bundle relative to its own module; the Effect subpaths
+    // the provider imports are listed so the dev server never re-optimises
+    // and reloads mid-session.
+    exclude: [
+      '@huggingface/transformers',
+      'onnxruntime-web',
+      '@electric-sql/pglite',
+    ],
     include: [
       'effect',
       'effect/ai',

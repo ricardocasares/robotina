@@ -4,9 +4,12 @@ import { Menu, Theme } from '@robotina/ui'
 
 import { EngineState } from './ai/engine'
 import { Connectivity } from './domain/connectivity'
+import { SessionState } from './domain/session'
 import * as Shell from './layout/shell'
+import * as ChatArea from './page/chat/page'
 import * as Settings from './page/settings/page'
 import { AppRoute } from './route'
+import { DatabaseState } from './whatsapp/database'
 
 export const Model = Schema.Struct({
   route: AppRoute,
@@ -14,8 +17,11 @@ export const Model = Schema.Struct({
   themeMenu: Menu.Model,
   connectivity: Connectivity,
   engine: EngineState,
+  database: DatabaseState,
+  session: SessionState,
   shell: Shell.Model,
   maybeSettings: Schema.Option(Settings.Model),
+  maybeChat: Schema.Option(ChatArea.Model),
 })
 
 export type Model = typeof Model.Type

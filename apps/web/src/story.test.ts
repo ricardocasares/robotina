@@ -9,21 +9,28 @@ import { Protocol, TransformersError } from '@robotina/ai-transformers'
 import { Menu } from '@robotina/ui'
 
 import { EngineState } from './ai/engine'
+import { decode as decodeJid } from './domain/chatJid'
+import { ConnectionSnapshot, Link, SessionState } from './domain/session'
 import * as Shell from './layout/shell'
 import { init } from './main'
 import { describeStartFailure, managedResources } from './managedResource'
 import { Message } from './message'
 import type { Model } from './model'
+import * as ChatArea from './page/chat/page'
 import * as Settings from './page/settings/page'
 import { AppRoute } from './route'
 import {
   LoadExternal,
   NavigateInternal,
   ReplaceUrl,
+  ResetCredentials,
+  WaitBeforeReconnect,
   enterRoute,
+  foldChatOutMessage,
   foldSettingsOutMessage,
   update,
 } from './update'
+import { DatabaseState } from './whatsapp/database'
 
 const urlOf = (pathname: string): Url => ({
   protocol: 'http:',
@@ -47,8 +54,11 @@ const startingModel: Model = {
   themeMenu: Menu.init({ id: 'theme-menu', isAnimated: true }),
   connectivity: 'Online',
   engine: EngineState.Starting(),
+  database: DatabaseState.Starting(),
+  session: SessionState.Idle(),
   shell: Shell.init(),
   maybeSettings: Option.none(),
+  maybeChat: Option.none(),
 }
 
 const readyModel: Model = modifyFields(startingModel, {
@@ -338,6 +348,444 @@ describe('connectivity', () => {
       model(model => {
         expect(model.connectivity).toBe('Online')
       }),
+    )
+  })
+})
+
+describe('database and session', () => {
+  const me = { id: '5491112345678@s.whatsapp.net', name: 'Rick' }
+
+  const readyUnlinked: Model = modifyFields(startingModel, {
+    database: () => DatabaseState.Ready({ link: Link.Unlinked() }),
+  })
+
+  const readyLinked: Model = modifyFields(startingModel, {
+    database: () => DatabaseState.Ready({ link: Link.Linked({ me }) }),
+  })
+
+  const withSession =
+    (session: SessionState) =>
+    (model: Model): Model =>
+      modifyFields(model, { session: () => session })
+
+  const closed = (code: number) =>
+    Message.ChangedConnection({
+      snapshot: ConnectionSnapshot.Closed({ code, reason: `code ${code}` }),
+    })
+
+  test('StartedDatabase readies the database and starts the first attempt', () => {
+    story(
+      update,
+      given(startingModel),
+      message(Message.StartedDatabase({ link: Link.Unlinked() })),
+      model(model => {
+        expect(model.database).toStrictEqual(
+          DatabaseState.Ready({ link: Link.Unlinked() }),
+        )
+        expect(model.session).toStrictEqual(
+          SessionState.Connecting({ attempt: 1 }),
+        )
+      }),
+      Command.expectNone(),
+    )
+  })
+
+  test('FailedStartDatabase keeps the session idle', () => {
+    story(
+      update,
+      given(startingModel),
+      message(Message.FailedStartDatabase({ reason: 'no IndexedDB' })),
+      model(model => {
+        expect(model.database).toStrictEqual(
+          DatabaseState.Failed({ reason: 'no IndexedDB' }),
+        )
+        expect(model.session).toStrictEqual(SessionState.Idle())
+      }),
+      Command.expectNone(),
+    )
+  })
+
+  test('an acquired session goes to pairing while unlinked and to opening while linked', () => {
+    story(
+      update,
+      given(
+        withSession(SessionState.Connecting({ attempt: 1 }))(readyUnlinked),
+      ),
+      message(
+        Message.StartedSession({ snapshot: ConnectionSnapshot.Handshaking() }),
+      ),
+      model(model => {
+        expect(model.session).toStrictEqual(
+          SessionState.Pairing({ attempt: 1 }),
+        )
+      }),
+      Command.expectNone(),
+    )
+    story(
+      update,
+      given(withSession(SessionState.Connecting({ attempt: 1 }))(readyLinked)),
+      message(
+        Message.StartedSession({ snapshot: ConnectionSnapshot.Handshaking() }),
+      ),
+      model(model => {
+        expect(model.session).toStrictEqual(
+          SessionState.Opening({ attempt: 1 }),
+        )
+      }),
+      Command.expectNone(),
+    )
+  })
+
+  test('an open connection is connected and records the link', () => {
+    story(
+      update,
+      given(withSession(SessionState.Opening({ attempt: 1 }))(readyUnlinked)),
+      message(
+        Message.ChangedConnection({
+          snapshot: ConnectionSnapshot.Open({ me }),
+        }),
+      ),
+      model(model => {
+        expect(model.session).toStrictEqual(
+          SessionState.Connected({ attempt: 1, me }),
+        )
+        expect(model.database).toStrictEqual(
+          DatabaseState.Ready({ link: Link.Linked({ me }) }),
+        )
+      }),
+      Command.expectNone(),
+    )
+  })
+
+  test('an open connection recorded at acquisition links the browser', () => {
+    story(
+      update,
+      given(
+        withSession(SessionState.Connecting({ attempt: 1 }))(readyUnlinked),
+      ),
+      message(
+        Message.StartedSession({ snapshot: ConnectionSnapshot.Open({ me }) }),
+      ),
+      model(model => {
+        expect(model.session).toStrictEqual(
+          SessionState.Connected({ attempt: 1, me }),
+        )
+        expect(model.database).toStrictEqual(
+          DatabaseState.Ready({ link: Link.Linked({ me }) }),
+        )
+      }),
+      Command.expectNone(),
+    )
+  })
+
+  test('a pairing connection that opens links the browser', () => {
+    story(
+      update,
+      given(withSession(SessionState.Pairing({ attempt: 1 }))(readyUnlinked)),
+      message(
+        Message.ChangedConnection({
+          snapshot: ConnectionSnapshot.Open({ me }),
+        }),
+      ),
+      model(model => {
+        expect(model.session).toStrictEqual(
+          SessionState.Connected({ attempt: 1, me }),
+        )
+        expect(model.database).toStrictEqual(
+          DatabaseState.Ready({ link: Link.Linked({ me }) }),
+        )
+      }),
+      Command.expectNone(),
+    )
+  })
+
+  test('a failed acquisition fails the attempt', () => {
+    story(
+      update,
+      given(withSession(SessionState.Connecting({ attempt: 2 }))(readyLinked)),
+      message(Message.FailedStartSession({ reason: 'no socket' })),
+      model(model => {
+        expect(model.session).toStrictEqual(
+          SessionState.Failed({ attempt: 2, reason: 'no socket' }),
+        )
+      }),
+      Command.expectNone(),
+    )
+  })
+
+  test('a restart required reconnects at once with the next attempt', () => {
+    story(
+      update,
+      given(withSession(SessionState.Pairing({ attempt: 1 }))(readyUnlinked)),
+      message(closed(515)),
+      model(model => {
+        expect(model.session).toStrictEqual(
+          SessionState.Connecting({ attempt: 2 }),
+        )
+      }),
+      Command.expectNone(),
+    )
+  })
+
+  test('another close waits, then dials again', () => {
+    story(
+      update,
+      given(
+        withSession(SessionState.Connected({ attempt: 1, me }))(readyLinked),
+      ),
+      message(closed(428)),
+      model(model => {
+        expect(model.session).toStrictEqual(
+          SessionState.Reconnecting({
+            attempt: 1,
+            code: 428,
+            reason: 'code 428',
+          }),
+        )
+      }),
+      Command.expectExact(WaitBeforeReconnect({ attempt: 1 })),
+      Command.resolve(
+        WaitBeforeReconnect,
+        Message.CompletedWaitBeforeReconnect({ attempt: 1 }),
+      ),
+      model(model => {
+        expect(model.session).toStrictEqual(
+          SessionState.Connecting({ attempt: 2 }),
+        )
+      }),
+    )
+  })
+
+  test('a wait that ends after the session moved on changes nothing', () => {
+    story(
+      update,
+      given(withSession(SessionState.Connecting({ attempt: 2 }))(readyLinked)),
+      message(Message.CompletedWaitBeforeReconnect({ attempt: 1 })),
+      model(model => {
+        expect(model.session).toStrictEqual(
+          SessionState.Connecting({ attempt: 2 }),
+        )
+      }),
+      Command.expectNone(),
+    )
+  })
+
+  test('a logged-out close resets the credentials and starts over unlinked', () => {
+    story(
+      update,
+      given(
+        withSession(SessionState.Connected({ attempt: 3, me }))(readyLinked),
+      ),
+      message(closed(401)),
+      model(model => {
+        expect(model.session).toStrictEqual(SessionState.LoggedOut())
+      }),
+      Command.expectExact(ResetCredentials()),
+      Command.resolve(ResetCredentials, Message.CompletedResetCredentials()),
+      model(model => {
+        expect(model.session).toStrictEqual(
+          SessionState.Connecting({ attempt: 1 }),
+        )
+        expect(model.database).toStrictEqual(
+          DatabaseState.Ready({ link: Link.Unlinked() }),
+        )
+      }),
+    )
+  })
+
+  test('a replaced connection waits for the person', () => {
+    story(
+      update,
+      given(
+        withSession(SessionState.Connected({ attempt: 1, me }))(readyLinked),
+      ),
+      message(closed(440)),
+      model(model => {
+        expect(model.session).toStrictEqual(
+          SessionState.Replaced({ attempt: 1 }),
+        )
+      }),
+      Command.expectNone(),
+    )
+  })
+
+  test('pairing success records the link', () => {
+    story(
+      update,
+      given(withSession(SessionState.Pairing({ attempt: 1 }))(readyUnlinked)),
+      message(Message.SucceededPairing({ me })),
+      model(model => {
+        expect(model.database).toStrictEqual(
+          DatabaseState.Ready({ link: Link.Linked({ me }) }),
+        )
+        expect(model.session).toStrictEqual(
+          SessionState.Pairing({ attempt: 1 }),
+        )
+      }),
+      Command.expectNone(),
+    )
+  })
+
+  test('the chat area asks for a new connection through both OutMessages', () => {
+    const expired = withSession(SessionState.Expired({ attempt: 2 }))(
+      readyUnlinked,
+    )
+    const refreshed = foldChatOutMessage(
+      ChatArea.OutMessage.RequestedRefresh(),
+    )(expired)
+    const reconnected = foldChatOutMessage(
+      ChatArea.OutMessage.RequestedReconnect(),
+    )(withSession(SessionState.Replaced({ attempt: 4 }))(readyLinked))
+
+    expect(refreshed.model.session).toStrictEqual(
+      SessionState.Connecting({ attempt: 3 }),
+    )
+    expect(reconnected.model.session).toStrictEqual(
+      SessionState.Connecting({ attempt: 5 }),
+    )
+  })
+})
+
+describe('chat routes', () => {
+  const jid = Option.getOrThrow(decodeJid('5491112345678@s.whatsapp.net'))
+
+  test('entering the chat area creates its Model and keeps it across visits', () => {
+    const firstVisit = enterRoute(startingModel, AppRoute.Chat())
+    const awayVisit = enterRoute(firstVisit.model, AppRoute.Home())
+    const secondVisit = enterRoute(awayVisit.model, AppRoute.Chat())
+
+    expect(Option.isSome(firstVisit.model.maybeChat)).toBe(true)
+    expect(Option.getOrThrow(secondVisit.model.maybeChat)).toBe(
+      Option.getOrThrow(firstVisit.model.maybeChat),
+    )
+    expect(secondVisit.model.route).toStrictEqual(AppRoute.Chat())
+  })
+
+  const readyModel: Model = modifyFields(startingModel, {
+    database: () => DatabaseState.Ready({ link: Link.Unlinked() }),
+  })
+
+  test('a chat address opens its thread and marks it read; the list address closes it', () => {
+    const opened = enterRoute(readyModel, AppRoute.ChatThread({ jid }))
+    const openedThread = Option.flatMap(
+      opened.model.maybeChat,
+      chat => chat.maybeThread,
+    )
+
+    expect(
+      Option.map(openedThread, thread => thread.thread.chatJid),
+    ).toStrictEqual(Option.some(jid))
+    expect(commandNames(opened.commands)).toContain('MarkChatRead')
+
+    const closed = enterRoute(opened.model, AppRoute.Chat())
+
+    expect(
+      Option.flatMap(closed.model.maybeChat, chat => chat.maybeThread),
+    ).toStrictEqual(Option.none())
+  })
+
+  test('a chat opened before the database is ready is read once it is', () => {
+    const opened = enterRoute(startingModel, AppRoute.ChatThread({ jid }))
+
+    expect(
+      Option.map(
+        Option.flatMap(opened.model.maybeChat, chat => chat.maybeThread),
+        thread => thread.thread.chatJid,
+      ),
+    ).toStrictEqual(Option.some(jid))
+    expect(commandNames(opened.commands)).toStrictEqual([])
+
+    const ready = update(
+      opened.model,
+      Message.StartedDatabase({ link: Link.Unlinked() }),
+    )
+
+    expect(commandNames(ready.commands)).toStrictEqual([
+      'LoadMessages',
+      'MarkChatRead',
+    ])
+  })
+
+  test('a chat addressed by a LID whose number is known opens under the number', () => {
+    const lid = Option.getOrThrow(decodeJid('98765432109876@lid'))
+    const knowing: Model = modifyFields(readyModel, {
+      maybeChat: () =>
+        Option.some(
+          modifyFields(ChatArea.init(), {
+            directory: directory =>
+              modifyFields(directory, { lidToPn: () => ({ [lid]: jid }) }),
+          }),
+        ),
+    })
+    const opened = enterRoute(knowing, AppRoute.ChatThread({ jid: lid }))
+    const thread = Option.flatMap(
+      opened.model.maybeChat,
+      chat => chat.maybeThread,
+    )
+
+    expect(Option.map(thread, found => found.thread.chatJid)).toStrictEqual(
+      Option.some(jid),
+    )
+    expect(Option.map(thread, found => found.thread.aliases)).toStrictEqual(
+      Option.some([lid]),
+    )
+  })
+
+  test('a thread left dry while disconnected asks the phone once the connection opens', () => {
+    const opened = enterRoute(
+      modifyFields(readyModel, {
+        session: () => SessionState.Opening({ attempt: 1 }),
+      }),
+      AppRoute.ChatThread({ jid }),
+    )
+    const dry: Model = modifyFields(opened.model, {
+      maybeChat: Option.map(chat =>
+        modifyFields(chat, {
+          maybeThread: Option.map(thread =>
+            modifyFields(thread, {
+              thread: current =>
+                modifyFields(current, {
+                  messages: () => [
+                    {
+                      key: { remoteJid: jid, fromMe: false, id: 'oldest' },
+                      chatJid: jid,
+                      timestamp: 1_700_000_000,
+                      isFromMe: false,
+                      maybeSender: Option.some(jid),
+                      maybePushName: Option.none(),
+                      status: 'Delivered',
+                      content: { _tag: 'Text', text: 'hi' },
+                    },
+                  ],
+                  older: () => ({ _tag: 'StoreDry' }),
+                }),
+            }),
+          ),
+        }),
+      ),
+    })
+    const me = { id: '5491112345678@s.whatsapp.net' }
+
+    const connected = update(
+      dry,
+      Message.ChangedConnection({ snapshot: ConnectionSnapshot.Open({ me }) }),
+    )
+
+    expect(commandNames(connected.commands)).toContain('RequestHistory')
+  })
+
+  test('a chat address with a malformed JID is not found', () => {
+    story(
+      update,
+      given(startingModel),
+      message(Message.ChangedUrl({ url: urlOf('/chat/not-a-jid') })),
+      model(model => {
+        expect(model.route).toStrictEqual(
+          AppRoute.NotFound({ path: '/chat/not-a-jid' }),
+        )
+        expect(Option.isNone(model.maybeChat)).toBe(true)
+      }),
+      Command.expectNone(),
     )
   })
 })

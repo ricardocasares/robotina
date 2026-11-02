@@ -57,6 +57,25 @@ app adds are:
 | `src/page/settings/page.ts`                 | root       | The settings area: section nav and the Models page slot.                                |
 | `src/scene.test.ts`, `src/story.test.ts`    | root       | Cross-page flows: routes, engine lifecycle, connectivity.                               |
 | `src/page/settings/models/**`               | models     | The Models page Submodel, its Commands, row view and tests.                             |
+| `src/domain/session.ts`                     | integrator | `Link`, `ConnectionSnapshot`, `SessionState` and its transitions.                       |
+| `src/domain/chatJid.ts`                     | integrator | `ChatJid`: a well-formed chat address, decoded once at the boundary.                    |
+| `src/domain/contact.ts`                     | directory  | `Contact`: what the phone knows about a person, and the name to show.                   |
+| `src/domain/chat.ts`                        | directory  | `Chat`, `Mute`, `LastMessage` and the reducers over history and app state.              |
+| `src/domain/directory.ts`                   | directory  | `Directory`: every chat and contact, name resolution, the event reducers.               |
+| `src/domain/phoneNumber.ts`                 | directory  | `PhoneNumber`: digits from a JID, formatted for display.                                |
+| `src/domain/chatFilter.ts`                  | directory  | `ChatFilter`: the chips over the list and the predicate each one applies.               |
+| `src/domain/chatMessage.ts`                 | thread     | `ChatMessage`, `MessageContent`, `DeliveryStatus`: a stored message decoded for the UI. |
+| `src/domain/thread.ts`                      | thread     | `Thread`: the loaded messages of one chat and where older ones come from.               |
+| `src/domain/messageTime.ts`                 | thread     | Clock, list and day labels for message timestamps.                                      |
+| `src/whatsapp/database.ts`                  | integrator | The PGlite database, the `Database` resource, `DatabaseState`.                          |
+| `src/whatsapp/session.ts`                   | integrator | The WhatsApp client as the `Session` resource; the browser layers.                      |
+| `src/whatsapp/events.ts`                    | integrator | `WhatsAppEvent` → root and chat-page Messages.                                          |
+| `src/whatsapp/chatStore.ts`                 | store      | `ChatStore`: the `Directory` held in memory and persisted in SQL.                       |
+| `src/whatsapp/projector.ts`                 | store      | Folds the client's events into the `ChatStore`.                                         |
+| `src/page/chat/page.ts`                     | integrator | The chat area: link page or list + thread, the forwarded events, the clock.             |
+| `src/page/chat/link/**`                     | link       | The link page: QR code, countdown, pairing code, refresh.                               |
+| `src/page/chat/list/**`                     | list       | The chat list: search, filter chips, rows.                                              |
+| `src/page/chat/thread/**`                   | thread     | The conversation: header, messages, loading older ones, the composer.                   |
 | `public/icon.svg`                           | integrator | The favicon.                                                                            |
 | `AGENTS.md`, `DESIGN.md`                    | integrator | These notes.                                                                            |
 
@@ -72,11 +91,18 @@ integrator.
 | `/settings`                 | `Settings`                | The settings landing: the root replaces the URL with the default Models tab. |
 | `/settings/models/language` | `SettingsModels { kind }` | The Models page, language tab.                                               |
 | `/settings/models/decision` | `SettingsModels { kind }` | The Models page, decision tab.                                               |
+| `/chat`                     | `Chat`                    | The chat area: the link page, or the chat list with no chat open.            |
+| `/chat/<jid>`               | `ChatThread { jid }`      | The chat area with that chat open beside the list.                           |
 | anything else               | `NotFound { path }`       | The fallback with a link home.                                               |
 
 `kind` is a `schemaSegment` over `ModelKind`, so a misspelt kind is
 `NotFound`, not a page with an empty tab. `settingsModelsRouter({ kind })`
 prints a tab's address; `defaultSettingsHref()` is where `Settings` lands.
+`jid` is a `schemaSegment` over `ChatJid` (`src/domain/chat.ts`), so only a
+well-formed WhatsApp JID (`5491112345678@s.whatsapp.net`, `1234@lid`,
+`1234-5678@g.us`, `...@broadcast`) is a route; `chatRouter()` and
+`chatThreadRouter({ jid })` print the addresses. Which chat is open lives in
+the URL and nowhere else.
 
 ## The engine
 
@@ -245,6 +271,790 @@ Root `Flags` are the theme flags (`Theme.readFlags`) and `readConnectivity`;
 `subscription.ts` keeps `connectivity` current from `streamConnectivity` and
 follows the system theme as the design app does.
 
+## The chat area
+
+The second slice links the browser to a WhatsApp account and shows its
+chats: the link page (a QR code and a pairing code) while the browser is not
+linked, and otherwise the chat list beside the open conversation, the way
+WhatsApp Web lays it out. Everything the account sends lands in this browser
+and nowhere else: the `@robotina/whatsapp` client runs in the page, its
+stores sit in a PGlite database persisted in IndexedDB, and the chats and
+contacts the app keeps for itself sit in the same database.
+
+### Shape
+
+Three layers, each a module around a type:
+
+- **Domain** (`src/domain/`): `Chat`, `Contact`, `Directory`, `ChatMessage`,
+  `Thread`, `SessionState`. Pure Schemas with the functions that build,
+  inspect and change them. They know the package's event types
+  (`HistoryChunk`, `StoredMessage`, `AppState.Action`) as inputs and nothing
+  about Foldkit.
+- **Boundary** (`src/whatsapp/`): the database and the client as two Foldkit
+  Managed Resources, the `ChatStore` that holds the `Directory`, the
+  projector that folds the client's events into it, and the mapping from
+  `WhatsAppEvent` to Messages.
+- **Pages** (`src/page/chat/`): the area Submodel and its three children,
+  link, list and thread.
+
+Two rules make the illegal states unrepresentable:
+
+- **A JID that reaches a page is well formed.** `ChatJid` is a refined string
+  Schema (`user@server` with a known server). Routes, `Chat.jid` and
+  `MessageKey`-derived values are typed with it; a string from the network
+  becomes a `ChatJid` through `ChatJid.decode` (an `Option`) exactly once, at
+  the boundary.
+- **A state carries only what exists in it.** The session is a tagged union
+  whose `Connected` variant is the only one with a `me`, whose `Pairing`
+  variant is the only one the link page shows a QR code in, and so on. The
+  link page's QR is `Waiting | Showing`, never a `string | undefined` with a
+  separate countdown that may disagree with it. A thread's "older messages"
+  is one union, never `isLoading` next to `hasMore`.
+
+### Dependencies
+
+`uqr` encodes the QR matrix (pure, 80 KB, renders through our own `h.svg`).
+`@effect/sql-pglite` and `@electric-sql/pglite` are the database; the Vite
+config excludes PGlite from dependency pre-bundling because it loads its own
+WASM and data bundle. The browser layers come from `@effect/platform-browser`
+(`BrowserSocket.layerWebSocketConstructor`, `BrowserCrypto.layerSecureRandom`)
+and `effect/http` (`FetchHttpClient.layer`, for the media CDN, which this
+slice does not call).
+
+### Domain types
+
+Every Schema below serialises to JSON (`Option` fields included), so a value
+can sit in a Message, in the `ChatStore` rows and in the devtools.
+
+```ts
+// src/domain/chatJid.ts
+export const ChatJid // Schema.String refined to `user@server`, server one of
+//   s.whatsapp.net | lid | g.us | broadcast | newsletter | bot | hosted | hosted.lid, branded
+export type ChatJid = typeof ChatJid.Type
+export const decode: (raw: string) => Option<ChatJid> // normalises first: strips the device and agent (`Jid.normalizeUser`), maps c.us
+export const userOf: (jid: ChatJid) => string
+export const ChatKind = Schema.Literals([
+  'Person',
+  'Group',
+  'Broadcast',
+  'Newsletter',
+  'Bot',
+])
+export const kindOf: (jid: ChatJid) => ChatKind
+export const isLid: (jid: ChatJid) => boolean
+export const isPhoneNumber: (jid: ChatJid) => boolean // `s.whatsapp.net`
+```
+
+```ts
+// src/domain/chat.ts
+export const Mute = defineTaggedUnion({
+  NotMuted: {},
+  Muted: { maybeUntil: Schema.Option(Schema.Int) },
+}) // seconds; None = forever
+export const isMuted: (mute: Mute, nowSeconds: number) => boolean
+export const LastMessage = Schema.Struct({
+  key: MessageKey,
+  timestamp: Schema.Int,
+  isFromMe: Schema.Boolean,
+  maybeSender: Schema.Option(ChatJid),
+  status: DeliveryStatus,
+  content: MessageContent,
+})
+export const Chat = Schema.Struct({
+  jid: ChatJid,
+  kind: ChatKind,
+  maybeName: Schema.Option(Schema.String), // a group's subject; for a person, what the chunk called it (the Directory prefers the Contact)
+  unreadCount: Schema.Int,
+  isArchived: Schema.Boolean,
+  maybePinnedAt: Schema.Option(Schema.Int), // seconds; Some = pinned
+  mute: Mute,
+  isReadOnly: Schema.Boolean,
+  maybeLastMessage: Schema.Option(LastMessage),
+  lastActivityAt: Schema.Int, // seconds: the chunk's conversationTimestamp, then every newer message
+})
+export const fromHistory: (chat: HistoryChat) => Option<Chat> // None when the id is not a ChatJid or the chat is the status broadcast
+export const fresh: (jid: ChatJid, message: ChatMessage) => Chat // a chat first seen through a message
+export const applyMessage: (
+  chat: Chat,
+  message: ChatMessage,
+  countsAsUnread: boolean,
+) => Chat // newer messages replace the preview and bump lastActivityAt; older ones change nothing
+export const applyStatus: (
+  chat: Chat,
+  key: MessageKey,
+  status: DeliveryStatus,
+) => Chat // the preview's status, when the key matches
+export const applyAction: (chat: Chat, action: AppState.Action) => Option<Chat> // Archive, Pin, Mute, MarkRead, ClearChat (drops the preview), DeleteChat (None); others unchanged
+export const markRead: (chat: Chat) => Chat
+export const byRecency: Order<Chat> // pinned first (newest pin first), then lastActivityAt descending, then jid
+```
+
+```ts
+// src/domain/contact.ts
+export const Contact = Schema.Struct({
+  jid: ChatJid, // the phone-number JID when known, else the LID
+  maybeLid: Schema.Option(ChatJid),
+  maybePhoneNumber: Schema.Option(PhoneNumber),
+  maybeSavedName: Schema.Option(Schema.String), // the name in the phone's address book
+  maybePushName: Schema.Option(Schema.String), // the name the person chose for themselves (`notify`)
+  maybeVerifiedName: Schema.Option(Schema.String), // a business's verified name
+})
+export const displayName: (contact: Contact) => string // saved name, else push name, else verified name, else the formatted phone number, else the JID's user part
+export const fromHistory: (contact: HistoryContact) => Option<Contact>
+export const fromAction: (
+  action: Extract<AppState.Action, { _tag: 'Contact' }>,
+) => Option<Contact> // name (else firstName) is the saved name
+export const withPushName: (contact: Contact, pushName: string) => Contact
+export const merge: (existing: Contact, incoming: Contact) => Contact // every Some of `incoming` wins; Nones keep what existed
+```
+
+```ts
+// src/domain/phoneNumber.ts
+export const PhoneNumber // Schema.String refined to digits only, 5 to 15 of them (E.164 without the plus)
+export const fromJid: (jid: ChatJid) => Option<PhoneNumber> // the user part of a `s.whatsapp.net` JID
+export const format: (phoneNumber: PhoneNumber) => string // `+5491112345678`
+```
+
+```ts
+// src/domain/directory.ts
+export const Directory = Schema.Struct({
+  chats: Schema.Record(Schema.String, Chat), // by ChatJid
+  contacts: Schema.Record(Schema.String, Contact), // by the Contact's jid
+  lidToPn: Schema.Record(Schema.String, ChatJid), // LID jid → phone-number jid
+  maybeMe: Schema.Option(Me),
+})
+export const empty: () => Directory
+export const applyHistoryChunk: (
+  directory: Directory,
+  chunk: HistoryChunk,
+) => Directory
+// chats: fromHistory, merged over existing ones (the phone's unreadCount, archived, pinned, mute win);
+// contacts: fromHistory merged; lidMappings and each chat's lidJid/pnJid into lidToPn;
+// messages: ChatMessage.fromStored, then applyMessage with countsAsUnread false (the phone's unreadCount is authoritative),
+//   a message's pushName becomes the sender's push name, a chat first seen through a message is `fresh`
+export const applyMessages: (
+  directory: Directory,
+  messages: ReadonlyArray<ChatMessage>,
+) => Directory
+// live messages: applyMessage with countsAsUnread = !isFromMe; new chats are `fresh`; push names as above
+export const applyStatus: (
+  directory: Directory,
+  key: MessageKey,
+  status: DeliveryStatus,
+) => Directory
+export const applyActions: (
+  directory: Directory,
+  actions: ReadonlyArray<AppState.Action>,
+) => Directory
+// Archive/Pin/Mute/MarkRead/ClearChat/DeleteChat → Chat.applyAction (a chat the directory lacks is ignored);
+// Contact → Contact.fromAction merged; LidMapping → lidToPn; PushName → maybeMe.name; the rest ignored
+export const markRead: (directory: Directory, jid: ChatJid) => Directory
+export const withMe: (directory: Directory, maybeMe: Option<Me>) => Directory
+export const resolveContact: (
+  directory: Directory,
+  jid: ChatJid,
+) => Option<Contact> // a LID is first mapped through lidToPn; the LID itself is tried after
+export const chatName: (directory: Directory, chat: Chat) => string
+// Group/Broadcast/Newsletter: chat.maybeName, else 'Group' / 'Broadcast' / 'Channel';
+// Person/Bot: Contact.displayName of the resolved contact, else chat.maybeName, else the formatted number, else the user part
+export const senderName: (
+  directory: Directory,
+  jid: ChatJid,
+  maybePushName: Option<string>,
+) => string // a resolved contact's displayName, else the message's own push name, else the number
+export const sortedChats: (directory: Directory) => ReadonlyArray<Chat> // Chat.byRecency
+export const canonicalJid: (directory: Directory, jid: ChatJid) => ChatJid // a LID whose phone number is known is the phone-number chat; anything else is itself
+export const aliasesOf: (
+  directory: Directory,
+  jid: ChatJid,
+) => ReadonlyArray<ChatJid> // the LIDs filed under a phone-number chat
+export const foldDuplicateChats: (directory: Directory) => Directory // every chat filed under a LID whose number is known, folded into the number chat (the projector runs it once at session start)
+```
+
+```ts
+// src/domain/chatMessage.ts
+export const DeliveryStatus = Schema.Literals([
+  'Error',
+  'Pending',
+  'Sent',
+  'Delivered',
+  'Read',
+  'Played',
+])
+export const statusFromCode: (status: number) => DeliveryStatus // WebMessageInfo.Status; unknown codes are 'Pending'
+export const MessageContent = defineTaggedUnion({
+  Text: { text: Schema.String },
+  Image: { maybeCaption: Schema.Option(Schema.String) },
+  Video: { maybeCaption: Schema.Option(Schema.String), isGif: Schema.Boolean },
+  Audio: {
+    isVoiceNote: Schema.Boolean,
+    maybeSeconds: Schema.Option(Schema.Int),
+  },
+  Document: { maybeFileName: Schema.Option(Schema.String) },
+  Sticker: {},
+  Reaction: { emoji: Schema.String, targetKey: MessageKey },
+  Deleted: {}, // a protocolMessage REVOKE
+  System: { stubType: Schema.Int, parameters: Schema.Array(Schema.String) }, // group events, missed calls, e2e notices
+  Unsupported: { kind: Schema.String }, // the proto field name, or 'undecodable'
+})
+export const ChatMessage = Schema.Struct({
+  key: MessageKey,
+  chatJid: ChatJid,
+  timestamp: Schema.Int, // seconds
+  isFromMe: Schema.Boolean,
+  maybeSender: Schema.Option(ChatJid), // the participant in a group, the chat itself for an incoming 1:1 message, None when from me
+  maybePushName: Schema.Option(Schema.String),
+  status: DeliveryStatus,
+  content: MessageContent,
+})
+export const fromStored: (stored: StoredMessage) => Option<ChatMessage> // None when remoteJid is not a ChatJid; decoding goes through Proto.Message.decode and Messages.unwrapMessage
+export const isBubble: (content: MessageContent) => boolean // Reaction and Unsupported protocol traffic are not shown as rows; System is a centred row
+export const previewText: (content: MessageContent) => string // 'Photo', 'Photo · caption', 'Video', 'GIF', 'Voice message', 'Audio', 'Document · name', 'Sticker', 'This message was deleted', the text itself, …
+export const sameKey: (a: MessageKey, b: MessageKey) => boolean
+```
+
+```ts
+// src/domain/thread.ts
+export const OlderMessages = defineTaggedUnion({
+  Unknown: {}, // nothing loaded yet
+  Available: {}, // the last page from the store was full, so the store may hold more
+  Loading: {}, // a page is being read from the store
+  StoreDry: {}, // the store has nothing older and the phone has not been asked yet
+  AskingPhone: { before: Schema.Int }, // the phone was asked for messages before this timestamp
+  Exhausted: {}, // the phone sent nothing older
+  Failed: { reason: Schema.String },
+})
+export const Thread = Schema.Struct({
+  chatJid: ChatJid, // the canonical address
+  aliases: Schema.Array(ChatJid), // the other addresses the chat's messages are stored under (its LIDs)
+  messages: Schema.Array(ChatMessage), // oldest first, unique by key id
+  older: OlderMessages,
+})
+export const PAGE_SIZE = 50
+export const init: (
+  chatJid: ChatJid,
+  aliases?: ReadonlyArray<ChatJid>,
+) => Thread // messages empty, older Unknown
+export const jidsOf: (thread: Thread) => ReadonlyArray<ChatJid> // the chat's address and its aliases
+export const belongs: (thread: Thread, jid: ChatJid) => boolean
+export const maybeOldest: (thread: Thread) => Option<ChatMessage>
+export const canLoadOlder: (thread: Thread) => boolean // Unknown or Available
+export const startLoading: (thread: Thread) => Thread // older = Loading (only from Unknown or Available)
+export const prependPage: (
+  thread: Thread,
+  page: ReadonlyArray<ChatMessage>,
+) => Thread
+export const askPhone: (thread: Thread, before: number) => Thread // older = AskingPhone { before }
+export const fail: (thread: Thread, reason: string) => Thread
+export const appendLive: (
+  thread: Thread,
+  messages: ReadonlyArray<ChatMessage>,
+) => Thread // only this chat's, deduped, kept in timestamp order
+export const applyStatus: (
+  thread: Thread,
+  key: MessageKey,
+  status: DeliveryStatus,
+) => Thread
+export const ThreadRow = defineTaggedUnion({
+  Day: { id, label },
+  Message: { message: ChatMessage },
+})
+export const rows: (
+  thread: Thread,
+  dayLabel: (seconds: number) => string,
+) => ReadonlyArray<ThreadRow> // a Day row before the first message of each local day (messageTime.dayKey); non-bubbles skipped
+```
+
+`prependPage` takes the page as the store lists it (newest first), merges
+it in front of the loaded messages without duplicates, and decides `older`
+from the page and the state it arrived in:
+
+- a full page (`PAGE_SIZE` messages) → `Available`;
+- a short page while `older` was `Loading` → `StoreDry`: the store has
+  nothing older, and the phone has not been asked for this range;
+- a short page while `older` was `AskingPhone` (the re-read after the
+  phone's chunk) → `Available` when the page brought a message the thread
+  did not have, else `Exhausted`.
+
+`StoreDry` is the seventh variant of `OlderMessages`: the thread page turns
+it into a `RequestHistory` Command and `askPhone`.
+
+```ts
+// src/domain/messageTime.ts
+export type Options = Readonly<{ locale?: string; timeZone?: string }> // defaults: the browser's
+export const clock: (seconds: number, options?: Options) => string // '14:05'
+export const listLabel: (
+  seconds: number,
+  nowSeconds: number,
+  options?: Options,
+) => string // today → clock; yesterday → 'Yesterday'; within 6 days → weekday; else a short date
+export const dayLabel: (
+  seconds: number,
+  nowSeconds: number,
+  options?: Options,
+) => string // 'Today', 'Yesterday', weekday within 6 days, else a long date
+export const dayKey: (seconds: number, options?: Options) => string // 'YYYY-MM-DD' in the zone, for grouping
+```
+
+```ts
+// src/domain/chatFilter.ts
+export const ChatFilter = Schema.Literals([
+  'All',
+  'Unread',
+  'Groups',
+  'Archived',
+])
+export const CHAT_FILTERS: ReadonlyArray<ChatFilter>
+export const label: (filter: ChatFilter) => string
+export const matches: (filter: ChatFilter, chat: Chat) => boolean // All: not archived; Unread: not archived and unreadCount > 0; Groups: not archived and kind Group; Archived: archived
+export const matchesQuery: (
+  query: string,
+  name: string,
+  maybePreview: Option<string>,
+) => boolean // trimmed, case-insensitive substring over the name and the preview
+```
+
+```ts
+// src/domain/session.ts (integrator)
+export const Link = defineTaggedUnion({ Unlinked: {}, Linked: { me: Me } })
+export const ConnectionSnapshot = defineTaggedUnion({
+  Connecting: {},
+  Handshaking: {},
+  Pairing: {},
+  Open: { me: Me },
+  Closed: { code: Schema.Int, reason: Schema.String },
+})
+export const fromConnectionState: (state: ConnectionState) => ConnectionSnapshot
+export const SessionState = defineTaggedUnion({
+  Idle: {}, // the database is not ready, so no connection is wanted
+  Connecting: { attempt: Schema.Int }, // the resource is being acquired: dialing and the Noise handshake
+  Pairing: { attempt: Schema.Int }, // acquired; not linked; the server is handing out QR refs
+  Opening: { attempt: Schema.Int }, // acquired; linked; waiting for the login to succeed
+  Connected: { attempt: Schema.Int, me: Me },
+  Reconnecting: {
+    attempt: Schema.Int,
+    code: Schema.Int,
+    reason: Schema.String,
+  }, // closed; a wait runs before the next attempt
+  Expired: { attempt: Schema.Int }, // the QR refs ran out (408 while pairing); the person refreshes
+  Replaced: { attempt: Schema.Int }, // 440: another client took the session; the person reconnects
+  LoggedOut: {}, // 401/403/419: the credentials are being cleared; then Connecting again
+  Failed: { attempt: Schema.Int, reason: Schema.String }, // acquiring failed (no socket, a bad handshake); the person retries
+})
+export const start: (attempt: number) => SessionState // Connecting
+export const next: (state: SessionState) => SessionState // Connecting with attempt + 1 (from any state; Idle → attempt 1)
+export const applyAcquired: (
+  state: SessionState,
+  snapshot: ConnectionSnapshot,
+  link: Link,
+) => SessionState
+export const applyConnection: (
+  state: SessionState,
+  snapshot: ConnectionSnapshot,
+) => SessionState
+// Pairing/Handshaking/Connecting while linked → Opening, unlinked → Pairing; Open → Connected;
+// Closed: 515 → Connecting(attempt + 1); logged-out codes → LoggedOut; 440 → Replaced;
+//   408 while Pairing → Expired; anything else → Reconnecting
+export const applyAcquireFailure: (
+  state: SessionState,
+  reason: string,
+) => SessionState
+export const maybeRequirements: (
+  state: SessionState,
+) => Option<{ attempt: number }> // Some for Connecting, Pairing, Opening, Connected
+export const isAcquired: (state: SessionState) => boolean // Pairing, Opening, Connected
+export const attemptOf: (state: SessionState) => Option<number>
+export const RECONNECT_DELAY: Duration // 3 seconds
+```
+
+### The database and the session
+
+Two Managed Resources in `src/managedResource.ts`, both built through one
+module-level `Layer.MemoMap` (`src/whatsapp/database.ts` exports it), which
+reference-counts what it builds: the database layer is built once and
+survives every reconnection, because the `database` resource holds it.
+
+- **`database`** (`Database` tag, `src/whatsapp/database.ts`): requirements
+  `Option<null>`, always `Some`, so it is acquired at boot and never
+  released. `acquire` builds `PgliteClient.layer({ dataDir: 'idb://robotina' })`
+  (strict durability: PGlite's relaxed mode loses writes on a reload, which
+  for credentials means pairing again) with `AuthStore.layerSql`,
+  `MessageStore.layerSql` and `ChatStore.layerSql` on top, through the memo
+  map in the resource scope, then reads the credentials: the value is
+  `{ auth, messages, chats, link }` where `link` is `Linked { me }` when the
+  credentials are `registered` with a `me`, else `Unlinked`. `DatabaseState`
+  in the root Model: `Starting | Ready { link } | Failed { reason }`.
+  `onAcquired` → `StartedDatabase { link }`, which also moves the session
+  from `Idle` to `Connecting(1)` and tells the chat area
+  (`Chat.informDatabaseReady`), so a thread opened at boot reads its page.
+- **`session`** (`Session` tag, `src/whatsapp/session.ts`): requirements
+  `Option<{ attempt }>` from `SessionState.maybeRequirements`, so a new
+  attempt releases the old connection (the layer scope closes the socket) and
+  dials again. `acquire` builds `WhatsAppClient.layerWebSocket` over the
+  memoised database layer, `BrowserSocket.layerWebSocketConstructor`,
+  `FetchHttpClient.layer` and `BrowserCrypto.layerSecureRandom`, forks the
+  projector in the resource scope, and returns `{ client, snapshot }` with the
+  connection's state at that moment. `onAcquired` →
+  `StartedSession { snapshot }` → `SessionState.applyAcquired`.
+  `onAcquireError` → `FailedStartSession { reason }`.
+
+The root (`src/update.ts`) owns the lifecycle policy:
+
+- `ChangedConnection { snapshot }` → `SessionState.applyConnection`. A
+  `Reconnecting` result also issues `WaitBeforeReconnect { attempt }`
+  (`RECONNECT_DELAY`), whose `CompletedWaitBeforeReconnect` moves to
+  `Connecting(attempt + 1)` if the state is still that `Reconnecting`.
+  A `LoggedOut` result issues `ResetCredentials` (`auth.clear`), whose
+  completion sets `database.link` to `Unlinked` and starts the next attempt.
+  An `Open { me }` snapshot also sets `database.link` to `Linked { me }`.
+- `SucceededPairing { me }` → `database.link = Linked { me }`; the server
+  then closes with 515 and the normal path reconnects.
+- The chat page's `RequestedRefresh` and `RequestedReconnect` OutMessages
+  → `SessionState.next`.
+- `StartedSession`'s snapshot and every `ChangedConnection` are also folded
+  into the chat page when it exists (`Chat.informSession`), so the link page
+  resets its QR state when a new attempt starts and requests the pairing
+  code again once the new connection is pairing.
+
+### Subscriptions
+
+`src/subscription.ts` lifts two sources (`src/whatsapp/events.ts` does the
+mapping):
+
+- **`connection`**, while `SessionState.isAcquired`: `Session.get`, then
+  `client.state.changes` (which emits the current state first) mapped through
+  `ConnectionSnapshot.fromConnectionState` → `ChangedConnection`, merged with
+  `client.events` filtered to `QrCode` → `ReceivedQrCode { qr }` and
+  `PairingSuccess` → `SucceededPairing { me }`. The dependency is the
+  attempt, so a new connection restarts the stream.
+- **The chat page's own** (`Chat.subscriptions`, lifted while `maybeChat` is
+  `Some`): `directory`, while the database is `Ready`: `Database.get`, then
+  `chats.directory.changes` → `ChangedDirectory { directory }`; `events`,
+  while the session is acquired: `client.events` → `ReceivedMessages
+{ messages }` (`MessagesUpsert`, each `ChatMessage.fromStored`),
+  `ChangedMessageStatus { key, status }`, `ReceivedHistoryChunk { chatJids,
+isOnDemand, maybeProgress }`; `clock`, always: `Stream.tick(30 s)` read
+  through `Clock` → `Ticked { nowSeconds }`.
+
+A Command that needs the stores calls `Database.get`; one that needs the
+connection calls `Session.get`. Both fail with `ResourceNotAvailable`
+outside the acquired window and every Command maps that to its own
+`Failed*` Message.
+
+### The chat store and the projector
+
+`src/whatsapp/chatStore.ts`:
+
+```ts
+export class ChatStoreError extends Schema.TaggedError<ChatStoreError>()('ChatStoreError', { reason: Schema.String, cause: Schema.optionalKey(Schema.Defect()) })
+export class ChatStore extends Context.Service<ChatStore, {
+  readonly directory: SubscriptionRef<Directory> // the current snapshot; `.changes` for the UI
+  update(change: (directory: Directory) => Directory): Effect<Directory, ChatStoreError> // one at a time: applies, persists what changed, publishes
+  readonly clear: Effect<void, ChatStoreError>
+}>()('@robotina/web/ChatStore') {
+  static readonly layerMemory: Layer<ChatStore>
+  static readonly layerSql: Layer<ChatStore, ChatStoreError, SqlClient.SqlClient> // creates the tables, loads the directory while building
+}
+```
+
+Tables, dialect-neutral like the package's: `app_chats(jid TEXT PRIMARY KEY,
+data TEXT)`, `app_contacts(jid TEXT PRIMARY KEY, data TEXT)`,
+`app_lid_mappings(lid TEXT PRIMARY KEY, pn TEXT)`, `app_me(id TEXT PRIMARY
+KEY, data TEXT)` with one row. `data` is the record's JSON
+(`Schema.fromJsonString`). `update` persists only what changed: the
+reducers build records with `Record.set`, so an entry whose reference is
+unchanged was untouched, and the rest is upserted or deleted in one
+transaction. A memory layer has the same behaviour without the SQL.
+
+`src/whatsapp/projector.ts` exports `run(client, chats): Effect<void>`,
+which consumes `client.events` until the stream ends and folds each event
+into the store: `HistorySync` → `applyHistoryChunk`; `MessagesUpsert` →
+`applyMessages` (every `fromStored` that decodes); `MessageStatusUpdate` →
+`applyStatus`; `AppStateSync` → `applyActions` over the changes' actions;
+`PairingSuccess` → `withMe`. A store failure is logged and the next event is
+processed. Before the first event it folds the duplicate chats a directory
+kept before their numbers were known (`foldDuplicateChats`) and looks up, in
+the client's `lid-mapping` keys (`${lidUser}_reverse` → the number), the
+number of every chat still filed under a LID, applying what it finds as
+`LidMapping` actions; it looks again after each `HistorySync` and
+`MessagesUpsert`. The session resource forks it in its scope, so it lives
+as long as the connection.
+
+### The chat area (`src/page/chat/page.ts`)
+
+A Submodel the root keeps across visits (`maybeChat`), created on the first
+`Chat*` route:
+
+```ts
+export const Model = Schema.Struct({
+  link: Link.Model,
+  list: List.Model,
+  maybeThread: Schema.Option(Thread.Model), // the open chat's, replaced when the jid changes
+  directory: Directory, // the last snapshot from the store
+  nowSeconds: Schema.Int,
+  maybeSyncProgress: Schema.Option(Schema.Int), // the last initial-sync chunk's percentage, cleared at 100
+})
+export const Message = defineMessageUnion({
+  GotLinkMessage, GotListMessage, GotThreadMessage,
+  ChangedDirectory: { directory }, ReceivedMessages: { messages }, ChangedMessageStatus: { key, status },
+  ReceivedHistoryChunk: { chatJids, isOnDemand, maybeProgress }, Ticked: { nowSeconds }, CompletedMarkChatRead: { jid }, FailedMarkChatRead: { jid, reason },
+})
+export const OutMessage = defineTaggedUnion({ RequestedRefresh: {}, RequestedReconnect: {} })
+export const init: () => Model
+export const update: (model, message) => Update.ReturnWithOutMessage<Model, Message, OutMessage, DatabaseService | SessionService>
+export const receiveQrCode: (model: Model, qr: string) => Update.Return<…> // → Link.receiveQrCode; a parent never builds a child's Message
+export const enterRoute: (model: Model, route: ChatRoute, isDatabaseReady: boolean) => Update.Return<…> // opens the thread for ChatThread { jid } under Directory.canonicalJid with its aliases (Thread.boot when the database is ready, Thread.init otherwise), marks it read (MarkChatRead → ChatStore.update(Directory.markRead)), closes it for Chat
+export const informDatabaseReady: (model: Model) => Update.Return<…> // a thread opened before the database was ready reads its first page (Thread.ensureLoaded) and is marked read in the store
+export const informSession: (model: Model, session: SessionState) => Update.Return<…> // Connecting → Link.informConnecting; Pairing → Link.informPairing
+export const subscriptions // directory, events, clock (above)
+export type ViewInputs = Readonly<{ route: ChatRoute; database: DatabaseState; session: SessionState }>
+export const view: Submodel.View<Model, Message, ViewInputs>
+```
+
+`ChatRoute` is `AppRoute.subset(['Chat', 'ChatThread'])`. The view:
+
+- `database` `Starting`: a centred `Spinner` with "Opening your chats…";
+  `Failed`: an `Alert` with the reason.
+- `database.link` `Unlinked` (and the session not `Connected`): the link
+  page, centred.
+- `Linked`: a two-pane layout filling the main area (`h-full`): the list
+  column (`w-full md:w-80 lg:w-96`, a right border) and the thread beside
+  it. On `Chat` the thread pane shows an `Empty` ("Select a chat to start
+  reading"); below `md` only one pane shows, the list on `Chat` and the
+  thread on `ChatThread`. A thin status line above the list says
+  "Connecting…", "Reconnecting…", "Open elsewhere. Reconnect?" (a button →
+  `RequestedReconnect`), or nothing while `Connected`. While
+  `maybeSyncProgress` is `Some`, the list shows "Syncing your chats" with a
+  `Progress` bar.
+
+### The link page (`src/page/chat/link/page.ts`)
+
+```ts
+export const QrDisplay = defineTaggedUnion({
+  Waiting: {}, // no code for this connection yet
+  Showing: {
+    data: Schema.String,
+    index: Schema.Int,
+    secondsRemaining: Schema.Int,
+    lifetimeSeconds: Schema.Int,
+  },
+})
+export const PairingCode = defineTaggedUnion({
+  Idle: {},
+  Requesting: { phoneNumber: Schema.String },
+  Issued: { phoneNumber: Schema.String, code: Schema.String },
+  Renewing: { phoneNumber: Schema.String }, // a refresh is under way; the code is requested again once the connection pairs
+  Failed: { phoneNumber: Schema.String, reason: Schema.String },
+})
+export const Model = Schema.Struct({
+  qr: QrDisplay,
+  phoneNumber: Field(Schema.String),
+  pairingCode: PairingCode,
+  copyStatus: CopyStatus,
+  isPhonePanelOpen: Schema.Boolean,
+})
+export const Message = defineMessageUnion({
+  Ticked: {},
+  ClickedRefresh: {},
+  UpdatedPhoneNumber: { value },
+  ClickedGetCode: {},
+  SucceededRequestPairingCode: { phoneNumber, code },
+  FailedRequestPairingCode: { phoneNumber, reason },
+  ClickedCopyCode: {},
+  SucceededCopyPairingCode: {},
+  FailedCopyPairingCode: {},
+  ToggledPhonePanel: { isOpen },
+})
+export const OutMessage = defineTaggedUnion({ RequestedRefresh: {} })
+export const update: (
+  model,
+  message,
+) => Update.ReturnWithOutMessage<Model, Message, OutMessage, SessionService>
+export const receiveQrCode: (
+  model: Model,
+  qr: string,
+) => Update.Return<Model, Message, SessionService> // the root hands every code over
+export const informConnecting: (
+  model: Model,
+) => Update.Return<Model, Message, SessionService> // qr → Waiting; Requesting/Issued/Failed → Renewing (the number is kept)
+export const informPairing: (
+  model: Model,
+) => Update.Return<Model, Message, SessionService> // Renewing → Requesting with the RequestPairingCode Command
+export const subscriptions // countdown: Stream.tick(1 s) → Ticked, only while qr is Showing
+export type ViewInputs = Readonly<{ session: SessionState }>
+export const view: Submodel.View<Model, Message, ViewInputs>
+```
+
+Behaviour:
+
+- The first QR of a connection lives `QR_LIFETIME_FIRST_SECONDS` (60, the
+  package's `qrTimeout`), the later ones `QR_LIFETIME_NEXT_SECONDS` (20).
+  `receiveQrCode` sets `Showing` with the next index and the matching
+  lifetime; `Ticked` counts down and stops at 0 (the next code is on its
+  way; the bar shows empty and the caption "Getting a new code…").
+- `ClickedRefresh` emits `RequestedRefresh`; the root starts a new attempt
+  and calls `informConnecting`, so the QR shows `Waiting` with a `Spinner`
+  until the new connection's first code.
+- `ClickedGetCode` validates the number (digits only, 7 to 15, after
+  stripping `+`, spaces, dashes and parentheses) and issues
+  `RequestPairingCode { phoneNumber }` (`Session.get` →
+  `client.requestPairingCode`), which the server only answers while the
+  connection is pairing; outside that window the Command fails and the
+  state is `Failed` with "Not ready to pair yet. Refresh and try again."
+- The view is one `Empty` centred in the pane (`Empty.media` holds the QR as
+  an `h.svg` of `uqr`'s matrix, `role="img"`, labelled; `Empty.title` "Link
+  Robotina to your WhatsApp"; `Empty.description` the three steps in one
+  sentence), then a `Progress` bar ("The code refreshes in · 42s") and a
+  `Refresh` button (`Icon.refreshCw`), then a `Disclosure` "Link with phone
+  number instead" holding the `InputGroup` (type `tel`, a `+` addon), a
+  `Get code` button, and the issued code as eight `Kbd` boxes with a dash in
+  the middle and a `Copy` button. `Expired`, `Failed`, `Replaced` and
+  `Reconnecting` sessions replace the QR with an explanation and the one
+  button that applies (`Refresh`, `Try again`, `Reconnect`).
+
+### The chat list (`src/page/chat/list/page.ts`)
+
+```ts
+export const Model = Schema.Struct({ query: Schema.String, filter: ChatFilter })
+export const Message = defineMessageUnion({
+  UpdatedQuery: { value },
+  ClickedClearQuery: {},
+  SelectedFilter: { filter: ChatFilter },
+  CompletedFocusSearch: {},
+})
+export const update: (model, message) => Update.Return<Model, Message>
+export const focusSearch: (model: Model) => Update.Return<Model, Message> // the FocusSearch Command (Dom.focus)
+export type ViewInputs = Readonly<{
+  directory: Directory
+  maybeSelectedJid: Option<ChatJid>
+  nowSeconds: number
+  maybeSyncProgress: Option<number>
+}>
+export const view: Submodel.View<Model, Message, ViewInputs>
+```
+
+The column: a header ("Chats"), the search `InputGroup` (a `search` icon,
+a clear button while the query is not empty), the filter chips (a
+`Toggle.group` of `Toggle`s, outline, size `sm`, `aria-pressed` on the
+active one), the sync progress when some, and the rows as an `Item.group`
+inside a scrolling region (`VirtualList.className` for the look, plain
+scrolling for now: a row per chat, keyed by jid). A row is an `h.a` to
+`chatThreadRouter({ jid })` styled with `Item.className({ size: 'sm', isLink:
+true })`, `aria-current="page"` and `data-selected` when it is the open
+chat: the `Avatar` (initials of the name; `Icon.users` for a group), the
+name (bold while unread), the preview (`You: ` prefix when from me, the
+status ticks before it for a sent message, `previewText`), the time
+(`listLabel`) and a `Badge` with the unread count (secondary while muted),
+`Icon.bellOff` while muted, `Icon.pin` while pinned. Chats are
+`Directory.sortedChats` filtered by `ChatFilter.matches` and
+`matchesQuery` over `Directory.chatName` and the preview; an empty result
+says "No chats match" or, with an empty directory, "Your chats will appear
+here once the phone has sent them".
+
+### The thread (`src/page/chat/thread/page.ts`)
+
+```ts
+export const SendState = defineTaggedUnion({
+  Idle: {},
+  Sending: {},
+  Failed: { reason: Schema.String },
+})
+export const Model = Schema.Struct({
+  thread: Thread,
+  list: VirtualList.Model,
+  draft: Schema.String,
+  send: SendState,
+})
+export const Message = defineMessageUnion({
+  GotListMessage: { message: VirtualList.Message },
+  CompletedLoadMessages: {
+    chatJid,
+    maybeBefore: Schema.Option(Schema.Int),
+    messages: Schema.Array(ChatMessage),
+  },
+  FailedLoadMessages: { chatJid, reason },
+  CompletedRequestHistory: { chatJid, before: Schema.Int },
+  FailedRequestHistory: { chatJid, reason },
+  ClickedRetryOlder: {},
+  UpdatedDraft: { value },
+  PressedComposerEnter: {},
+  ClickedSend: {},
+  SucceededSendText: { message: ChatMessage },
+  FailedSendText: { reason },
+})
+export const init: (chatJid: ChatJid, aliases?: ReadonlyArray<ChatJid>) => Model
+export const boot: (chatJid: ChatJid, aliases?: ReadonlyArray<ChatJid>) => Update.Return<Model, Message, Requirements> // init + LoadMessages for the first page
+export const ensureLoaded: (model: Model) => Update.Return<…> // the first page for a thread still Unknown; nothing otherwise
+export const update: (
+  model,
+  message,
+) => Update.Return<Model, Message, DatabaseService | SessionService>
+// The chat area hands the client's events over through these, never by building a thread Message:
+export const receiveMessages: (model, messages: ReadonlyArray<ChatMessage>) => Update.Return<…>
+export const applyStatus: (model, key: MessageKey, status: DeliveryStatus) => Update.Return<…>
+export const receiveHistoryChunk: (model, chatJids: ReadonlyArray<ChatJid>, isOnDemand: boolean) => Update.Return<…>
+export type ViewInputs = Readonly<{
+  chat: Chat
+  directory: Directory
+  session: SessionState
+  nowSeconds: number
+}>
+export const view: Submodel.View<Model, Message, ViewInputs>
+```
+
+Behaviour:
+
+- `LoadMessages { chatJid, chatJids, maybeBefore }`: `Database.get` →
+  `messages.list(jid, { limit: PAGE_SIZE, before })` for every address in
+  `Thread.jidsOf` (the chat and its LIDs), merged newest first and cut to
+  one page → every `fromStored` → `CompletedLoadMessages`. `RequestHistory`
+  names the chat by the oldest message's own `remoteJid`. The first page scrolls the list to
+  the end (`initialScroll: End`, `followEnd` so a live message keeps the view
+  at the bottom when it already was).
+- Scrolling up: the page watches the `VirtualList.Message.ObservedContainerScroll`
+  it folds; when `scrollTop < LOAD_OLDER_THRESHOLD_PX` (120) and
+  `Thread.canLoadOlder`, it issues `LoadMessages` with `before` the oldest
+  loaded timestamp and marks the thread `Loading`. A full page → `Available`.
+  A short page → `RequestHistory { chatJid, oldestMessage }`
+  (`Session.get` → `client.requestHistory({ chatJid, oldestMessage, count:
+PAGE_SIZE })`) and `AskingPhone`, with `WaitForHistoryAnswer` (30 s)
+  running beside it. When an on-demand `ReceivedHistoryChunk` names this
+  chat, `LoadMessages` runs again with the same `before`; a page that
+  brings nothing new → `Exhausted`. A failed request, or a wait that ends
+  before the phone answers → `Failed` with a `Try again` link in the top
+  row. A request refused because the connection is down leaves the thread
+  `StoreDry`; the area's `informSession(Connected)` → `informConnected`
+  asks again. After a prepend, `VirtualList.informItemsChanged`
+  keeps the row that was in view where it is.
+- `receiveMessages` appends the chat's messages (`appendLive`);
+  `applyStatus` updates the ticks.
+- The composer: a `Textarea` (one row, grows to four) and a send `Button`
+  (`Icon.send`); Enter sends, Shift+Enter breaks the line. `SendText` →
+  `client.sendText(chatJid, text)` → `SucceededSendText { message }`
+  (`fromStored` of the returned message, appended) or `FailedSendText`.
+  While `session` is not `Connected` the composer is disabled with the
+  reason as its description.
+- The view: a header (the back link to `chatRouter()` below `md`, the
+  `Avatar`, the name from `Directory.chatName`, a second line with the
+  formatted number for a person, "Group" for a group), the `VirtualList` of
+  `Thread.rows` (`Day` rows centred, `Message` rows as bubbles: mine on the
+  right in `bg-primary`, theirs on the left in `bg-muted`, the sender's
+  `senderName` above a group message, the clock and the status ticks for
+  mine; media as an icon and `previewText`; `System` rows centred and
+  muted), a top row that says "Loading…", "Asking your phone for older
+  messages…" or the failure, and the composer.
+
+### Names
+
+The phone decides what a person is called: the address book name reaches
+the browser as a `Contact` action in the app state and as `name` on a
+history contact, and `Contact.displayName` prefers it. A person who is not
+in the address book is shown by the name they chose for themselves (the
+push name, `notify` in history and `pushName` on a message), then by a
+verified business name, then by the number. LID chats are resolved to the
+phone-number contact through `Directory.lidToPn`, fed by the history's
+mappings and the app state's `LidMapping` and `Contact` actions.
+
 ## The model cache
 
 The app itself needs a network (it talks to WhatsApp), so there is no
@@ -323,3 +1133,21 @@ task, one dev server port per task.
   changes.
 - The settings area has one section. Profile, notifications and the agent's
   tools come later and slot into the section nav.
+- A person the phone addresses by LID before their number is known is a
+  chat of their own until a mapping arrives; the chats then fold into the
+  phone-number chat and the thread reads both addresses. Messages the LID
+  chat received before the fold stay under the LID in the store and are
+  read through the alias.
+- Opening a chat zeroes its unread count in this browser only; no read
+  receipt reaches the phone or the sender yet (`client.readMessages` and the
+  `MarkRead` app-state change are the next step).
+- Media is shown as its kind and caption; nothing is downloaded, since the
+  CDN's CORS policy needs a proxy of our own.
+- Polls, locations, contact cards and other message types the package's
+  proto does not decode show as "Unsupported message"; the protocol traffic
+  it decodes but the app does not interpret (edits, key shares) is hidden.
+- The phone sends the history once, right after linking. A chat the
+  directory missed then only comes back by unlinking and linking again;
+  rebuilding the list from the stored messages is a later step.
+- PGlite runs in the page, so opening the app in two tabs opens the database
+  twice; the second tab takes the WhatsApp connection over (`Replaced`).

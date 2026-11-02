@@ -1,0 +1,769 @@
+import { Effect, Option, Record, Schema, Stream } from 'effect'
+import { Command as FoldkitCommand } from 'foldkit'
+import * as Mount from 'foldkit/mount'
+import {
+  Command,
+  Mount as SceneMount,
+  all,
+  click,
+  expect,
+  expectAll,
+  expectHandled,
+  expectIgnored,
+  given,
+  keydown,
+  role,
+  scene,
+  selector,
+  text,
+  type as typeInto,
+  withViewInputs,
+} from 'foldkit/scene'
+import { modifyFields } from 'foldkit/struct'
+import { describe, test } from 'vitest'
+
+import { VirtualList } from '@robotina/ui'
+
+import { type Chat, Mute } from '../../../domain/chat'
+import { decode } from '../../../domain/chatJid'
+import type { ChatJid, ChatKind } from '../../../domain/chatJid'
+import { type ChatMessage, MessageContent } from '../../../domain/chatMessage'
+import type { DeliveryStatus } from '../../../domain/chatMessage'
+import type { Contact } from '../../../domain/contact'
+import * as Directory from '../../../domain/directory'
+import { clock } from '../../../domain/messageTime'
+import * as PhoneNumber from '../../../domain/phoneNumber'
+import { SessionState } from '../../../domain/session'
+import { OlderMessages } from '../../../domain/thread'
+import {
+  LoadMessages,
+  Message,
+  type Model,
+  RequestHistory,
+  SendText,
+  WaitForHistoryAnswer,
+  init,
+  update,
+  view,
+} from './page'
+
+const decodeJid = (raw: string): ChatJid => Option.getOrThrow(decode(raw))
+
+const ANA = decodeJid('5491112345678@s.whatsapp.net')
+const ANA_LID = decodeJid('1234567890@lid')
+const GROUP = decodeJid('1234-5678@g.us')
+const PRIYA = decodeJid('5491100000001@s.whatsapp.net')
+const BEN = decodeJid('5491100000002@s.whatsapp.net')
+const STRANGER = decodeJid('5491100000003@s.whatsapp.net')
+
+const BASE_SECONDS = Date.UTC(2024, 0, 15, 12, 7, 0) / 1000
+
+const MINUTE = 60
+
+const contactOf = (
+  jid: ChatJid,
+  maybeSavedName: Option.Option<string>,
+): Contact => ({
+  jid,
+  maybeLid: Option.none(),
+  maybePhoneNumber: PhoneNumber.fromJid(jid),
+  maybeSavedName,
+  maybePushName: Option.none(),
+  maybeVerifiedName: Option.none(),
+})
+
+const chatOf = (
+  jid: ChatJid,
+  kind: ChatKind,
+  maybeName: Option.Option<string> = Option.none(),
+): Chat => ({
+  jid,
+  kind,
+  maybeName,
+  unreadCount: 0,
+  isArchived: false,
+  maybePinnedAt: Option.none(),
+  mute: Mute.NotMuted(),
+  isReadOnly: false,
+  maybeLastMessage: Option.none(),
+  lastActivityAt: BASE_SECONDS,
+})
+
+const ana = chatOf(ANA, 'Person')
+
+const design = chatOf(GROUP, 'Group', Option.some('Design review'))
+
+const directory = (
+  chats: ReadonlyArray<Chat>,
+  contacts: ReadonlyArray<Contact>,
+  lidToPn: Readonly<Record<string, ChatJid>> = {},
+): Directory.Directory => ({
+  ...Directory.empty(),
+  chats: Record.fromIterableWith(chats, chat => [chat.jid, chat]),
+  contacts: Record.fromIterableWith(contacts, contact => [
+    contact.jid,
+    contact,
+  ]),
+  lidToPn,
+})
+
+const knownDirectory = directory(
+  [ana, design],
+  [
+    contactOf(ANA, Option.some('Ana Souza')),
+    contactOf(PRIYA, Option.some('Priya')),
+  ],
+)
+
+const CONNECTED = SessionState.Connected({
+  attempt: 1,
+  me: { id: '5491100000000@s.whatsapp.net' },
+})
+
+const sceneView = withViewInputs(view, {
+  chat: ana,
+  directory: knownDirectory,
+  session: CONNECTED,
+  nowSeconds: BASE_SECONDS,
+})
+
+const theirsIn = (
+  chatJid: ChatJid,
+  id: string,
+  offsetSeconds: number,
+  overrides: Partial<ChatMessage> = {},
+): ChatMessage => ({
+  key: { remoteJid: chatJid, fromMe: false, id },
+  chatJid,
+  timestamp: BASE_SECONDS + offsetSeconds,
+  isFromMe: false,
+  maybeSender: Option.some(chatJid),
+  maybePushName: Option.none(),
+  status: 'Delivered',
+  content: MessageContent.Text({ text: id }),
+  ...overrides,
+})
+
+const theirs = (
+  id: string,
+  offsetSeconds: number,
+  overrides: Partial<ChatMessage> = {},
+): ChatMessage => theirsIn(ANA, id, offsetSeconds, overrides)
+
+const mine = (
+  id: string,
+  offsetSeconds: number,
+  status: DeliveryStatus = 'Sent',
+  overrides: Partial<ChatMessage> = {},
+): ChatMessage =>
+  theirs(id, offsetSeconds, {
+    key: { remoteJid: ANA, fromMe: true, id },
+    isFromMe: true,
+    maybeSender: Option.none(),
+    status,
+    ...overrides,
+  })
+
+const textOf = (value: string): MessageContent =>
+  MessageContent.Text({ text: value })
+
+const withThread = (
+  chatJid: ChatJid,
+  messages: ReadonlyArray<ChatMessage>,
+  older: OlderMessages,
+): Model =>
+  modifyFields(init(chatJid), {
+    thread: () => ({ chatJid, aliases: [], messages, older }),
+  })
+
+const open = (
+  messages: ReadonlyArray<ChatMessage>,
+  older: OlderMessages = OlderMessages.Available(),
+): Model => withThread(ANA, messages, older)
+
+const LIST_ID = `chat-thread-${ANA}`
+
+const ObserveVirtualList = Mount.defineStream('ObserveVirtualList', {
+  args: { id: Schema.String },
+  messages: [VirtualList.Message.ResizedContainer],
+  execute: () => Stream.never,
+})
+
+const scrolled = VirtualList.Message.CompletedApplyScroll({
+  version: 0,
+  outcome: { _tag: 'Skipped' },
+})
+
+const ApplyScroll = FoldkitCommand.define('ApplyScroll', {
+  args: { id: Schema.String },
+  messages: [VirtualList.Message.CompletedApplyScroll],
+  execute: () => Effect.succeed(scrolled),
+})
+
+const measured = (id: string = LIST_ID) =>
+  SceneMount.resolve(
+    ObserveVirtualList({ id }),
+    VirtualList.Message.ResizedContainer({
+      containerWidth: 640,
+      containerHeight: 20_000,
+    }),
+  )
+
+const scrolledOnce = Command.resolve(ApplyScroll, scrolled)
+
+const scrolledTwice = Command.resolveAll(
+  [ApplyScroll, scrolled],
+  [ApplyScroll, scrolled],
+)
+
+const composer = role('textbox', { name: 'Message' })
+const send = role('button', { name: 'Send' })
+
+describe('the header', () => {
+  test('names the chat after its contact and shows its number', () => {
+    scene(
+      { update, view: sceneView() },
+      given(open([theirs('Hello there', 0)])),
+      measured(),
+      scrolledOnce,
+      expect(role('heading', { name: 'Ana Souza' })).toExist(),
+      expect(text('+5491112345678')).toExist(),
+      expect(role('img', { name: 'Ana Souza' })).toExist(),
+      expect(text('AS')).toExist(),
+    )
+  })
+
+  test('links back to the list', () => {
+    scene(
+      { update, view: sceneView() },
+      given(open([theirs('Hello there', 0)])),
+      measured(),
+      scrolledOnce,
+      expect(role('link', { name: 'Back to chats' })).toHaveAttr(
+        'href',
+        '/chat',
+      ),
+    )
+  })
+
+  test('finds the number of a chat that is a LID through the directory', () => {
+    const lidChat = chatOf(ANA_LID, 'Person')
+
+    scene(
+      {
+        update,
+        view: sceneView({
+          chat: lidChat,
+          directory: directory(
+            [lidChat],
+            [contactOf(ANA, Option.some('Ana Souza'))],
+            { [ANA_LID]: ANA },
+          ),
+        }),
+      },
+      given(withThread(ANA_LID, [], OlderMessages.Exhausted())),
+      expect(role('heading', { name: 'Ana Souza' })).toExist(),
+      expect(text('+5491112345678')).toExist(),
+    )
+  })
+
+  test('shows the number once when it is also the name', () => {
+    scene(
+      {
+        update,
+        view: sceneView({ directory: directory([ana], []) }),
+      },
+      given(open([], OlderMessages.Exhausted())),
+      expect(role('heading', { name: '+5491112345678' })).toExist(),
+      expect(selector('header p')).not.toExist(),
+    )
+  })
+
+  test('says Group under the name of a group', () => {
+    scene(
+      { update, view: sceneView({ chat: design }) },
+      given(withThread(GROUP, [], OlderMessages.Exhausted())),
+      expect(role('heading', { name: 'Design review' })).toExist(),
+      expect(text('Group')).toExist(),
+      expect(text('+5491112345678')).not.toExist(),
+    )
+  })
+
+  test('uses an icon instead of initials for a group', () => {
+    scene(
+      { update, view: sceneView({ chat: design }) },
+      given(withThread(GROUP, [], OlderMessages.Exhausted())),
+      expect(role('img', { name: 'Design review' })).toExist(),
+      expect(text('DR')).not.toExist(),
+    )
+  })
+})
+
+describe('the messages', () => {
+  const conversation = open([
+    theirs('Hello there', 0),
+    mine('Hi, how are you?', 2 * MINUTE, 'Read'),
+    theirs('Fine, thanks', 4 * MINUTE),
+  ])
+
+  test('are bubbles under the day they were sent', () => {
+    scene(
+      { update, view: sceneView() },
+      given(conversation),
+      measured(),
+      scrolledOnce,
+      expect(text('Today')).toExist(),
+      expect(text('Hello there')).toExist(),
+      expect(text('Hi, how are you?')).toExist(),
+      expect(text('Fine, thanks')).toExist(),
+      expect(text(clock(BASE_SECONDS))).toExist(),
+      expect(text(clock(BASE_SECONDS + 2 * MINUTE))).toExist(),
+      expect(text(clock(BASE_SECONDS + 4 * MINUTE))).toExist(),
+    )
+  })
+
+  test('are labelled for the list with the name of the chat', () => {
+    scene(
+      { update, view: sceneView() },
+      given(conversation),
+      measured(),
+      scrolledOnce,
+      expect(role('list', { name: 'Messages with Ana Souza' })).toExist(),
+    )
+  })
+
+  test('mine carry their delivery status and are announced as yours', () => {
+    scene(
+      { update, view: sceneView() },
+      given(conversation),
+      measured(),
+      scrolledOnce,
+      expect(text('Delivery status: Read')).toExist(),
+      expect(text('You')).toExist(),
+    )
+  })
+
+  test('theirs carry no delivery status', () => {
+    scene(
+      { update, view: sceneView() },
+      given(open([theirs('Hello there', 0), theirs('Fine, thanks', 60)])),
+      measured(),
+      scrolledOnce,
+      expect(text(/Delivery status/)).not.toExist(),
+      expect(text('You')).not.toExist(),
+    )
+  })
+
+  test('tell every delivery status apart', () => {
+    scene(
+      { update, view: sceneView() },
+      given(
+        open([
+          mine('a', 0, 'Pending'),
+          mine('b', 2 * MINUTE, 'Sent'),
+          mine('c', 4 * MINUTE, 'Delivered'),
+          mine('d', 6 * MINUTE, 'Read'),
+          mine('e', 8 * MINUTE, 'Played'),
+          mine('f', 10 * MINUTE, 'Error'),
+        ]),
+      ),
+      measured(),
+      scrolledOnce,
+      expect(text('Delivery status: Sending')).toExist(),
+      expect(text('Delivery status: Sent')).toExist(),
+      expect(text('Delivery status: Delivered')).toExist(),
+      expect(text('Delivery status: Read')).toExist(),
+      expect(text('Delivery status: Played')).toExist(),
+      expect(text('Delivery status: Failed')).toExist(),
+    )
+  })
+
+  test('start a new day with a separator', () => {
+    const DAYS = 2 * 86_400
+
+    scene(
+      { update, view: sceneView({ nowSeconds: BASE_SECONDS + DAYS }) },
+      given(open([theirs('Old news', 0), theirs('Fresh news', DAYS)])),
+      measured(),
+      scrolledOnce,
+      expect(text('Today')).toExist(),
+      expectAll(all.role('separator')).toHaveCount(0),
+      expect(text('Old news')).toExist(),
+      expect(text('Fresh news')).toExist(),
+    )
+  })
+
+  test('show the name of the sender above theirs in a group, and only there', () => {
+    const inGroup = (
+      id: string,
+      sender: ChatJid,
+      offsetSeconds: number,
+      maybePushName: Option.Option<string> = Option.none(),
+    ) =>
+      theirsIn(GROUP, id, offsetSeconds, {
+        maybeSender: Option.some(sender),
+        maybePushName,
+      })
+
+    scene(
+      { update, view: sceneView({ chat: design }) },
+      given(
+        withThread(
+          GROUP,
+          [
+            inGroup('Anyone for lunch?', PRIYA, 0),
+            inGroup('Me', BEN, 2 * MINUTE, Option.some('Ben')),
+            inGroup('Count me in', STRANGER, 4 * MINUTE),
+          ],
+          OlderMessages.Available(),
+        ),
+      ),
+      measured(`chat-thread-${GROUP}`),
+      scrolledOnce,
+      expect(text('Priya')).toExist(),
+      expect(text('Ben')).toExist(),
+      expect(text('+5491100000003')).toExist(),
+      expectAll(all.selector('p.text-brand')).toHaveCount(3),
+    )
+  })
+
+  test('do not name the sender in a one-to-one chat', () => {
+    scene(
+      { update, view: sceneView() },
+      given(conversation),
+      measured(),
+      scrolledOnce,
+      expect(selector('p.text-brand')).not.toExist(),
+    )
+  })
+
+  test('show media as a line of text, and dim what is gone or unsupported', () => {
+    scene(
+      { update, view: sceneView() },
+      given(
+        open([
+          theirs('a', 0, {
+            content: MessageContent.Image({
+              maybeCaption: Option.some('The venue'),
+            }),
+          }),
+          theirs('b', 2 * MINUTE, {
+            content: MessageContent.Audio({
+              isVoiceNote: true,
+              maybeSeconds: Option.some(12),
+            }),
+          }),
+          theirs('c', 4 * MINUTE, {
+            content: MessageContent.Document({
+              maybeFileName: Option.some('plan.pdf'),
+            }),
+          }),
+          theirs('d', 6 * MINUTE, { content: MessageContent.Sticker() }),
+          theirs('e', 8 * MINUTE, {
+            content: MessageContent.Video({
+              maybeCaption: Option.none(),
+              isGif: true,
+            }),
+          }),
+          theirs('f', 10 * MINUTE, { content: MessageContent.Deleted() }),
+          theirs('g', 12 * MINUTE, {
+            content: MessageContent.Unsupported({ kind: 'poll' }),
+          }),
+        ]),
+      ),
+      measured(),
+      scrolledOnce,
+      expect(text('Photo · The venue')).toExist(),
+      expect(text('Voice message')).toExist(),
+      expect(text('Document · plan.pdf')).toExist(),
+      expect(text('Sticker')).toExist(),
+      expect(text('GIF')).toExist(),
+      expect(text('This message was deleted')).toHaveClass('italic'),
+      expect(text('Unsupported message')).toHaveClass('italic'),
+    )
+  })
+
+  test('show a system message as a note and leave reactions out', () => {
+    scene(
+      { update, view: sceneView() },
+      given(
+        open([
+          theirs('a', 0),
+          theirs('b', 2 * MINUTE, {
+            content: MessageContent.System({ stubType: 1, parameters: [] }),
+          }),
+          theirs('c', 4 * MINUTE, {
+            content: MessageContent.Reaction({
+              emoji: '👍',
+              targetKey: { remoteJid: ANA, fromMe: false, id: 'a' },
+            }),
+          }),
+        ]),
+      ),
+      measured(),
+      scrolledOnce,
+      expect(text('System message')).toExist(),
+      expect(text('Reacted 👍')).not.toExist(),
+    )
+  })
+
+  test('keep the line breaks a message was written with', () => {
+    scene(
+      { update, view: sceneView() },
+      given(open([theirs('a', 0, { content: textOf('Line one\nLine two') })])),
+      measured(),
+      scrolledOnce,
+      expect(text('Line one\nLine two')).toHaveClass('whitespace-pre-wrap'),
+    )
+  })
+})
+
+describe('older messages', () => {
+  const messages = [theirs('Hello there', 0), theirs('Fine, thanks', 60)]
+
+  test('say nothing while more are available or nothing is known', () => {
+    scene(
+      { update, view: sceneView() },
+      given(open(messages, OlderMessages.Available())),
+      measured(),
+      scrolledOnce,
+      expect(text('Loading older messages…')).not.toExist(),
+      expect(text('This is the beginning of the conversation')).not.toExist(),
+      expect(role('button', { name: 'Try again' })).not.toExist(),
+    )
+  })
+
+  test('show a spinner while a page is read from the store', () => {
+    scene(
+      { update, view: sceneView() },
+      given(open(messages, OlderMessages.Loading())),
+      measured(),
+      scrolledOnce,
+      expect(text('Loading older messages…')).toExist(),
+      expect(role('status', { name: 'Loading older messages…' })).toExist(),
+    )
+  })
+
+  test('say the phone is being asked', () => {
+    scene(
+      { update, view: sceneView() },
+      given(
+        open(messages, OlderMessages.AskingPhone({ before: BASE_SECONDS })),
+      ),
+      measured(),
+      scrolledOnce,
+      expect(text('Asking your phone for older messages…')).toExist(),
+    )
+  })
+
+  test('mark the beginning of the conversation once there are no more', () => {
+    scene(
+      { update, view: sceneView() },
+      given(open(messages, OlderMessages.Exhausted())),
+      measured(),
+      scrolledOnce,
+      expect(text('This is the beginning of the conversation')).toExist(),
+    )
+  })
+
+  test('show why reading failed, and Try again reads the page once more', () => {
+    scene(
+      { update, view: sceneView() },
+      given(open(messages, OlderMessages.Failed({ reason: 'Not connected' }))),
+      measured(),
+      scrolledOnce,
+      expect(text('Not connected')).toExist(),
+      click(role('button', { name: 'Try again' })),
+      Command.expectHas(
+        LoadMessages({
+          chatJid: ANA,
+          chatJids: [ANA],
+          maybeBefore: Option.some(BASE_SECONDS),
+        }),
+      ),
+      expect(text('Not connected')).not.toExist(),
+      expect(text('Loading older messages…')).toExist(),
+      Command.resolve(
+        LoadMessages,
+        Message.CompletedLoadMessages({
+          chatJid: ANA,
+          maybeBefore: Option.some(BASE_SECONDS),
+          messages: [],
+        }),
+      ),
+      Command.resolve(
+        RequestHistory,
+        Message.CompletedRequestHistory({
+          chatJid: ANA,
+          before: BASE_SECONDS,
+        }),
+      ),
+      expect(text('Asking your phone for older messages…')).toExist(),
+      Command.resolve(
+        WaitForHistoryAnswer,
+        Message.CompletedWaitForHistoryAnswer({ chatJid: ANA, before: -1 }),
+      ),
+    )
+  })
+})
+
+describe('a thread without messages', () => {
+  test('invites you to say hello once the store and the phone have nothing', () => {
+    scene(
+      { update, view: sceneView() },
+      given(open([], OlderMessages.Exhausted())),
+      expect(text('No messages yet. Say hello.')).toExist(),
+      expect(role('list')).not.toExist(),
+    )
+  })
+
+  test('shows a spinner while the first page is on its way', () => {
+    scene(
+      { update, view: sceneView() },
+      given(open([], OlderMessages.Loading())),
+      expect(role('status', { name: 'Loading messages' })).toExist(),
+      expect(text('No messages yet. Say hello.')).not.toExist(),
+    )
+  })
+
+  test('still has its composer', () => {
+    scene(
+      { update, view: sceneView() },
+      given(open([], OlderMessages.Exhausted())),
+      expect(composer).toExist(),
+    )
+  })
+})
+
+describe('the composer', () => {
+  const conversation = open([theirs('Hello there', 0)])
+
+  test('is disabled with a reason while the browser is not connected', () => {
+    scene(
+      {
+        update,
+        view: sceneView({ session: SessionState.Connecting({ attempt: 1 }) }),
+      },
+      given(conversation),
+      measured(),
+      scrolledOnce,
+      expect(composer).toBeDisabled(),
+      expect(send).toBeDisabled(),
+      expect(text('Connect to send messages.')).toExist(),
+    )
+  })
+
+  test('is ready when the browser is connected', () => {
+    scene(
+      { update, view: sceneView() },
+      given(conversation),
+      measured(),
+      scrolledOnce,
+      expect(composer).toBeEnabled(),
+      expect(composer).toHaveAttr('placeholder', 'Type a message'),
+      expect(send).toBeDisabled(),
+      expect(text('Connect to send messages.')).not.toExist(),
+    )
+  })
+
+  test('enables Send once there is something to send, and only then', () => {
+    scene(
+      { update, view: sceneView() },
+      given(conversation),
+      measured(),
+      scrolledOnce,
+      typeInto(composer, '   '),
+      expect(send).toBeDisabled(),
+      typeInto(composer, 'On my way'),
+      expect(composer).toHaveValue('On my way'),
+      expect(send).toBeEnabled(),
+    )
+  })
+
+  test('Enter sends the message and clears the field, and the message lands in the thread', () => {
+    scene(
+      { update, view: sceneView() },
+      given(conversation),
+      measured(),
+      scrolledOnce,
+      typeInto(composer, 'On my way'),
+      keydown(composer, 'Enter'),
+      expectHandled(),
+      Command.expectHas(SendText({ chatJid: ANA, text: 'On my way' })),
+      expect(composer).toHaveValue(''),
+      expect(send).toBeDisabled(),
+      Command.resolve(
+        SendText,
+        Message.SucceededSendText({
+          message: mine('On my way', 10 * MINUTE, 'Pending'),
+        }),
+      ),
+      scrolledTwice,
+      expect(text('On my way')).toExist(),
+      expect(text('Delivery status: Sending')).toExist(),
+    )
+  })
+
+  test('Shift and Enter break the line instead of sending', () => {
+    scene(
+      { update, view: sceneView() },
+      given(conversation),
+      measured(),
+      scrolledOnce,
+      typeInto(composer, 'First line'),
+      keydown(composer, 'Enter', { shiftKey: true }),
+      expectIgnored(),
+      expect(composer).toHaveValue('First line'),
+      Command.expectNone(),
+    )
+  })
+
+  test('the Send button sends the message too', () => {
+    scene(
+      { update, view: sceneView() },
+      given(conversation),
+      measured(),
+      scrolledOnce,
+      typeInto(composer, '  Running late  '),
+      click(send),
+      Command.expectHas(SendText({ chatJid: ANA, text: 'Running late' })),
+      Command.resolve(
+        SendText,
+        Message.SucceededSendText({
+          message: mine('Running late', 10 * MINUTE),
+        }),
+      ),
+      scrolledTwice,
+      expect(text('Running late')).toExist(),
+      expect(composer).toHaveValue(''),
+    )
+  })
+
+  test('shows why a message did not go and brings its text back', () => {
+    scene(
+      { update, view: sceneView() },
+      given(conversation),
+      measured(),
+      scrolledOnce,
+      typeInto(composer, 'On my way'),
+      click(send),
+      Command.resolve(
+        SendText,
+        Message.FailedSendText({ text: 'On my way', reason: 'Not connected' }),
+      ),
+      expect(text('Not connected')).toExist(),
+      expect(composer).toHaveValue('On my way'),
+      expect(send).toBeEnabled(),
+      click(send),
+      Command.expectHas(SendText({ chatJid: ANA, text: 'On my way' })),
+      expect(text('Not connected')).not.toExist(),
+      Command.resolve(
+        SendText,
+        Message.SucceededSendText({
+          message: mine('On my way', 10 * MINUTE),
+        }),
+      ),
+      scrolledTwice,
+    )
+  })
+})

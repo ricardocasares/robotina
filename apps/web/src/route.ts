@@ -10,6 +10,7 @@ import {
   slash,
 } from 'foldkit/route'
 
+import { ChatJid } from './domain/chatJid'
 import { DEFAULT_KIND, ModelKind } from './domain/modelCatalogue'
 
 /**
@@ -18,15 +19,25 @@ import { DEFAULT_KIND, ModelKind } from './domain/modelCatalogue'
  * the URL with that section's own address when it is entered.
  * `SettingsModels` (`/settings/models/language`, `/settings/models/decision`)
  * is one tab of the Models page, so a tab is a link and a reload keeps it.
+ * `Chat` (`/chat`) is the chat area with no chat open and `ChatThread`
+ * (`/chat/<jid>`) the area with that chat open; the JID is a `ChatJid`, so
+ * a malformed address is `NotFound` rather than an empty conversation.
  */
 export const AppRoute = defineRouteUnion({
   Home: {},
   Settings: {},
   SettingsModels: { kind: ModelKind },
+  Chat: {},
+  ChatThread: { jid: ChatJid },
   NotFound: { path: Schema.String },
 })
 
 export type AppRoute = typeof AppRoute.Type
+
+/** The routes the chat area renders. */
+export const ChatRoute = AppRoute.subset(['Chat', 'ChatThread'])
+
+export type ChatRoute = typeof ChatRoute.Type
 
 export const homeRouter = pipe(root, mapTo(AppRoute.Home))
 
@@ -42,7 +53,21 @@ export const settingsModelsRouter = pipe(
   mapTo(AppRoute.SettingsModels),
 )
 
-const routeParser = oneOf(settingsModelsRouter, settingsRouter, homeRouter)
+export const chatRouter = pipe(literal('chat'), mapTo(AppRoute.Chat))
+
+export const chatThreadRouter = pipe(
+  literal('chat'),
+  slash(schemaSegment('jid', ChatJid)),
+  mapTo(AppRoute.ChatThread),
+)
+
+const routeParser = oneOf(
+  settingsModelsRouter,
+  settingsRouter,
+  chatThreadRouter,
+  chatRouter,
+  homeRouter,
+)
 
 export const urlToAppRoute = parseUrlWithFallback(
   routeParser,
