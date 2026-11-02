@@ -392,3 +392,80 @@ export const circleX = (className: string = DEFAULT_CLASS_NAME): Html =>
     path('m15 9-6 6'),
     path('m9 9 6 6'),
   ])
+
+export const pin = (className: string = DEFAULT_CLASS_NAME): Html =>
+  lucide(className, [
+    path('M12 17v5'),
+    path(
+      'M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z',
+    ),
+  ])
+
+export const archive = (className: string = DEFAULT_CLASS_NAME): Html =>
+  lucide(className, [
+    rect('2', '3', '20', '5', '1'),
+    path('M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8'),
+    path('M10 12h4'),
+  ])
+
+export const send = (className: string = DEFAULT_CLASS_NAME): Html =>
+  lucide(className, [
+    path(
+      'M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z',
+    ),
+    path('m21.854 2.147-10.94 10.939'),
+  ])
+
+export const video = (className: string = DEFAULT_CLASS_NAME): Html =>
+  lucide(className, [
+    path(
+      'm16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5',
+    ),
+    rect('2', '6', '14', '12', '2'),
+  ])
+
+export const mic = (className: string = DEFAULT_CLASS_NAME): Html =>
+  lucide(className, [
+    path('M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z'),
+    path('M19 10v2a7 7 0 0 1-14 0v-2'),
+    path('M12 19v3'),
+  ])
+
+export const sticker = (className: string = DEFAULT_CLASS_NAME): Html =>
+  lucide(className, [
+    path(
+      'M15.5 3H5a2 2 0 0 0-2 2v14c0 1.1.9 2 2 2h14a2 2 0 0 0 2-2V8.5L15.5 3Z',
+    ),
+    path('M14 3v4a2 2 0 0 0 2 2h4'),
+    path('M8 13h.01'),
+    path('M16 13h.01'),
+    path('M10 16s.8 1 2 1c1.3 0 2-1 2-1'),
+  ])
+
+export const qrCode = (className: string = DEFAULT_CLASS_NAME): Html =>
+  lucide(className, [
+    rect('3', '3', '5', '5', '1'),
+    rect('16', '3', '5', '5', '1'),
+    rect('3', '16', '5', '5', '1'),
+    path('M21 16h-3a2 2 0 0 0-2 2v3'),
+    path('M21 21v.01'),
+    path('M12 7v3a2 2 0 0 1-2 2H7'),
+    path('M3 12h.01'),
+    path('M12 3h.01'),
+    path('M12 16v.01'),
+    path('M16 12h1'),
+    path('M21 12v.01'),
+    path('M12 21v-1'),
+  ])
+
+export const link = (className: string = DEFAULT_CLASS_NAME): Html =>
+  lucide(className, [
+    path('M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71'),
+    path('M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71'),
+  ])
+
+export const arrowLeft = (className: string = DEFAULT_CLASS_NAME): Html =>
+  lucide(className, [path('m12 19-7-7 7-7'), path('M19 12H5')])
+
+export const clock = (className: string = DEFAULT_CLASS_NAME): Html =>
+  lucide(className, [circle('12', '12', '10'), path('M12 6v6l4 2')])
