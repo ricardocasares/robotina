@@ -1,4 +1,5 @@
-import { Context, Crypto, Effect, Layer, Result } from 'effect'
+import { Context, Effect, Layer, Result } from 'effect'
+import { SecureRandom } from 'effect/crypto'
 import { Base64, Hex } from 'effect/encoding'
 
 import { assert, describe, it, layer } from '@effect/vitest'
@@ -685,12 +686,10 @@ layer(layerTestCrypto)('configureSuccessfulPairing', it => {
 
 /** Randomness that depends only on the request size, for literal expectations. */
 const patternedCrypto = Layer.succeed(
-  Crypto.Crypto,
-  Crypto.make({
-    randomBytes: size =>
-      Uint8Array.from({ length: size }, (_, i) => (i * 37 + size) & 0xff),
-    digest: (_algorithm, data) => Effect.succeed(data),
-  }),
+  SecureRandom.SecureRandom,
+  SecureRandom.make(size =>
+    Uint8Array.from({ length: size }, (_, i) => (i * 37 + size) & 0xff),
+  ),
 )
 
 const CODE_ALPHABET = /^[1-9A-HJ-NP-TV-Z]{8}$/

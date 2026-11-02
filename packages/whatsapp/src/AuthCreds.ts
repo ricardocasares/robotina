@@ -1,4 +1,5 @@
-import { Crypto, Effect, Schema } from 'effect'
+import { Effect, Schema } from 'effect'
+import { SecureRandom } from 'effect/crypto'
 
 import { Bytes, KeyPair, SignedKeyPair } from './Types'
 
@@ -75,7 +76,7 @@ const REGISTRATION_ID_MASK = 0x3fff
  *
  * The curve operations are parameters so this module does not depend on the
  * crypto primitives; pass `Curve.generateKeyPair()` and `Curve.sign`.
- * Randomness for the secret and the registration id comes from `Crypto.Crypto`.
+ * Randomness for the secret and the registration id comes from `SecureRandom.SecureRandom`.
  */
 const init = Effect.fn('AuthCreds.init')(function* <R>(
   generateKeyPair: Effect.Effect<KeyPair, never, R>,
@@ -83,8 +84,12 @@ const init = Effect.fn('AuthCreds.init')(function* <R>(
     privateKey: Uint8Array,
     message: Uint8Array,
   ) => Effect.Effect<Uint8Array, never, R>,
-): Effect.fn.Return<typeof AuthCredsSchema.Type, never, R | Crypto.Crypto> {
-  const crypto = yield* Crypto.Crypto
+): Effect.fn.Return<
+  typeof AuthCredsSchema.Type,
+  never,
+  R | SecureRandom.SecureRandom
+> {
+  const crypto = yield* SecureRandom.SecureRandom
   const noiseKey = yield* generateKeyPair
   const pairingEphemeralKeyPair = yield* generateKeyPair
   const signedIdentityKey = yield* generateKeyPair
@@ -95,8 +100,8 @@ const init = Effect.fn('AuthCreds.init')(function* <R>(
   message.set(preKey.publicKey, 1)
   const signature = yield* sign(signedIdentityKey.privateKey, message)
 
-  const advSecretKey = yield* crypto.randomBytes(32).pipe(Effect.orDie)
-  const randomUint16 = yield* crypto.randomIntBetween(0, 0xffff)
+  const advSecretKey = yield* crypto.randomBytes(32)
+  const randomUint16 = yield* crypto.intBetween(0, 0xffff)
 
   return {
     noiseKey,

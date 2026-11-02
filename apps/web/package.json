@@ -13,11 +13,11 @@
     "lint": "oxlint src && effect-tsgo patch --no-typescript --oxlint && oxlint --config .oxlintrc.effect.json --deny-warnings src"
   },
   "dependencies": {
-    "@effect/platform-browser": "4.0.0",
+    "@effect/platform-browser": "4.1.0",
     "@foldkit/ui": "0.169.0",
     "@robotina/ai-transformers": "workspace:*",
     "@robotina/ui": "workspace:*",
-    "effect": "4.0.0",
+    "effect": "4.1.0",
     "foldkit": "0.169.0"
   },
   "devDependencies": {

@@ -17,7 +17,8 @@
  *
  * @module
  */
-import { Crypto, Effect, Option, Ref, Result } from 'effect'
+import { Effect, Option, Ref, Result } from 'effect'
+import { SecureRandom } from 'effect/crypto'
 
 import {
   COLLECTIONS,
@@ -377,8 +378,8 @@ const isSyncQuery = (stanza: BinaryNode): boolean =>
 /** Starts a fake app-state server; attach it to a `FakeServer` to serve a client. */
 export const make = Effect.fn('FakeAppState.make')(function* (
   options: FakeAppStateOptions,
-): Effect.fn.Return<FakeAppState, never, Crypto.Crypto> {
-  const crypto = yield* Crypto.Crypto
+): Effect.fn.Return<FakeAppState, never, SecureRandom.SecureRandom> {
+  const crypto = yield* SecureRandom.SecureRandom
   const keyId = keyIdToString(options.key.id)
   const keys = expandKey(options.key.keyData)
   const state: State = {
@@ -396,8 +397,9 @@ export const make = Effect.fn('FakeAppState.make')(function* (
     cdn: options.cdn,
     pageSize: options.pageSize,
   }
-  const withCrypto = <A, E>(self: Effect.Effect<A, E, Crypto.Crypto>) =>
-    Effect.provideService(self, Crypto.Crypto, crypto)
+  const withCrypto = <A, E>(
+    self: Effect.Effect<A, E, SecureRandom.SecureRandom>,
+  ) => Effect.provideService(self, SecureRandom.SecureRandom, crypto)
   return {
     attach: server =>
       server.handle(isSyncQuery, request =>

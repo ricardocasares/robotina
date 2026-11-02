@@ -1,13 +1,5 @@
-import {
-  Context,
-  Crypto,
-  Effect,
-  Layer,
-  Logger,
-  Option,
-  Result,
-  Schema,
-} from 'effect'
+import { Context, Effect, Layer, Logger, Option, Result, Schema } from 'effect'
+import { SecureRandom } from 'effect/crypto'
 import { TestClock } from 'effect/testing'
 
 import { assert, describe, it } from '@effect/vitest'
@@ -90,14 +82,11 @@ const ME = { id: '15551230001:7@s.whatsapp.net', lid: '99887766:7@lid' }
 const BOB = '15551230002@s.whatsapp.net'
 const GROUP = '120363000000000001@g.us'
 
-/** A `Crypto` whose random bytes are all `value`; digests are not used. */
+/** A `SecureRandom` whose random bytes are all `value`. */
 const constantCrypto = (value: number) =>
   Layer.succeed(
-    Crypto.Crypto,
-    Crypto.make({
-      randomBytes: size => new Uint8Array(size).fill(value),
-      digest: (_algorithm, data) => Effect.succeed(data),
-    }),
+    SecureRandom.SecureRandom,
+    SecureRandom.make(size => new Uint8Array(size).fill(value)),
   )
 
 const failureOf = <A>(result: Result.Result<A, MessageError>): MessageError => {

@@ -1,4 +1,5 @@
-import { Crypto, Effect, Layer, Option, Result, Stream } from 'effect'
+import { Effect, Layer, Option, Result, Stream } from 'effect'
+import { SecureRandom } from 'effect/crypto'
 
 import { assert, describe, it } from '@effect/vitest'
 import { cbc } from '@noble/ciphers/aes.js'
@@ -272,15 +273,12 @@ describe('MediaCrypto encryption', () => {
     }).pipe(Effect.provide(layerTestCrypto)),
   )
 
-  it.effect('encrypts under the key the Crypto service returns', () => {
+  it.effect('encrypts under the key the SecureRandom service returns', () => {
     const layer = Layer.succeed(
-      Crypto.Crypto,
-      Crypto.make({
-        randomBytes: size => {
-          assert.strictEqual(size, 32)
-          return Uint8Array.from(mediaKey)
-        },
-        digest: () => Effect.die('digest is not used by MediaCrypto'),
+      SecureRandom.SecureRandom,
+      SecureRandom.make(size => {
+        assert.strictEqual(size, 32)
+        return Uint8Array.from(mediaKey)
       }),
     )
     return Effect.gen(function* () {

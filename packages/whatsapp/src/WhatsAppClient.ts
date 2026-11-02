@@ -45,7 +45,6 @@ import {
   Array as Arr,
   Clock,
   Context,
-  Crypto,
   Deferred,
   Duration,
   Effect,
@@ -63,6 +62,7 @@ import {
   SubscriptionRef,
 } from 'effect'
 import type { Scope } from 'effect'
+import { SecureRandom } from 'effect/crypto'
 import type { HttpClient } from 'effect/http'
 import type { Socket } from 'effect/socket'
 
@@ -466,7 +466,7 @@ const MAX_RETRIES = 5
 const UNHANDLED_ERROR = 500
 
 /** What `encryptForDevices` and `encryptForGroup` need. */
-type Services = Crypto.Crypto | SignalRepository
+type Services = SecureRandom.SecureRandom | SignalRepository
 
 interface Cached<A> {
   readonly value: A
@@ -2816,7 +2816,7 @@ const make = Effect.fn('WhatsAppClient.make')(function* (): Effect.fn.Return<
   | AuthStore
   | MessageStore
   | Media
-  | Crypto.Crypto
+  | SecureRandom.SecureRandom
   | Scope.Scope
 > {
   const connection = yield* Connection
@@ -2824,7 +2824,7 @@ const make = Effect.fn('WhatsAppClient.make')(function* (): Effect.fn.Return<
   const store = yield* AuthStore
   const messages = yield* MessageStore
   const media = yield* Media
-  const crypto = yield* Crypto.Crypto
+  const crypto = yield* SecureRandom.SecureRandom
   const config = yield* WhatsAppConfig
   const scope = yield* Effect.scope
 
@@ -2863,7 +2863,7 @@ const make = Effect.fn('WhatsAppClient.make')(function* (): Effect.fn.Return<
       synced: yield* Ref.make(false),
     },
   }
-  const services = Context.make(Crypto.Crypto, crypto).pipe(
+  const services = Context.make(SecureRandom.SecureRandom, crypto).pipe(
     Context.add(SignalRepository, repository),
   )
   const run = <A, E>(self: Effect.Effect<A, E, Services>) =>
@@ -2964,7 +2964,7 @@ export class WhatsAppClient extends Context.Service<
     | AuthStore
     | MessageStore
     | Media
-    | Crypto.Crypto
+    | SecureRandom.SecureRandom
   > = Layer.effect(WhatsAppClient, make())
 
   /**
@@ -2981,7 +2981,7 @@ export class WhatsAppClient extends Context.Service<
     | HttpClient.HttpClient
     | AuthStore
     | MessageStore
-    | Crypto.Crypto
+    | SecureRandom.SecureRandom
   > = WhatsAppClient.layer.pipe(
     Layer.provide(
       Layer.mergeAll(SignalRepository.layer, Media.layer).pipe(

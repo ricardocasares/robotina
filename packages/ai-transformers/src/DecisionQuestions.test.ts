@@ -118,6 +118,36 @@ describe('DecisionQuestions', () => {
         ],
       )
     })
+
+    it('renders structured instructions and descriptions as kev does', () => {
+      const severity = Decision.rate({
+        instructions: { task: 'Rate the severity', scale: ['low', 'high'] },
+        criteria: [
+          'low',
+          { label: 'high', description: { impact: 'many customers' } },
+        ],
+      })
+      const team = Decision.classify({
+        instructions: 'Which team?',
+        criteria: {
+          billing: { handles: ['refunds', 'invoices'] },
+          sales: null,
+        },
+      })
+      assert.deepStrictEqual(
+        DecisionQuestions.toQuestions({ severity, team }),
+        [
+          {
+            instructions: 'task: Rate the severity\nscale:\n  - low\n  - high',
+            options: ['low', 'impact: many customers'],
+          },
+          {
+            instructions: 'Which team?',
+            options: ['billing: handles:\n  - refunds\n  - invoices', 'sales'],
+          },
+        ],
+      )
+    })
   })
 
   describe('toAnswer', () => {
@@ -167,6 +197,7 @@ describe('DecisionQuestions', () => {
       const answer = DecisionQuestions.toAnswer(department, [1])
       assert.isTrue(
         answer._tag === 'Classify' &&
+          answer.probabilities !== undefined &&
           Number.isNaN(answer.probabilities['sales']),
       )
     })

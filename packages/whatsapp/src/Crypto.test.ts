@@ -1,4 +1,5 @@
-import { Crypto, Effect, Exit, Layer, Result } from 'effect'
+import { Effect, Exit, Layer, Result } from 'effect'
+import { SecureRandom } from 'effect/crypto'
 
 import { assert, describe, it } from '@effect/vitest'
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js'
@@ -32,16 +33,13 @@ const filled = (length: number, byte: number): Uint8Array =>
 const range = (from: number, to: number): Uint8Array =>
   Uint8Array.from({ length: to - from + 1 }, (_, i) => from + i)
 
-/** A `Crypto` service whose `randomBytes` always returns copies of `fixed`. */
+/** A `SecureRandom` whose `randomBytes` always returns copies of `fixed`. */
 const fixedRandom = (fixed: Uint8Array) =>
   Layer.succeed(
-    Crypto.Crypto,
-    Crypto.make({
-      randomBytes: size => {
-        assert.strictEqual(size, fixed.length)
-        return Uint8Array.from(fixed)
-      },
-      digest: () => Effect.die('digest is not used by the Crypto module'),
+    SecureRandom.SecureRandom,
+    SecureRandom.make(size => {
+      assert.strictEqual(size, fixed.length)
+      return Uint8Array.from(fixed)
     }),
   )
 
@@ -501,7 +499,7 @@ describe('aesCtr', () => {
 })
 
 describe('randomBytes', () => {
-  it.effect('draws from the Crypto service', () =>
+  it.effect('draws from the SecureRandom service', () =>
     Effect.gen(function* () {
       const out = yield* randomBytes(4)
       assert.strictEqual(hex(out), '01020304')
@@ -657,11 +655,8 @@ describe('Curve', () => {
     it.effect('does not modify the random bytes it was given', () => {
       const seed = Uint8Array.from(alice.privateKey)
       const layer = Layer.succeed(
-        Crypto.Crypto,
-        Crypto.make({
-          randomBytes: () => seed,
-          digest: () => Effect.die('unused'),
-        }),
+        SecureRandom.SecureRandom,
+        SecureRandom.make(() => seed),
       )
       return Effect.gen(function* () {
         yield* Curve.generateKeyPair()

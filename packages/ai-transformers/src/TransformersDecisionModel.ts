@@ -135,7 +135,10 @@ interface Provider {
 const decide = Effect.fnUntraced(
   function* (
     provider: Provider,
-    { state, decisions }: DecisionModel.ProviderOptions,
+    {
+      state,
+      decisions,
+    }: DecisionModel.ProviderOptions<DecisionQuestions.ScoredDecision>,
   ) {
     const config = yield* resolveConfig(provider.config)
     const renderState = config.renderState ?? DecisionQuestions.render

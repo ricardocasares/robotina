@@ -16,7 +16,8 @@
  *
  * @module
  */
-import { Crypto, Effect, Result, Schema } from 'effect'
+import { Effect, Result, Schema } from 'effect'
+import { SecureRandom } from 'effect/crypto'
 
 import {
   Curve,
@@ -211,7 +212,7 @@ const currentState = Effect.fnUntraced(function* (
 ): Effect.fn.Return<
   { readonly record: SenderKeyRecord; readonly state: SenderKeyState },
   never,
-  Crypto.Crypto
+  SecureRandom.SecureRandom
 > {
   const latest = record.states.at(-1)
   if (latest !== undefined) return { record, state: latest }
@@ -232,7 +233,7 @@ export const createDistribution = Effect.fn('SenderKey.createDistribution')(
   ): Effect.fn.Return<
     { readonly record: SenderKeyRecord; readonly message: Uint8Array },
     never,
-    Crypto.Crypto
+    SecureRandom.SecureRandom
   > {
     const current = yield* currentState(record)
     return {
@@ -310,7 +311,7 @@ export const encrypt = Effect.fn('SenderKey.encrypt')(function* (
 ): Effect.fn.Return<
   { readonly record: SenderKeyRecord; readonly ciphertext: Uint8Array },
   SignalError,
-  Crypto.Crypto
+  SecureRandom.SecureRandom
 > {
   const state = record.states.at(-1)
   const signingKey = state?.senderSigningKey.private

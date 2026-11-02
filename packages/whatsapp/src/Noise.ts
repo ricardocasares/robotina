@@ -49,7 +49,7 @@ import type { NoiseCertificate, ServerHello } from './proto/Handshake'
  * ```
  *
  * Everything here is synchronous protocol code over `Uint8Array`. The only
- * Effects are the ones that need the `Crypto.Crypto` service (fresh ephemeral
+ * Effects are the ones that need the `SecureRandom.SecureRandom` service (fresh ephemeral
  * keys) or that report a {@link NoiseError}; nothing throws on input from the
  * network.
  *

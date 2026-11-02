@@ -1,7 +1,6 @@
 import {
   Clock,
   Context,
-  Crypto,
   Deferred,
   Duration,
   Effect,
@@ -17,6 +16,7 @@ import {
   Stream,
   SubscriptionRef,
 } from 'effect'
+import { SecureRandom } from 'effect/crypto'
 import { Base64Url } from 'effect/encoding'
 import { Socket } from 'effect/socket'
 
@@ -269,7 +269,7 @@ interface Link {
 interface Core extends Shared, Link {}
 
 /** Handlers never fail; they report problems by ending the connection. */
-type Handler = Effect.Effect<void, never, Crypto.Crypto>
+type Handler = Effect.Effect<void, never, SecureRandom.SecureRandom>
 
 /**
  * A stream over a PubSub that ends after the `END` marker, so subscribers
@@ -329,7 +329,7 @@ const loadCreds = (
 /** The stored credentials, or fresh ones saved on the spot. */
 const loadOrCreateCreds = Effect.fnUntraced(function* (
   store: AuthStore['Service'],
-): Effect.fn.Return<AuthCreds, ConnectionError, Crypto.Crypto> {
+): Effect.fn.Return<AuthCreds, ConnectionError, SecureRandom.SecureRandom> {
   const stored = yield* store.creds.pipe(Effect.mapError(fromStore))
   if (Option.isSome(stored)) return stored.value
   const fresh = yield* AuthCreds.init(Curve.generateKeyPair(), Curve.sign)
@@ -952,8 +952,8 @@ const runKeepAlive = (core: Core): Handler =>
 // ---------------------------------------------------------------------------
 
 const randomTagPrefix = Effect.fnUntraced(function* () {
-  const bytes = yield* Crypto.Crypto.use(crypto => crypto.randomBytes(4)).pipe(
-    Effect.orDie,
+  const bytes = yield* SecureRandom.SecureRandom.use(crypto =>
+    crypto.randomBytes(4),
   )
   const high = ((bytes[0] ?? 0) << 8) | (bytes[1] ?? 0)
   const low = ((bytes[2] ?? 0) << 8) | (bytes[3] ?? 0)
@@ -1053,7 +1053,7 @@ const handshake = Effect.fn('Connection.handshake')(function* (
 const make = Effect.fn('Connection.make')(function* (): Effect.fn.Return<
   Connection['Service'],
   ConnectionError,
-  Socket.Socket | AuthStore | Crypto.Crypto | Scope.Scope
+  Socket.Socket | AuthStore | SecureRandom.SecureRandom | Scope.Scope
 > {
   const config = yield* WhatsAppConfig
   const store = yield* AuthStore
@@ -1154,7 +1154,7 @@ export class Connection extends Context.Service<
   static readonly layer: Layer.Layer<
     Connection,
     ConnectionError,
-    Socket.Socket | AuthStore | Crypto.Crypto
+    Socket.Socket | AuthStore | SecureRandom.SecureRandom
   > = Layer.effect(Connection, make())
 
   /**
@@ -1164,6 +1164,6 @@ export class Connection extends Context.Service<
   static readonly layerWebSocket: Layer.Layer<
     Connection,
     ConnectionError,
-    Socket.WebSocketConstructor | AuthStore | Crypto.Crypto
+    Socket.WebSocketConstructor | AuthStore | SecureRandom.SecureRandom
   > = Layer.unwrap(webSocketLayer)
 }

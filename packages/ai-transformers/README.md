@@ -50,7 +50,7 @@ The sections below set up the worker engines, which is what an app wants.
 
 ### 1. Dependencies and bundler
 
-Add `"@robotina/ai-transformers": "workspace:*"` and `"effect": "4.0.0"` to the
+Add `"@robotina/ai-transformers": "workspace:*"` and `"effect": "4.1.0"` to the
 app's `package.json` dependencies and run `bun install` from the repository
 root. The package ships TypeScript sources, so the app needs a bundler that
 compiles them; Vite does. In `vite.config.ts` keep Transformers.js and ONNX Runtime out of

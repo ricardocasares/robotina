@@ -161,9 +161,9 @@ const makeSqlBackend = Effect.gen(function* () {
       sql`participant = ${address.participant}`,
     ])
 
-  const upsertBatch = (batch: ReadonlyArray<Row>) =>
+  const upsertBatch = (batch: Arr.NonEmptyReadonlyArray<Row>) =>
     sql`INSERT INTO wa_messages ${sql.insert(
-      batch.map(row => ({
+      Arr.map(batch, row => ({
         chat_jid: row.chatJid,
         id: row.id,
         from_me: row.fromMe ? 1 : 0,

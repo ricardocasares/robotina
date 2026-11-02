@@ -61,14 +61,14 @@ Already written and shared by every phase: `Types.ts` (`Bytes`, `KeyPair`,
 These signatures are the agreement between modules. Keep names exactly; add
 members only by extending, never by renaming.
 
-### Crypto (`Crypto.ts`) — pure functions plus `Crypto.Crypto` for randomness
+### Crypto (`Crypto.ts`) — pure functions plus `SecureRandom.SecureRandom` for randomness
 
 ```ts
 export namespace Curve {
-  generateKeyPair(): Effect<KeyPair, never, Crypto.Crypto>   // x25519, clamped private key
+  generateKeyPair(): Effect<KeyPair, never, SecureRandom.SecureRandom>   // x25519, clamped private key
   publicKeyFromPrivate(privateKey: Uint8Array): Uint8Array
   sharedSecret(privateKey: Uint8Array, publicKey: Uint8Array): Uint8Array  // x25519 ECDH, 32 bytes
-  sign(privateKey: Uint8Array, message: Uint8Array): Effect<Uint8Array, never, Crypto.Crypto> // 64 bytes, XEdDSA (below), needs 64 random bytes
+  sign(privateKey: Uint8Array, message: Uint8Array): Effect<Uint8Array, never, SecureRandom.SecureRandom> // 64 bytes, XEdDSA (below), needs 64 random bytes
   verify(publicKey: Uint8Array, message: Uint8Array, signature: Uint8Array): boolean
 }
 export const sha256: (data: Uint8Array) => Uint8Array
@@ -82,7 +82,7 @@ export const aesGcmDecrypt: (key: Uint8Array, iv: Uint8Array, ciphertext: Uint8A
 export const aesCbcEncrypt: (key: Uint8Array, iv: Uint8Array, plaintext: Uint8Array) => Uint8Array // PKCS#7
 export const aesCbcDecrypt: (key: Uint8Array, iv: Uint8Array, ciphertext: Uint8Array) => Result<Uint8Array, CryptoError>
 export const aesCtr: (key: Uint8Array, iv: Uint8Array, data: Uint8Array) => Uint8Array
-export const randomBytes: (n: number) => Effect<Uint8Array, never, Crypto.Crypto>
+export const randomBytes: (n: number) => Effect<Uint8Array, never, SecureRandom.SecureRandom>
 export class CryptoError extends Schema.TaggedError<CryptoError>()('CryptoError', { reason: Schema.String })
 ```
 
@@ -221,7 +221,7 @@ AuthCreds = {
   processedHistoryMessages: Array<{ key: MessageKey; messageTimestamp: Int }>, accountSyncCounter: Int,
   lastAccountSyncTimestamp?: Int, myAppStateKeyId?: string
 }
-AuthCreds.init: Effect<AuthCreds, never, Crypto.Crypto>   // fresh identity, signedPreKey id 1, registrationId = random uint16 & 0x3fff
+AuthCreds.init: Effect<AuthCreds, never, SecureRandom.SecureRandom>   // fresh identity, signedPreKey id 1, registrationId = random uint16 & 0x3fff
 ```
 
 Signal key material is keyed by type and id. Each type has a schema so the SQL
@@ -297,7 +297,7 @@ version). Baileys `noise-handler.ts` is the reference for the state machine.
 
 ```ts
 export class Noise {
-  static initiator(options: { staticKeyPair: KeyPair; rootPublicKey: Uint8Array }): Effect<NoiseInitiator, never, Crypto.Crypto>
+  static initiator(options: { staticKeyPair: KeyPair; rootPublicKey: Uint8Array }): Effect<NoiseInitiator, never, SecureRandom.SecureRandom>
 }
 interface NoiseInitiator {
   readonly clientHello: Uint8Array                      // encoded HandshakeMessage
@@ -368,7 +368,7 @@ export class SignalRepository extends Context.Service<
   static readonly layer: Layer<
     SignalRepository,
     never,
-    AuthStore | Crypto.Crypto
+    AuthStore | SecureRandom.SecureRandom
   >
 }
 ```
@@ -395,7 +395,7 @@ export class Connection extends Context.Service<Connection, {
   readonly serverTimeOffsetMs: Effect<number>
   readonly close: Effect<void>
 }>()('@robotina/whatsapp/Connection') {
-  static readonly layer: Layer<Connection, ConnectionError, Socket.WebSocketConstructor | AuthStore | Crypto.Crypto>  // scoped: dials, handshakes, forks the read loop and keep-alive; the layer scope owns the connection
+  static readonly layer: Layer<Connection, ConnectionError, Socket.WebSocketConstructor | AuthStore | SecureRandom.SecureRandom>  // scoped: dials, handshakes, forks the read loop and keep-alive; the layer scope owns the connection
   static readonly layerFromSocket: (socket: Socket.Socket) => Layer<...>  // used by tests with MemorySocket
 }
 ```
@@ -512,7 +512,7 @@ export class WhatsAppClient extends Context.Service<
     | AuthStore
     | MessageStore
     | Media
-    | Crypto.Crypto
+    | SecureRandom.SecureRandom
   >
   static readonly layerWebSocket: Layer<
     // layer + SignalRepository.layer + Connection.layerWebSocket + Media.layer
@@ -522,7 +522,7 @@ export class WhatsAppClient extends Context.Service<
     | HttpClient.HttpClient
     | AuthStore
     | MessageStore
-    | Crypto.Crypto
+    | SecureRandom.SecureRandom
   >
 }
 ```
@@ -542,7 +542,7 @@ How WhatsApp encrypts a blob before it goes to the media CDN (Baileys
 ```ts
 export type MediaType = 'image' | 'video' | 'audio' | 'document' | 'sticker' | 'history' | 'app-state' | 'image-thumbnail' | 'video-thumbnail' | 'document-thumbnail' | 'link-thumbnail'
 export const deriveKeys: (mediaKey: Uint8Array, type: MediaType) => { iv; cipherKey; macKey }
-export const encrypt: (plaintext: Uint8Array, type: MediaType) => Effect<Encrypted, never, Crypto.Crypto>   // Encrypted = { mediaKey, data, fileSha256, fileEncSha256, fileLength }
+export const encrypt: (plaintext: Uint8Array, type: MediaType) => Effect<Encrypted, never, SecureRandom.SecureRandom>   // Encrypted = { mediaKey, data, fileSha256, fileEncSha256, fileLength }
 export const encryptWithKey: (plaintext, mediaKey, type) => Encrypted
 export const decrypt: (data, mediaKey, type, expected?: ExpectedHashes) => Result<Uint8Array, MediaCryptoError>
 export const decryptStream: (mediaKey, type, expected?) => <E, R>(self: Stream<Uint8Array, E, R>) => Stream<Uint8Array, E | MediaCryptoError, R>
@@ -581,7 +581,7 @@ export class Media extends Context.Service<
   static readonly layer: Layer<
     Media,
     never,
-    Connection | HttpClient.HttpClient | Crypto.Crypto
+    Connection | HttpClient.HttpClient | SecureRandom.SecureRandom
   >
 }
 // MediaError.reason: 'Connection' | 'Iq' | 'Http' | 'Upload' | 'Expired' | 'Crypto' | 'Protocol' | 'NotMedia'

@@ -518,7 +518,9 @@ const criterion = (option: string): readonly [string, string] => {
 }
 
 /** One line of the questions box; `Decision` constructors throw on bad input. */
-const parseDecision = (line: string): Decision.Any => {
+const parseDecision = (
+  line: string,
+): Exclude<Decision.Any, Decision.Locate> => {
   const [head = '', ...options] = line.split('|').map(part => part.trim())
   const [kind, instructions] = criterion(head)
   switch (kind) {

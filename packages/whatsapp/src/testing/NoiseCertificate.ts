@@ -1,4 +1,5 @@
-import { Crypto, Effect } from 'effect'
+import { Effect } from 'effect'
+import { SecureRandom } from 'effect/crypto'
 
 import { Curve } from '../Crypto'
 import type { KeyPair } from '../Types'
@@ -103,7 +104,7 @@ export interface TestAuthority {
  * made signs every later certificate.
  */
 export const makeTestAuthority = Effect.fnUntraced(function* () {
-  const crypto = yield* Crypto.Crypto
+  const crypto = yield* SecureRandom.SecureRandom
   const rootKeyPair = yield* Curve.generateKeyPair()
   const intermediateKeyPair = yield* Curve.generateKeyPair()
   return {
@@ -114,6 +115,6 @@ export const makeTestAuthority = Effect.fnUntraced(function* () {
         rootKeyPair,
         intermediateKeyPair,
         serverStaticPublicKey,
-      }).pipe(Effect.provideService(Crypto.Crypto, crypto)),
+      }).pipe(Effect.provideService(SecureRandom.SecureRandom, crypto)),
   } satisfies TestAuthority
 })

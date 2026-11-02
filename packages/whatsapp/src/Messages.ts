@@ -6,7 +6,7 @@
  * Almost everything here is a plain synchronous function over values:
  * stanza builders return a `BinaryNode`, parsers return a `Result` or an
  * `Option`. Effects appear only where a function needs randomness
- * (`Crypto.Crypto`), the clock, or the `SignalRepository` (decrypting and
+ * (`SecureRandom.SecureRandom`), the clock, or the `SignalRepository` (decrypting and
  * encrypting). Wiring these to `Connection.query`/`send` is the caller's job.
  *
  * Wire facts follow Baileys (`decode-wa-message`, `messages-send`, `signal`,
@@ -25,13 +25,13 @@
 import {
   Array as Arr,
   Clock,
-  Crypto,
   Effect,
   Option,
   Order,
   Result,
   Schema,
 } from 'effect'
+import { SecureRandom } from 'effect/crypto'
 import { Base64, Hex } from 'effect/encoding'
 
 import type { Account, MessageKey } from './AuthCreds'
@@ -211,7 +211,7 @@ export const unpad = (
 /** Encodes and pads a message, ready to be encrypted. */
 export const encodeMessage = (
   message: Message,
-): Effect.Effect<Uint8Array, never, Crypto.Crypto> =>
+): Effect.Effect<Uint8Array, never, SecureRandom.SecureRandom> =>
   pad(Message.encode(message))
 
 const decodeProto = (bytes: Uint8Array): Result.Result<Message, MessageError> =>

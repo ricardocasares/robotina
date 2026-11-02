@@ -1,6 +1,5 @@
 import {
   Clock,
-  Crypto,
   Deferred,
   Duration,
   Effect,
@@ -13,6 +12,7 @@ import {
   Semaphore,
   Stream,
 } from 'effect'
+import { SecureRandom } from 'effect/crypto'
 import { Base64 } from 'effect/encoding'
 import { Socket } from 'effect/socket'
 
@@ -669,7 +669,7 @@ const completePairing = Effect.fn('FakeServer.completePairing')(function* (
   accountKeyPair: KeyPair,
   hangUp: Effect.Effect<void>,
   pairing: CompletePairingOptions,
-): Effect.fn.Return<void, never, Crypto.Crypto> {
+): Effect.fn.Return<void, never, SecureRandom.SecureRandom> {
   const payload = yield* Deferred.await(server.clientPayload)
   const clientIdentity = payload.devicePairingData?.eIdent
   if (clientIdentity === undefined) {
@@ -721,8 +721,12 @@ const loginSuccess = (
  */
 export const make = Effect.fn('FakeServer.make')(function* (
   options: FakeServerOptions = {},
-): Effect.fn.Return<FakeServer, never, Scope.Scope | Crypto.Crypto> {
-  const crypto = yield* Crypto.Crypto
+): Effect.fn.Return<
+  FakeServer,
+  never,
+  Scope.Scope | SecureRandom.SecureRandom
+> {
+  const crypto = yield* SecureRandom.SecureRandom
   const scope = yield* Effect.scope
   const pair = yield* makePair
   const authority = yield* makeTestAuthority()
@@ -768,7 +772,7 @@ export const make = Effect.fn('FakeServer.make')(function* (
     pairDevice: refs => pairDevice(server, refs),
     completePairing: pairing =>
       completePairing(server, accountKeyPair, pair.close(1000), pairing).pipe(
-        Effect.provideService(Crypto.Crypto, crypto),
+        Effect.provideService(SecureRandom.SecureRandom, crypto),
       ),
     loginSuccess: success => loginSuccess(server, success),
     streamError: (code, childTag) =>

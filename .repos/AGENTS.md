@@ -13,7 +13,7 @@ Everything under `.repos/` is upstream source vendored as `git subtree`s so agen
 | Path      | Upstream                                       | Pinned to         | Start here                                                                                                     |
 | --------- | ---------------------------------------------- | ----------------- | -------------------------------------------------------------------------------------------------------------- |
 | `foldkit` | https://github.com/foldkit/foldkit.git         | `foldkit@0.169.0` | `examples/`, `packages/foldkit/src/`, `packages/typing-game/client/src/`, `packages/website/src/`              |
-| `effect`  | https://github.com/Effect-TS/effect.git (v4)   | `effect@4.0.0`    | `LLMS.md`, `MIGRATION.md`, `ai-docs/`, `packages/effect/src/`, `packages/effect/SCHEMA.md`, `packages/platform/` |
+| `effect`  | https://github.com/Effect-TS/effect.git (v4)   | `effect@4.1.0`    | `LLMS.md`, `MIGRATION.md`, `ai-docs/`, `packages/effect/src/`, `packages/effect/SCHEMA.md`, `packages/platform/` |
 | `baileys` | https://github.com/WhiskeySockets/Baileys.git  | `v7.0.0-rc14`     | `README.md`, `Example/example.ts`, `src/Socket/`, `src/Types/`, `src/Utils/`                                   |
 | `transformers.js` | https://github.com/huggingface/transformers.js.git | `4.3.1` | `packages/transformers/src/` (`env.js`, `utils/hub.js`, `pipelines/`, `generation/`, `models/`), `packages/transformers/docs/source/`, `packages/transformers-structured-output/src/` |
 | `browser-ai` | https://github.com/jakobhoeg/browser-ai.git | `441223a` (`main`, no release tag) | `packages/vercel/transformers-js/src/`, `packages/vercel/shared/src/` |

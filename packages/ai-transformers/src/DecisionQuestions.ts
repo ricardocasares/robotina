@@ -10,10 +10,11 @@ import type { DecisionQuestion } from './Protocol'
  * `DecisionModel` mirrors:
  *
  * - The state is JSON rendered as text (`render`): strings as they are,
- *   objects as `key: value` lines and arrays as `- item` lines.
+ *   objects as `key: value` lines and arrays as `- item` lines. Instructions
+ *   and descriptions, which may be structured too, are rendered the same way.
  * - A `Classify` option reads `label`, or `label: description` when its
  *   criterion has a description.
- * - A `Rate` option is the level itself, lowest first.
+ * - A `Rate` option is the level's description, lowest first.
  * - A `Probability` question has the options `no` and `yes`, the ones the
  *   models were trained with, each followed by `: description` when the
  *   decision describes its outcomes.
@@ -71,30 +72,36 @@ export const render = (value: Schema.Json, indent = 0): string => {
 /** `label`, or `label: description` when the description is not empty. */
 export const optionText = (
   label: string,
-  description: string | undefined,
+  description: Decision.Description | null | undefined,
 ): string =>
-  description === undefined || description === ''
+  description === undefined || description === null || description === ''
     ? label
-    : `${label}: ${description}`
+    : `${label}: ${render(description)}`
+
+/**
+ * The decisions that become questions: every kind but `Locate`, which
+ * `DecisionModel` only hands to providers that opt in to it.
+ */
+export type ScoredDecision = Exclude<Decision.Any, Decision.Locate>
 
 /** The question the model scores for one decision. */
-export const toQuestion = (decision: Decision.Any): DecisionQuestion => {
+export const toQuestion = (decision: ScoredDecision): DecisionQuestion => {
   switch (decision._tag) {
     case 'Classify':
       return {
-        instructions: decision.instructions,
+        instructions: render(decision.instructions),
         options: Object.entries(decision.criteria).map(([label, description]) =>
           optionText(label, description),
         ),
       }
     case 'Rate':
       return {
-        instructions: decision.instructions,
-        options: [...decision.criteria],
+        instructions: render(decision.instructions),
+        options: decision.criteria.map(level => render(level.description)),
       }
     case 'Probability':
       return {
-        instructions: decision.instructions,
+        instructions: render(decision.instructions),
         options: [
           optionText('no', decision.criteria?.false),
           optionText('yes', decision.criteria?.true),
@@ -105,7 +112,7 @@ export const toQuestion = (decision: Decision.Any): DecisionQuestion => {
 
 /** The questions for a set of named decisions, in `Object.entries` order. */
 export const toQuestions = (
-  decisions: Readonly<Record<string, Decision.Any>>,
+  decisions: Readonly<Record<string, ScoredDecision>>,
 ): Array<DecisionQuestion> =>
   Object.values(decisions).map(decision => toQuestion(decision))
 
@@ -183,7 +190,7 @@ const byLabel = (
  * answer that `DecisionModel` rejects as invalid output.
  */
 export const toAnswer = (
-  decision: Decision.Any,
+  decision: ScoredDecision,
   probabilities: ReadonlyArray<number>,
 ): DecisionModel.ProviderAnswer => {
   switch (decision._tag) {
@@ -200,7 +207,10 @@ export const toAnswer = (
       return {
         _tag: 'Rate',
         rating: expectedLevel(probabilities),
-        probabilities: byLabel(decision.criteria, probabilities),
+        probabilities: byLabel(
+          decision.criteria.map(level => level.label),
+          probabilities,
+        ),
         confidence: scoreConfidence(probabilities),
       }
     case 'Probability':
@@ -216,7 +226,7 @@ export const toAnswer = (
  * `toQuestions(decisions)`.
  */
 export const toAnswers = (
-  decisions: Readonly<Record<string, Decision.Any>>,
+  decisions: Readonly<Record<string, ScoredDecision>>,
   probabilities: ReadonlyArray<ReadonlyArray<number>>,
 ): Record<string, DecisionModel.ProviderAnswer> =>
   Object.fromEntries(

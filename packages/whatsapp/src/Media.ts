@@ -35,7 +35,6 @@
 import {
   Clock,
   Context,
-  Crypto,
   Duration,
   Effect,
   Layer,
@@ -46,6 +45,7 @@ import {
   Semaphore,
   Stream,
 } from 'effect'
+import { SecureRandom } from 'effect/crypto'
 import { HttpBody, HttpClient, HttpIncomingMessage } from 'effect/http'
 import type { HttpClientError, HttpClientResponse } from 'effect/http'
 
@@ -533,7 +533,7 @@ const upload = Effect.fn('Media.upload')(function* (
   env: Env,
   plaintext: Uint8Array,
   type: MediaType,
-): Effect.fn.Return<Uploaded, MediaError, Crypto.Crypto> {
+): Effect.fn.Return<Uploaded, MediaError, SecureRandom.SecureRandom> {
   if (Option.isNone(MediaCrypto.uploadPath(type))) {
     return yield* mediaError('Protocol', `${type} media is never uploaded`)
   }
@@ -634,9 +634,9 @@ const downloadStream = (
 const make = Effect.fn('Media.make')(function* (): Effect.fn.Return<
   Media['Service'],
   never,
-  Connection | HttpClient.HttpClient | Crypto.Crypto
+  Connection | HttpClient.HttpClient | SecureRandom.SecureRandom
 > {
-  const crypto = yield* Crypto.Crypto
+  const crypto = yield* SecureRandom.SecureRandom
   const env: Env = {
     connection: yield* Connection,
     http: yield* HttpClient.HttpClient,
@@ -648,7 +648,7 @@ const make = Effect.fn('Media.make')(function* (): Effect.fn.Return<
     connection: options => connectionOf(env, options),
     upload: (plaintext, type) =>
       upload(env, plaintext, type).pipe(
-        Effect.provideService(Crypto.Crypto, crypto),
+        Effect.provideService(SecureRandom.SecureRandom, crypto),
       ),
     download: (reference, type) => download(env, reference, type),
     downloadStream: (reference, type) => downloadStream(env, reference, type),
@@ -657,7 +657,7 @@ const make = Effect.fn('Media.make')(function* (): Effect.fn.Return<
 
 /**
  * Uploads and downloads media. Requires the `Connection` (for the media
- * connection), an `HttpClient` (for the CDN) and `Crypto.Crypto`; the media
+ * connection), an `HttpClient` (for the CDN) and `SecureRandom.SecureRandom`; the media
  * host and the upload timeout come from `WhatsAppConfig`.
  *
  * ```ts
@@ -670,14 +670,14 @@ export class Media extends Context.Service<Media, MediaService>()(
   '@robotina/whatsapp/Media',
 ) {
   /**
-   * The media service on a `Connection`, an `HttpClient` and `Crypto.Crypto`.
+   * The media service on a `Connection`, an `HttpClient` and `SecureRandom.SecureRandom`.
    * The media connection cache lives as long as the layer; `WhatsAppConfig`
    * is read when the layer is built.
    */
   static readonly layer: Layer.Layer<
     Media,
     never,
-    Connection | HttpClient.HttpClient | Crypto.Crypto
+    Connection | HttpClient.HttpClient | SecureRandom.SecureRandom
   > = Layer.effect(Media, make())
 }
 

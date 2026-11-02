@@ -1,19 +1,14 @@
-import { Crypto, Effect, Layer, Ref, Schema } from 'effect'
+import { Effect, Layer, Ref, Schema } from 'effect'
+import { SecureRandom } from 'effect/crypto'
 
 import { assert, describe, it } from '@effect/vitest'
 
 import { AuthCreds, MessageKey } from './AuthCreds'
 import type { KeyPair } from './Types'
 
-/** A `Crypto` whose "random" bytes come from `fill`. */
+/** A `SecureRandom` whose "random" bytes come from `fill`. */
 const fakeCrypto = (fill: (size: number) => Uint8Array) =>
-  Layer.succeed(
-    Crypto.Crypto,
-    Crypto.make({
-      randomBytes: fill,
-      digest: (_algorithm, data) => Effect.succeed(data),
-    }),
-  )
+  Layer.succeed(SecureRandom.SecureRandom, SecureRandom.make(fill))
 
 const constantCrypto = (value: number) =>
   fakeCrypto(size => new Uint8Array(size).fill(value))
@@ -124,9 +119,9 @@ describe('AuthCreds.init', () => {
   it.effect('masks the registration id to 14 bits', () =>
     Effect.gen(function* () {
       const curve = yield* makeFakeCurve
-      const crypto = yield* Crypto.Crypto
+      const crypto = yield* SecureRandom.SecureRandom
       // all-ones randomness gives the largest uint16
-      assert.strictEqual(yield* crypto.randomIntBetween(0, 0xffff), 0xffff)
+      assert.strictEqual(yield* crypto.intBetween(0, 0xffff), 0xffff)
       const creds = yield* AuthCreds.init(curve.generateKeyPair, curve.sign)
       assert.strictEqual(creds.registrationId, 0x3fff)
     }).pipe(Effect.provide(constantCrypto(0xff))),

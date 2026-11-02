@@ -1,5 +1,6 @@
 import * as curve25519 from 'curve25519-js'
-import { Crypto, Effect, Layer } from 'effect'
+import { Effect, Layer } from 'effect'
+import { SecureRandom } from 'effect/crypto'
 
 import * as NodeCrypto from '@effect/platform-node/NodeCrypto'
 import { assert, describe, it } from '@effect/vitest'
@@ -136,11 +137,8 @@ describe('Curve vs curve25519-js', () => {
           const random = yield* randomBytes(64)
 
           const replay = Layer.succeed(
-            Crypto.Crypto,
-            Crypto.make({
-              randomBytes: () => Uint8Array.from(random),
-              digest: () => Effect.die('unused'),
-            }),
+            SecureRandom.SecureRandom,
+            SecureRandom.make(() => Uint8Array.from(random)),
           )
           const ours = yield* Curve.sign(seed, message).pipe(
             Effect.provide(replay),

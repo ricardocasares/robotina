@@ -17,14 +17,14 @@
     "lint": "oxlint src test && effect-tsgo patch --no-typescript --oxlint && oxlint --config .oxlintrc.effect.json --deny-warnings src test"
   },
   "dependencies": {
-    "@effect/platform-browser": "4.0.0",
+    "@effect/platform-browser": "4.1.0",
     "@huggingface/transformers": "4.3.1",
     "@huggingface/transformers-structured-output": "4.3.1",
-    "effect": "4.0.0"
+    "effect": "4.1.0"
   },
   "devDependencies": {
     "@effect/tsgo": "0.50.0",
-    "@effect/vitest": "4.0.0",
+    "@effect/vitest": "4.1.0",
     "@vitest/browser-playwright": "5.0.5",
     "@robotina/tsconfig": "workspace:*",
     "oxlint": "1.85.0",

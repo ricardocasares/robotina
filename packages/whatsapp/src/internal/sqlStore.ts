@@ -6,11 +6,14 @@ import { Array as Arr, Schema } from 'effect'
  */
 const PARAMETER_BUDGET = 900
 
-/** Splits `items` so a statement binding `paramsPerItem` each stays in budget. */
+/**
+ * Splits `items` so a statement binding `paramsPerItem` each stays in budget.
+ * Every batch is non-empty, which `sql.insert` requires.
+ */
 export const batches = <A>(
   items: ReadonlyArray<A>,
   paramsPerItem: number,
-): ReadonlyArray<ReadonlyArray<A>> =>
+): ReadonlyArray<Arr.NonEmptyReadonlyArray<A>> =>
   Arr.chunksOf(items, Math.max(1, Math.floor(PARAMETER_BUDGET / paramsPerItem)))
 
 /** Rows of `SELECT data ...`; drivers return untyped rows, so validate them. */

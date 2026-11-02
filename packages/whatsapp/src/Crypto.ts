@@ -1,4 +1,5 @@
-import { Crypto, Effect, Result, Schema } from 'effect'
+import { Effect, Result, Schema } from 'effect'
+import { SecureRandom } from 'effect/crypto'
 
 import { cbc, ctr, gcm } from '@noble/ciphers/aes.js'
 import { invert, mod } from '@noble/curves/abstract/modular.js'
@@ -8,7 +9,7 @@ import { invert, mod } from '@noble/curves/abstract/modular.js'
  *
  * Everything is a plain synchronous function over `Uint8Array` built on the
  * `@noble/*` packages, so it runs unchanged in the browser, Node and Bun. The
- * only side effect is randomness, which comes from Effect's `Crypto.Crypto`
+ * only side effect is randomness, which comes from Effect's `SecureRandom.SecureRandom`
  * service; the functions that need it (`randomBytes`, `Curve.generateKeyPair`,
  * `Curve.sign`) return Effects requiring that service and never fail.
  *
@@ -179,11 +180,11 @@ export const aesCtr = (
 // Randomness
 // ---------------------------------------------------------------------------
 
-/** `n` secure random bytes from the `Crypto.Crypto` service. */
+/** `n` secure random bytes from the `SecureRandom.SecureRandom` service. */
 export const randomBytes = (
   n: number,
-): Effect.Effect<Uint8Array, never, Crypto.Crypto> =>
-  Crypto.Crypto.use(crypto => crypto.randomBytes(n)).pipe(Effect.orDie)
+): Effect.Effect<Uint8Array, never, SecureRandom.SecureRandom> =>
+  SecureRandom.SecureRandom.use(crypto => crypto.randomBytes(n))
 
 // ---------------------------------------------------------------------------
 // Curve25519

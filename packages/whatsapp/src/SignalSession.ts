@@ -5,7 +5,7 @@
  * A {@link SessionRecord} holds every session with one remote device (one open
  * session and up to 40 closed ones). Each transition takes a record and returns
  * a new one; nothing is stored here, so a failed decryption can never leave a
- * half-advanced ratchet behind. The only effects are randomness (`Crypto.Crypto`,
+ * half-advanced ratchet behind. The only effects are randomness (`SecureRandom.SecureRandom`,
  * for ephemeral key pairs) and the clock (session timestamps). Persisting the
  * records, locking them and trusting identities is `SignalRepository`'s job.
  *
@@ -19,7 +19,8 @@
  *
  * @module
  */
-import { Clock, Crypto, Effect, Result, Schema } from 'effect'
+import { Clock, Effect, Result, Schema } from 'effect'
+import { SecureRandom } from 'effect/crypto'
 import { Base64 } from 'effect/encoding'
 
 import {
@@ -687,7 +688,7 @@ export const initOutgoing = Effect.fn('SignalSession.initOutgoing')(function* (
   record: SessionRecord,
   bundle: PreKeyBundle,
   ourIdentity: KeyPair,
-): Effect.fn.Return<SessionRecord, SignalError, Crypto.Crypto> {
+): Effect.fn.Return<SessionRecord, SignalError, SecureRandom.SecureRandom> {
   const baseKey = yield* Curve.generateKeyPair()
   const ratchetKey = yield* Curve.generateKeyPair()
   const now = yield* Clock.currentTimeMillis
@@ -983,7 +984,7 @@ const stepRatchet = (
 const ratchetFor = Effect.fnUntraced(function* (
   session: SessionState,
   message: ParsedWhisper,
-): Effect.fn.Return<SessionState, SignalError, Crypto.Crypto> {
+): Effect.fn.Return<SessionState, SignalError, SecureRandom.SecureRandom> {
   if (session.chains[b64(message.remoteKey)] !== undefined) return session
   const nextKeyPair = yield* Curve.generateKeyPair()
   return yield* Effect.fromResult(
@@ -1059,7 +1060,7 @@ const decryptWithSession = Effect.fnUntraced(function* (
   message: ParsedWhisper,
   ourIdentity: KeyPair,
   now: number,
-): Effect.fn.Return<Decrypted, SignalError, Crypto.Crypto> {
+): Effect.fn.Return<Decrypted, SignalError, SecureRandom.SecureRandom> {
   const stepped = yield* ratchetFor(session, message)
   const { chain, messageKey } = yield* Effect.fromResult(
     takeMessageKey(stepped, message),
@@ -1094,7 +1095,7 @@ const decryptWithAnySession = Effect.fnUntraced(function* (
   message: ParsedWhisper,
   ourIdentity: KeyPair,
   now: number,
-): Effect.fn.Return<Decrypted, SignalError, Crypto.Crypto> {
+): Effect.fn.Return<Decrypted, SignalError, SecureRandom.SecureRandom> {
   const errors: Array<SignalError> = []
   for (const session of sessionsByPreference(record)) {
     const outcome = yield* Effect.result(
@@ -1123,7 +1124,7 @@ export const decryptWhisper = Effect.fn('SignalSession.decryptWhisper')(
     record: SessionRecord,
     bytes: Uint8Array,
     ourIdentity: KeyPair,
-  ): Effect.fn.Return<DecryptResult, SignalError, Crypto.Crypto> {
+  ): Effect.fn.Return<DecryptResult, SignalError, SecureRandom.SecureRandom> {
     const message = yield* Effect.fromResult(parseWhisper(bytes))
     const now = yield* Clock.currentTimeMillis
     const { session, plaintext } = yield* decryptWithAnySession(
@@ -1154,7 +1155,11 @@ export const decryptPreKeyWhisper = Effect.fn(
   ourIdentity: KeyPair,
   ourSignedPreKey: KeyPair,
   ourPreKey?: KeyPair,
-): Effect.fn.Return<DecryptPreKeyResult, SignalError, Crypto.Crypto> {
+): Effect.fn.Return<
+  DecryptPreKeyResult,
+  SignalError,
+  SecureRandom.SecureRandom
+> {
   const now = yield* Clock.currentTimeMillis
   const incoming = yield* Effect.fromResult(
     incomingSession(

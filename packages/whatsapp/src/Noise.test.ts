@@ -1,4 +1,5 @@
-import { Cause, Crypto, Effect, Exit, Layer, Option, Result } from 'effect'
+import { Cause, Effect, Exit, Layer, Option, Result } from 'effect'
+import { SecureRandom } from 'effect/crypto'
 
 import { assert, describe, it, layer } from '@effect/vitest'
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js'
@@ -1119,15 +1120,12 @@ layer(layerTestCrypto)('Noise over a MemorySocket', it => {
  * initiator's ephemeral key, then the 32 bytes behind the responder's.
  */
 const scriptedDraws = (...draws: ReadonlyArray<Uint8Array>) =>
-  Layer.sync(Crypto.Crypto, () => {
+  Layer.sync(SecureRandom.SecureRandom, () => {
     let next = 0
-    return Crypto.make({
-      randomBytes: size => {
-        const draw = defined(draws[next++], `random draw #${next}`)
-        assert.strictEqual(draw.length, size)
-        return Uint8Array.from(draw)
-      },
-      digest: () => Effect.die('digest is not used by the handshake'),
+    return SecureRandom.make(size => {
+      const draw = defined(draws[next++], `random draw #${next}`)
+      assert.strictEqual(draw.length, size)
+      return Uint8Array.from(draw)
     })
   })
 

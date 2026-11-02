@@ -15,7 +15,8 @@
  *
  * @module
  */
-import { Context, Crypto, Effect, Layer, Option, Result } from 'effect'
+import { Context, Effect, Layer, Option, Result } from 'effect'
+import { SecureRandom } from 'effect/crypto'
 
 import { AuthStore } from './AuthStore'
 import type { AuthStoreError, KeyData } from './AuthStore'
@@ -96,15 +97,15 @@ const toSignalError = (error: SignalError | AuthStoreError): SignalError =>
 
 const makeSignalRepository = Effect.gen(function* () {
   const store = yield* AuthStore
-  const crypto = yield* Crypto.Crypto
+  const crypto = yield* SecureRandom.SecureRandom
 
   /** Every operation maps persistence failures and gets its randomness from `crypto`. */
   const operation = <A, E extends SignalError | AuthStoreError>(
-    self: Effect.Effect<A, E, Crypto.Crypto>,
+    self: Effect.Effect<A, E, SecureRandom.SecureRandom>,
   ): Effect.Effect<A, SignalError> =>
     self.pipe(
       Effect.mapError(toSignalError),
-      Effect.provideService(Crypto.Crypto, crypto),
+      Effect.provideService(SecureRandom.SecureRandom, crypto),
     )
 
   const credentials = store.creds.pipe(
@@ -527,6 +528,6 @@ export class SignalRepository extends Context.Service<
   static readonly layer: Layer.Layer<
     SignalRepository,
     never,
-    AuthStore | Crypto.Crypto
+    AuthStore | SecureRandom.SecureRandom
   > = Layer.effect(SignalRepository, makeSignalRepository)
 }

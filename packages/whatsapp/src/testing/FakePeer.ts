@@ -1,5 +1,6 @@
-import { Clock, Context, Crypto, Effect, Layer, Option, Ref } from 'effect'
+import { Clock, Context, Effect, Layer, Option, Ref } from 'effect'
 import type { Scope } from 'effect'
+import { SecureRandom } from 'effect/crypto'
 
 import { AuthCreds } from '../AuthCreds'
 import type { MessageKey } from '../AuthCreds'
@@ -329,10 +330,11 @@ const die = (message: string) => Effect.die(new Error(`FakePeer: ${message}`))
  */
 export const make = Effect.fn('FakePeer.make')(function* (
   options: FakePeerOptions,
-): Effect.fn.Return<FakePeer, never, Scope.Scope | Crypto.Crypto> {
-  const crypto = yield* Crypto.Crypto
-  const provide = <A, E>(self: Effect.Effect<A, E, Crypto.Crypto>) =>
-    Effect.provideService(self, Crypto.Crypto, crypto)
+): Effect.fn.Return<FakePeer, never, Scope.Scope | SecureRandom.SecureRandom> {
+  const crypto = yield* SecureRandom.SecureRandom
+  const provide = <A, E>(
+    self: Effect.Effect<A, E, SecureRandom.SecureRandom>,
+  ) => Effect.provideService(self, SecureRandom.SecureRandom, crypto)
 
   const decoded = Jid.decode(options.jid)
   if (Option.isNone(decoded)) return yield* die(`not a JID: ${options.jid}`)

@@ -378,16 +378,18 @@ after a close delimiter are trimmed from the following text.
 ```ts
 /** JSON as kev renders TypeSafe states: `key: value` and `- item` lines, nesting indented two spaces. */
 export const render: (value: Schema.Json, indent?: number) => string
-export const toQuestion: (decision: Decision.Any) => DecisionQuestion
+/** Every decision kind but `Locate`, which the provider does not opt in to. */
+export type ScoredDecision = Exclude<Decision.Any, Decision.Locate>
+export const toQuestion: (decision: ScoredDecision) => DecisionQuestion
 export const toQuestions: (
-  decisions: Record<string, Decision.Any>,
+  decisions: Record<string, ScoredDecision>,
 ) => Array<DecisionQuestion>
 export const toAnswer: (
-  decision: Decision.Any,
+  decision: ScoredDecision,
   probabilities: ReadonlyArray<number>,
 ) => DecisionModel.ProviderAnswer
 export const toAnswers: (
-  decisions: Record<string, Decision.Any>,
+  decisions: Record<string, ScoredDecision>,
   probabilities: ReadonlyArray<ReadonlyArray<number>>,
 ) => Record<string, DecisionModel.ProviderAnswer>
 export const choiceConfidence, scoreConfidence, expectedLevel, optionText
@@ -400,10 +402,14 @@ reference for running `DecisionModel` requests on these models:
 - State: `null` is empty, scalars are written as they are (booleans as
   Python prints them, `True`/`False`), arrays become `- item` lines, objects
   `key: value` lines with nested containers on the following lines.
+  Instructions and descriptions, which may be structured JSON, render the
+  same way.
 - `Classify`: one option per criterion, `label` or `label: description`.
-  `Rate`: the levels, lowest first. `Probability`: `no` and `yes` (the
-  options both families were trained with), each followed by
+  `Rate`: each level's description, lowest first. `Probability`: `no` and
+  `yes` (the options both families were trained with), each followed by
   `: description` when the decision has `criteria`.
+- `Locate` is not supported: the provider does not set `supportsLocate`, so
+  `DecisionModel` rejects locate decisions before they reach it.
 - Answers: `Classify` takes the most likely label (the first on ties);
   `Rate` reports the expected level `Σ i·p(i)`, clamped to the scale against
   rounding; `Probability` is `p(yes)`. Confidences follow TypeSafe's reference

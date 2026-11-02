@@ -9,10 +9,10 @@
     "lint": "oxlint src && effect-tsgo patch --no-typescript --oxlint && oxlint --config .oxlintrc.effect.json --deny-warnings src"
   },
   "dependencies": {
-    "@effect/platform-bun": "4.0.0",
-    "@effect/sql-sqlite-bun": "4.0.0",
+    "@effect/platform-bun": "4.1.0",
+    "@effect/sql-sqlite-bun": "4.1.0",
     "@robotina/whatsapp": "workspace:*",
-    "effect": "4.0.0",
+    "effect": "4.1.0",
     "qrcode-terminal": "^0.12.0"
   },
   "devDependencies": {

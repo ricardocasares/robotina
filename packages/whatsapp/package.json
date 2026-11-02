@@ -16,13 +16,13 @@
     "@noble/ciphers": "^2.4.0",
     "@noble/curves": "^2.4.0",
     "@noble/hashes": "^2.4.0",
-    "effect": "4.0.0"
+    "effect": "4.1.0"
   },
   "devDependencies": {
-    "@effect/platform-node": "4.0.0",
-    "@effect/sql-pglite": "4.0.0",
+    "@effect/platform-node": "4.1.0",
+    "@effect/sql-pglite": "4.1.0",
     "@effect/tsgo": "0.50.0",
-    "@effect/vitest": "4.0.0",
+    "@effect/vitest": "4.1.0",
     "@electric-sql/pglite": "^0.5.12",
     "@robotina/tsconfig": "workspace:*",
     "curve25519-js": "^0.0.4",

@@ -71,14 +71,14 @@ const runUntilLoggedOut = program.pipe(
 
 ## Layers
 
-| Service            | Provided by                                             | Needs                                                       |
-| ------------------ | ------------------------------------------------------- | ----------------------------------------------------------- |
-| `WhatsAppClient`   | `WhatsAppClient.layer`, `WhatsAppClient.layerWebSocket` | `Connection`, `SignalRepository`, `Media`, stores, `Crypto` |
-| `Connection`       | `Connection.layer`, `Connection.layerWebSocket`         | `Socket.Socket` or `Socket.WebSocketConstructor`            |
-| `Media`            | `Media.layer`                                           | `Connection`, `HttpClient.HttpClient`, `Crypto`             |
-| `SignalRepository` | `SignalRepository.layer`                                | `AuthStore`, `Crypto.Crypto`                                |
-| `AuthStore`        | `AuthStore.layerMemory`, `AuthStore.layerSql`           | `SqlClient.SqlClient` for the SQL layer                     |
-| `MessageStore`     | `MessageStore.layerMemory`, `MessageStore.layerSql`     | `SqlClient.SqlClient` for the SQL layer                     |
+| Service            | Provided by                                             | Needs                                                             |
+| ------------------ | ------------------------------------------------------- | ----------------------------------------------------------------- |
+| `WhatsAppClient`   | `WhatsAppClient.layer`, `WhatsAppClient.layerWebSocket` | `Connection`, `SignalRepository`, `Media`, stores, `SecureRandom` |
+| `Connection`       | `Connection.layer`, `Connection.layerWebSocket`         | `Socket.Socket` or `Socket.WebSocketConstructor`                  |
+| `Media`            | `Media.layer`                                           | `Connection`, `HttpClient.HttpClient`, `SecureRandom`             |
+| `SignalRepository` | `SignalRepository.layer`                                | `AuthStore`, `SecureRandom`                                       |
+| `AuthStore`        | `AuthStore.layerMemory`, `AuthStore.layerSql`           | `SqlClient.SqlClient` for the SQL layer                           |
+| `MessageStore`     | `MessageStore.layerMemory`, `MessageStore.layerSql`     | `SqlClient.SqlClient` for the SQL layer                           |
 
 Configuration lives in the `WhatsAppConfig` reference; override pieces with
 `withConfig({ ... })`.

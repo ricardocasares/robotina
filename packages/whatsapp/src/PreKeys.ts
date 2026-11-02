@@ -1,4 +1,5 @@
-import { Crypto, Effect, Option } from 'effect'
+import { Effect, Option } from 'effect'
+import { SecureRandom } from 'effect/crypto'
 
 import type { AuthCreds } from './AuthCreds'
 import type { AuthStore, AuthStoreError } from './AuthStore'
@@ -81,7 +82,7 @@ export const generateNext = Effect.fn('PreKeys.generateNext')(function* (
 ): Effect.fn.Return<
   { readonly creds: AuthCreds; readonly preKeys: ReadonlyArray<PreKey> },
   AuthStoreError,
-  Crypto.Crypto
+  SecureRandom.SecureRandom
 > {
   const ids = range(creds.firstUnuploadedPreKeyId, count)
   const stored = yield* store.getKeys('pre-key', ids.map(String))

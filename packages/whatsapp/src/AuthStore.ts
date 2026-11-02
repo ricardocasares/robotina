@@ -202,7 +202,11 @@ const makeSqlBackend = Effect.gen(function* () {
     )
 
   const upsertKeys = (
-    rows: ReadonlyArray<{ kind: KeyKind; id: string; data: string }>,
+    rows: Arr.NonEmptyReadonlyArray<{
+      kind: KeyKind
+      id: string
+      data: string
+    }>,
   ) =>
     sql`INSERT INTO wa_keys ${sql.insert(rows)} ON CONFLICT (kind, id) DO UPDATE SET data = EXCLUDED.data`
 

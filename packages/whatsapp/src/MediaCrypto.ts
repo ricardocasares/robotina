@@ -11,7 +11,7 @@
  * sees the key.
  *
  * Everything here is plain synchronous code over `Uint8Array`, except
- * {@link encrypt}, which needs randomness from `Crypto.Crypto`, and
+ * {@link encrypt}, which needs randomness from `SecureRandom.SecureRandom`, and
  * {@link decryptStream}, which is a `Stream` transformation. Decryption
  * returns a `Result` with a {@link MediaCryptoError}; nothing throws on
  * untrusted input.
@@ -24,7 +24,8 @@
  *
  * @module
  */
-import { Crypto, Effect, Option, Result, Schema, Stream } from 'effect'
+import { Effect, Option, Result, Schema, Stream } from 'effect'
+import { SecureRandom } from 'effect/crypto'
 import { Base64Url } from 'effect/encoding'
 
 import { cbc } from '@noble/ciphers/aes.js'
@@ -268,12 +269,12 @@ export const encryptWithKey = (
 
 /**
  * Encrypts a media blob under a fresh random 32-byte media key from the
- * `Crypto.Crypto` service. See {@link encryptWithKey} for the format.
+ * `SecureRandom.SecureRandom` service. See {@link encryptWithKey} for the format.
  */
 export const encrypt = Effect.fnUntraced(function* (
   plaintext: Uint8Array,
   type: MediaType,
-): Effect.fn.Return<Encrypted, never, Crypto.Crypto> {
+): Effect.fn.Return<Encrypted, never, SecureRandom.SecureRandom> {
   const mediaKey = yield* randomBytes(MEDIA_KEY_LENGTH)
   return encryptWithKey(plaintext, mediaKey, type)
 })

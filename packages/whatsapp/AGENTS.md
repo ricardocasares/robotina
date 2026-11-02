@@ -27,13 +27,15 @@ All three must pass before a module is considered done.
 
 - No Node built-ins (`crypto`, `zlib`, `Buffer`, `events`). Use `Uint8Array`,
   `TextEncoder`/`TextDecoder`, `DecompressionStream`, and the `@noble/*`
-  packages for crypto. Randomness comes from Effect's `Crypto.Crypto` service.
-- Imports from the `effect` package only (`effect`, `effect/socket`,
-  `effect/sql`, `effect/encoding`, `effect/http`, `effect/testing`). Platform
-  packages (`@effect/platform-*`, `@effect/sql-*`) are dev dependencies used
-  in tests and by consumers, never by `src/` at runtime. HTTP goes through the
-  `HttpClient.HttpClient` service of `effect/http`, which the consumer provides
-  (`FetchHttpClient.layer`); tests use `testing/FakeMediaServer.ts`.
+  packages for crypto. Randomness comes from Effect's
+  `SecureRandom.SecureRandom` service (`effect/crypto`).
+- Imports from the `effect` package only (`effect`, `effect/crypto`,
+  `effect/socket`, `effect/sql`, `effect/encoding`, `effect/http`,
+  `effect/testing`). Platform packages (`@effect/platform-*`, `@effect/sql-*`)
+  are dev dependencies used in tests and by consumers, never by `src/` at
+  runtime. HTTP goes through the `HttpClient.HttpClient` service of
+  `effect/http`, which the consumer provides (`FetchHttpClient.layer`); tests
+  use `testing/FakeMediaServer.ts`.
 - `@noble/*` imports use the subpath form with the `.js` suffix the v2 exports maps require, e.g. `@noble/hashes/sha2.js`,
   `@noble/curves/ed25519`. Check the installed `.d.ts` for the exact API.
 
