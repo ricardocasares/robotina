@@ -6,12 +6,14 @@ import {
   type ModelKind,
   kindLabel,
 } from './domain/modelCatalogue'
+import { Ownership } from './domain/ownership'
 import * as Shell from './layout/shell'
 import { Message } from './message'
 import type { Model } from './model'
 import * as ChatArea from './page/chat/page'
 import * as Home from './page/home'
 import * as NotFound from './page/notFound'
+import * as OtherTab from './page/otherTab'
 import * as Settings from './page/settings/page'
 import type { AppRoute, ChatRoute } from './route'
 import * as ThemeMenu from './themeMenu'
@@ -90,7 +92,13 @@ const page = (model: Model, h: HtmlBuilder<Message>): Html =>
     }),
   )
 
-export const view = (model: Model, h: HtmlBuilder<Message>): Document => ({
+const notice = (title: string, body: Html): Document => ({
+  title: `${title} | ${SITE_TITLE}`,
+  body,
+})
+
+/** The app itself: the shell around the routed page. */
+const app = (model: Model, h: HtmlBuilder<Message>): Document => ({
   title: documentTitle(model.route),
   body: h.submodel({
     slotId: 'shell',
@@ -107,3 +115,16 @@ export const view = (model: Model, h: HtmlBuilder<Message>): Document => ({
     toParentMessage: message => Message.GotShellMessage({ message }),
   }),
 })
+
+/** The app while this tab owns Robotina or is still asking for the lock; a notice while another tab runs it. */
+export const view = (model: Model, h: HtmlBuilder<Message>): Document =>
+  Ownership.match<Document>(model.ownership, {
+    Claiming: () => app(model, h),
+    Owned: () => app(model, h),
+    Elsewhere: () =>
+      notice('Open in another tab', OtherTab.elsewhere(false, h)),
+    TakingOver: () =>
+      notice('Open in another tab', OtherTab.elsewhere(true, h)),
+    Failed: ({ reason }) =>
+      notice('Cannot run here', OtherTab.failed(reason, h)),
+  })

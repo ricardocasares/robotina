@@ -4,6 +4,7 @@ import { Subscription } from 'foldkit'
 import { Theme } from '@robotina/ui'
 
 import { streamConnectivity } from './domain/connectivity'
+import { maybeSince } from './domain/ownership'
 import { attemptOf, fromConnectionState, isAcquired } from './domain/session'
 import { Message } from './message'
 import type { Model } from './model'
@@ -11,6 +12,7 @@ import * as ChatArea from './page/chat/page'
 import * as Settings from './page/settings/page'
 import { SessionEvent, toSessionEvent } from './whatsapp/events'
 import { Session, type SessionService } from './whatsapp/session'
+import { TabLock, type TabLockService } from './whatsapp/tabLock'
 
 const systemTheme = Subscription.make<Model, Message>()(entry => ({
   systemTheme: entry(
@@ -54,6 +56,36 @@ const settingsSubscriptions = Subscription.lift(Settings.subscriptions)<
   toParentMessage: message => Message.GotSettingsMessage({ message }),
   when: { progress: model => model.engine._tag === 'Ready' },
 })
+
+/** One `LostTabLock` once another tab takes over the lock this tab holds. */
+const lostTabLockMessages: Stream.Stream<Message, never, TabLockService> =
+  Stream.unwrap(
+    TabLock.get.pipe(
+      Effect.map(({ lost }) =>
+        Stream.fromEffect(Effect.as(lost, Message.LostTabLock())),
+      ),
+      Effect.catchTag('ResourceNotAvailable', () =>
+        Effect.succeed(Stream.empty),
+      ),
+    ),
+  )
+
+/** Watches for a takeover while this tab owns Robotina; `since` is a dependency, so the grant a restored Model receives restarts the watch. */
+const tabLock = Subscription.make<Model, Message, TabLockService>()(entry => ({
+  tabLock: entry(
+    { maybeSince: Schema.Option(Schema.Number) },
+    {
+      modelToDependencies: model => ({
+        maybeSince: maybeSince(model.ownership),
+      }),
+      dependenciesToStream: ({ maybeSince: maybeOwnedSince }) =>
+        Stream.when(
+          lostTabLockMessages,
+          Effect.sync(() => Option.isSome(maybeOwnedSince)),
+        ),
+    },
+  ),
+}))
 
 const toRootMessage = (event: SessionEvent): Message =>
   SessionEvent.match<Message>(event, {
@@ -126,6 +158,7 @@ export const subscriptions = Subscription.aggregate(
   systemTheme,
   connectivity,
   settingsSubscriptions,
+  tabLock,
   connection,
   chatSubscriptions,
 )

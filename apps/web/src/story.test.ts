@@ -10,6 +10,7 @@ import { Menu } from '@robotina/ui'
 
 import { EngineState } from './ai/engine'
 import { decode as decodeJid } from './domain/chatJid'
+import { Ownership } from './domain/ownership'
 import { ConnectionSnapshot, Link, SessionState } from './domain/session'
 import * as Shell from './layout/shell'
 import { init } from './main'
@@ -20,6 +21,7 @@ import * as ChatArea from './page/chat/page'
 import * as Settings from './page/settings/page'
 import { AppRoute } from './route'
 import {
+  EvictOtherTab,
   LoadExternal,
   NavigateInternal,
   ReplaceUrl,
@@ -31,6 +33,7 @@ import {
   update,
 } from './update'
 import { DatabaseState } from './whatsapp/database'
+import { TabLockError, TabLockHeld } from './whatsapp/tabLock'
 
 const urlOf = (pathname: string): Url => ({
   protocol: 'http:',
@@ -54,6 +57,7 @@ const startingModel: Model = {
   themeMenu: Menu.init({ id: 'theme-menu', isAnimated: true }),
   connectivity: 'Online',
   engine: EngineState.Starting(),
+  ownership: Ownership.Claiming(),
   database: DatabaseState.Starting(),
   session: SessionState.Idle(),
   shell: Shell.init(),
@@ -642,6 +646,245 @@ describe('database and session', () => {
     )
     expect(reconnected.model.session).toStrictEqual(
       SessionState.Connecting({ attempt: 5 }),
+    )
+  })
+})
+
+describe('one tab at a time', () => {
+  const me = { id: '5491112345678@s.whatsapp.net', name: 'Rick' }
+
+  const withOwnership =
+    (ownership: Ownership) =>
+    (model: Model): Model =>
+      modifyFields(model, { ownership: () => ownership })
+
+  const running: Model = modifyFields(startingModel, {
+    ownership: () => Ownership.Owned({ since: 1 }),
+    database: () => DatabaseState.Ready({ link: Link.Linked({ me }) }),
+    session: () => SessionState.Connected({ attempt: 3, me }),
+  })
+
+  const elsewhere: Model = withOwnership(Ownership.Elsewhere())(startingModel)
+
+  const wantsLock = (model: Model): boolean =>
+    Option.isSome(managedResources.tabLock.modelToMaybeRequirements(model))
+
+  const wantsDatabase = (model: Model): boolean =>
+    Option.isSome(managedResources.database.modelToMaybeRequirements(model))
+
+  const wantsSession = (model: Model): boolean =>
+    Option.isSome(managedResources.session.modelToMaybeRequirements(model))
+
+  test('boot asks for the lock and opens nothing until it is granted', () => {
+    const booted = init(
+      {
+        theme: { preference: 'System', systemTheme: 'Light' },
+        connectivity: 'Online',
+      },
+      urlOf('/chat'),
+    )
+
+    expect(booted.model.ownership).toStrictEqual(Ownership.Claiming())
+    expect(wantsLock(booted.model)).toBe(true)
+    expect(wantsDatabase(booted.model)).toBe(false)
+  })
+
+  test('a granted lock makes the tab the owner, which opens the database', () => {
+    story(
+      update,
+      given(startingModel),
+      message(Message.GrantedTabLock({ since: 1000 })),
+      model(model => {
+        expect(model.ownership).toStrictEqual(Ownership.Owned({ since: 1000 }))
+        expect(model.database).toStrictEqual(DatabaseState.Starting())
+        expect(model.session).toStrictEqual(SessionState.Idle())
+        expect(wantsLock(model)).toBe(true)
+        expect(wantsDatabase(model)).toBe(true)
+      }),
+      Command.expectNone(),
+      message(Message.StartedDatabase({ link: Link.Unlinked() })),
+      model(model => {
+        expect(model.session).toStrictEqual(
+          SessionState.Connecting({ attempt: 1 }),
+        )
+        expect(wantsSession(model)).toBe(true)
+      }),
+    )
+  })
+
+  test('a lock held by another tab shows it is open elsewhere and opens nothing', () => {
+    story(
+      update,
+      given(startingModel),
+      message(Message.DeniedTabLock()),
+      model(model => {
+        expect(model.ownership).toStrictEqual(Ownership.Elsewhere())
+        expect(wantsLock(model)).toBe(true)
+        expect(wantsDatabase(model)).toBe(false)
+        expect(wantsSession(model)).toBe(false)
+      }),
+      Command.expectNone(),
+    )
+  })
+
+  test('a restored owner the new page loses the lock race stops', () => {
+    story(
+      update,
+      given(running),
+      message(Message.DeniedTabLock()),
+      model(model => {
+        expect(model.ownership).toStrictEqual(Ownership.Elsewhere())
+        expect(model.database).toStrictEqual(DatabaseState.Starting())
+        expect(model.session).toStrictEqual(SessionState.Idle())
+        expect(wantsDatabase(model)).toBe(false)
+        expect(wantsSession(model)).toBe(false)
+      }),
+      Command.expectNone(),
+    )
+  })
+
+  test('a restored owner granted the lock again keeps what it restored', () => {
+    story(
+      update,
+      given(running),
+      message(Message.GrantedTabLock({ since: 2 })),
+      model(model => {
+        expect(model.ownership).toStrictEqual(Ownership.Owned({ since: 2 }))
+        expect(model.database).toStrictEqual(running.database)
+        expect(model.session).toStrictEqual(running.session)
+      }),
+      Command.expectNone(),
+    )
+  })
+
+  test('another tab taking over stops Robotina here', () => {
+    story(
+      update,
+      given(running),
+      message(Message.LostTabLock()),
+      model(model => {
+        expect(model.ownership).toStrictEqual(Ownership.Elsewhere())
+        expect(model.database).toStrictEqual(DatabaseState.Starting())
+        expect(model.session).toStrictEqual(SessionState.Idle())
+        expect(wantsDatabase(model)).toBe(false)
+        expect(wantsSession(model)).toBe(false)
+      }),
+      Command.expectNone(),
+    )
+  })
+
+  test('a loss reported after the tab already stopped changes nothing', () => {
+    story(
+      update,
+      given(elsewhere),
+      message(Message.LostTabLock()),
+      model(model => {
+        expect(model).toStrictEqual(elsewhere)
+      }),
+      Command.expectNone(),
+    )
+  })
+
+  test('Use here evicts the other tab, then asks for the lock again', () => {
+    story(
+      update,
+      given(elsewhere),
+      message(Message.ClickedUseHere()),
+      model(model => {
+        expect(model.ownership).toStrictEqual(Ownership.TakingOver())
+        expect(wantsLock(model)).toBe(false)
+      }),
+      Command.expectExact(EvictOtherTab()),
+      Command.resolve(EvictOtherTab, Message.CompletedEvictOtherTab()),
+      model(model => {
+        expect(model.ownership).toStrictEqual(Ownership.Claiming())
+        expect(wantsLock(model)).toBe(true)
+        expect(wantsDatabase(model)).toBe(false)
+      }),
+      message(Message.GrantedTabLock({ since: 5 })),
+      model(model => {
+        expect(model.ownership).toStrictEqual(Ownership.Owned({ since: 5 }))
+        expect(wantsDatabase(model)).toBe(true)
+      }),
+    )
+  })
+
+  test('Use here while taking over evicts no second time', () => {
+    story(
+      update,
+      given(withOwnership(Ownership.TakingOver())(startingModel)),
+      message(Message.ClickedUseHere()),
+      model(model => {
+        expect(model.ownership).toStrictEqual(Ownership.TakingOver())
+      }),
+      Command.expectNone(),
+    )
+  })
+
+  test('a tab that ran elsewhere starts afresh once it owns Robotina', () => {
+    const drifted = modifyFields(elsewhere, {
+      session: () => SessionState.Connecting({ attempt: 4 }),
+      database: () => DatabaseState.Failed({ reason: 'closed' }),
+    })
+
+    story(
+      update,
+      given(drifted),
+      message(Message.GrantedTabLock({ since: 9 })),
+      model(model => {
+        expect(model.ownership).toStrictEqual(Ownership.Owned({ since: 9 }))
+        expect(model.database).toStrictEqual(DatabaseState.Starting())
+        expect(model.session).toStrictEqual(SessionState.Idle())
+      }),
+      Command.expectNone(),
+    )
+  })
+
+  test('a failed lock request or eviction gives up on the lock', () => {
+    story(
+      update,
+      given(startingModel),
+      message(
+        Message.FailedRequestTabLock({
+          reason: 'This browser has no Web Locks.',
+        }),
+      ),
+      model(model => {
+        expect(model.ownership).toStrictEqual(
+          Ownership.Failed({ reason: 'This browser has no Web Locks.' }),
+        )
+        expect(wantsLock(model)).toBe(false)
+        expect(wantsDatabase(model)).toBe(false)
+      }),
+      Command.expectNone(),
+    )
+    story(
+      update,
+      given(elsewhere),
+      message(Message.ClickedUseHere()),
+      Command.resolve(
+        EvictOtherTab,
+        Message.FailedEvictOtherTab({ reason: 'aborted' }),
+      ),
+      model(model => {
+        expect(model.ownership).toStrictEqual(
+          Ownership.Failed({ reason: 'aborted' }),
+        )
+        expect(wantsLock(model)).toBe(false)
+      }),
+    )
+  })
+
+  test('the lock held elsewhere is a denial, any other acquire error a failure', () => {
+    const { onAcquireError } = managedResources.tabLock
+
+    expect(onAcquireError(new TabLockHeld())).toStrictEqual(
+      Message.DeniedTabLock(),
+    )
+    expect(
+      onAcquireError(new TabLockError({ message: 'Lock request aborted' })),
+    ).toStrictEqual(
+      Message.FailedRequestTabLock({ reason: 'Lock request aborted' }),
     )
   })
 })

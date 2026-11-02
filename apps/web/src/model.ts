@@ -4,6 +4,7 @@ import { Menu, Theme } from '@robotina/ui'
 
 import { EngineState } from './ai/engine'
 import { Connectivity } from './domain/connectivity'
+import { Ownership } from './domain/ownership'
 import { SessionState } from './domain/session'
 import * as Shell from './layout/shell'
 import * as ChatArea from './page/chat/page'
@@ -17,6 +18,7 @@ export const Model = Schema.Struct({
   themeMenu: Menu.Model,
   connectivity: Connectivity,
   engine: EngineState,
+  ownership: Ownership,
   database: DatabaseState,
   session: SessionState,
   shell: Shell.Model,

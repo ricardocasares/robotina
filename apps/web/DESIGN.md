@@ -55,6 +55,7 @@ app adds are:
 | `src/view.ts`, `src/layout/**`              | root       | The document, the shell (sidebar, top bar, sheet), the logo.                            |
 | `src/page/home.ts`, `src/page/notFound.ts`  | root       | The landing page and the fallback.                                                      |
 | `src/page/settings/page.ts`                 | root       | The settings area: section nav and the Models page slot.                                |
+| `src/page/otherTab.ts`                      | root       | The notice a tab shows instead of the app while Robotina runs in another tab.           |
 | `src/scene.test.ts`, `src/story.test.ts`    | root       | Cross-page flows: routes, engine lifecycle, connectivity.                               |
 | `src/page/settings/models/**`               | models     | The Models page Submodel, its Commands, row view and tests.                             |
 | `src/domain/session.ts`                     | integrator | `Link`, `ConnectionSnapshot`, `SessionState` and its transitions.                       |
@@ -67,6 +68,8 @@ app adds are:
 | `src/domain/chatMessage.ts`                 | thread     | `ChatMessage`, `MessageContent`, `DeliveryStatus`: a stored message decoded for the UI. |
 | `src/domain/thread.ts`                      | thread     | `Thread`: the loaded messages of one chat and where older ones come from.               |
 | `src/domain/messageTime.ts`                 | thread     | Clock, list and day labels for message timestamps.                                      |
+| `src/domain/ownership.ts`                   | integrator | `Ownership`: whether Robotina runs in this tab, and the tab lock's requirements.        |
+| `src/whatsapp/tabLock.ts`                   | integrator | The two Web Locks: the `TabLock` resource, `evictOtherTab`, `databaseLock`.             |
 | `src/whatsapp/database.ts`                  | integrator | The PGlite database, the `Database` resource, `DatabaseState`.                          |
 | `src/whatsapp/session.ts`                   | integrator | The WhatsApp client as the `Session` resource; the browser layers.                      |
 | `src/whatsapp/events.ts`                    | integrator | `WhatsAppEvent` → root and chat-page Messages.                                          |
@@ -675,8 +678,10 @@ reference-counts what it builds: the database layer is built once and
 survives every reconnection, because the `database` resource holds it.
 
 - **`database`** (`Database` tag, `src/whatsapp/database.ts`): requirements
-  `Option<null>`, always `Some`, so it is acquired at boot and never
-  released. `acquire` builds `PgliteClient.layer({ dataDir: 'idb://robotina' })`
+  `Option<null>`, `Some` while this tab owns Robotina (see
+  [One tab at a time](#one-tab-at-a-time)), so it is acquired once the tab
+  lock is granted and released when another tab takes over. `acquire` builds
+  `PgliteClient.layer({ dataDir: 'idb://robotina' })` over `databaseLock`
   (strict durability: PGlite's relaxed mode loses writes on a reload, which
   for credentials means pairing again) with `AuthStore.layerSql`,
   `MessageStore.layerSql` and `ChatStore.layerSql` on top, through the memo
@@ -688,7 +693,8 @@ survives every reconnection, because the `database` resource holds it.
   from `Idle` to `Connecting(1)` and tells the chat area
   (`Chat.informDatabaseReady`), so a thread opened at boot reads its page.
 - **`session`** (`Session` tag, `src/whatsapp/session.ts`): requirements
-  `Option<{ attempt }>` from `SessionState.maybeRequirements`, so a new
+  `Option<{ attempt }>` from `SessionState.maybeRequirements` while this tab
+  owns Robotina (`None` otherwise), so a new
   attempt releases the old connection (the layer scope closes the socket) and
   dials again. `acquire` builds `WhatsAppClient.layerWebSocket` over the
   memoised database layer, `BrowserSocket.layerWebSocketConstructor`,
@@ -716,10 +722,69 @@ The root (`src/update.ts`) owns the lifecycle policy:
   resets its QR state when a new attempt starts and requests the pairing
   code again once the new connection is pairing.
 
+### One tab at a time
+
+Every tab used to open its own PGlite on `idb://robotina` (each keeps its
+own memory and flushes it over the others') and its own WhatsApp
+connection (which replaces the others', or pairs again as another device).
+Now Robotina runs in one tab at a time, kept so by two Web Locks
+(`src/whatsapp/tabLock.ts`):
+
+- **`robotina-tab`** names the tab Robotina runs in. The **`tabLock`**
+  Managed Resource (`TabLock` tag) asks for it with `ifAvailable`: granted
+  → `GrantedTabLock { since }` (when it was granted); held by another tab
+  → `DeniedTabLock`; no Web Locks or a rejected request →
+  `FailedRequestTabLock { reason }`. It holds the lock until released, and
+  its value's `lost` completes when another tab steals the lock.
+  `evictOtherTab` steals it with `steal: true` and lets go at once.
+- **`robotina-database`** is held for as long as PGlite is open:
+  `databaseLock` is a layer under the PGlite client in the memoised database
+  layer, built first and so released last, after PGlite closes. Nobody
+  steals it. The WhatsApp client is built over that layer, so a tab opens
+  the database and connects only while it holds this lock: a tab that takes
+  over waits until the evicted tab has closed both, and so does a page whose
+  restored Model wrongly says it runs Robotina. The same lock also orders a
+  PGlite this page reopens after the memo map dropped the last one, because
+  the memo map forgets an entry before its finalizers finish.
+
+The root Model keeps `ownership: Ownership` (`src/domain/ownership.ts`):
+
+```ts
+Claiming | Owned { since } | Elsewhere | TakingOver | Failed { reason }
+```
+
+- The tab lock is wanted in `Claiming`, `Owned` and `Elsewhere`
+  (`maybeLockRequirements`): `Elsewhere` keeps asking so that a Model
+  restored after a dev reload (Foldkit restores every tab from the same
+  preserved Model) checks the lock again. `TakingOver` and `Failed` want none.
+- The database and the session are wanted only while `Owned`. `DeniedTabLock`,
+  `FailedRequestTabLock` and `LostTabLock` (while `Owned`) put the database
+  back to `Starting` and the session to `Idle`, so both resources are released
+  and nothing reconnects; `GrantedTabLock` from any other state does the same
+  before the database opens again, so a late Message from before cannot leave
+  the session half started. A restored `Owned` granted again keeps what it
+  restored.
+- `ClickedUseHere` (only from `Elsewhere`: a second eviction would steal this
+  tab's own lock) → `TakingOver` and `EvictOtherTab`, whose
+  `CompletedEvictOtherTab` → `Claiming`, which asks for the lock again;
+  `FailedEvictOtherTab { reason }` → `Failed`.
+- The **`tabLock`** subscription, while `Owned`: `TabLock.get`, then `lost` →
+  `LostTabLock`. Its dependency is `since`, so the grant a restored Model
+  receives restarts the watch.
+
+The view (`src/view.ts`) renders the app while `Claiming` or `Owned` and,
+otherwise, `src/page/otherTab.ts` without the shell: the mark, "Robotina is
+open in another tab", why this tab is idle, and a `Use here` button (disabled,
+with a spinner, while `TakingOver`); `Failed` shows the reason and asks for a
+reload. The document title is `Open in another tab | Robotina` (`Cannot run
+here | Robotina` while `Failed`).
+
 ### Subscriptions
 
-`src/subscription.ts` lifts two sources (`src/whatsapp/events.ts` does the
+`src/subscription.ts` lifts three sources (`src/whatsapp/events.ts` does the
 mapping):
+
+- **`tabLock`**, while `Owned`: the takeover watch above.
 
 - **`connection`**, while `SessionState.isAcquired`: `Session.get`, then
   `client.state.changes` (which emits the current state first) mapped through
@@ -1149,5 +1214,14 @@ task, one dev server port per task.
 - The phone sends the history once, right after linking. A chat the
   directory missed then only comes back by unlinking and linking again;
   rebuilding the list from the stored messages is a later step.
-- PGlite runs in the page, so opening the app in two tabs opens the database
-  twice; the second tab takes the WhatsApp connection over (`Replaced`).
+- A second tab waits for the person to press `Use here`; it does not take
+  over by itself when the tab running Robotina closes, so its notice can
+  outlive that tab. Taking over by itself on becoming visible is a later step.
+- A takeover waits for the evicted tab to close its database. A tab that
+  never lets go (hung, or frozen by the browser) holds the takeover in
+  `Starting` until it is closed.
+- After a dev reload every tab starts from the same preserved Model, so which
+  tab ends up owning Robotina is whichever asks first. A tab that loses that
+  race may already have started opening the database; the database lock makes
+  it wait, open and close in turn rather than alongside the winner.
+- The engine still starts in every tab, the idle ones included.

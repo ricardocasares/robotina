@@ -18,14 +18,16 @@ import {
   type ChatStoreError,
   type ChatStoreService,
 } from './chatStore'
+import { type TabLockError, databaseLock } from './tabLock'
 
 /**
  * The browser's database: PGlite persisted in IndexedDB, with the client's
  * credential and message stores and the app's own chat store on top. It is
- * a Managed Resource acquired at boot and never released, and the session
- * resource builds its client over the same instances through the shared
- * `memoMap`, which reference-counts what it builds: the database survives
- * every reconnection because this resource keeps holding it.
+ * a Managed Resource held for as long as Robotina runs in this tab (from
+ * boot, unless another tab runs it), and the session resource builds its
+ * client over the same instances through the shared `memoMap`, which
+ * reference-counts what it builds: the database survives every
+ * reconnection because this resource keeps holding it.
  */
 
 const DATA_DIR = 'idb://robotina'
@@ -37,14 +39,21 @@ export const memoMap: Layer.MemoMap = Layer.makeMemoMapUnsafe()
  * Strict durability on purpose: with `relaxedDurability` PGlite 0.5 flushes to
  * IndexedDB after the query returns and a close or reload can lose what was
  * just written, which for credentials means pairing again.
+ *
+ * The database lock is built first and so released last: PGlite opens only
+ * once no other PGlite (another tab's, or this page's previous one still
+ * closing) is open on the directory, and has closed before the next may.
  */
-const sqlClient = PgliteClient.layer({ dataDir: DATA_DIR })
+const sqlClient = PgliteClient.layer({ dataDir: DATA_DIR }).pipe(
+  Layer.provide(databaseLock),
+)
 
 export type DatabaseError =
   | SqlError
   | AuthStoreError
   | MessageStoreError
   | ChatStoreError
+  | TabLockError
 
 /** The three stores over one PGlite client. */
 export const layer: Layer.Layer<
@@ -97,7 +106,7 @@ export const Database = ManagedResource.tag<Database>()('Database')
 /** The requirement a Command or Subscription that calls `Database.get` carries. */
 export type DatabaseService = ManagedResource.ServiceOf<typeof Database>
 
-/** The lifecycle the root Model keeps for the Managed Resource. */
+/** The lifecycle the root Model keeps for the Managed Resource. `Starting` is also where it rests while Robotina runs in another tab. */
 export const DatabaseState = defineTaggedUnion({
   Starting: {},
   Ready: { link: Link },

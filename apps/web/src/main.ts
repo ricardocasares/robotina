@@ -7,6 +7,7 @@ import { Menu, Theme } from '@robotina/ui'
 import type { DownloadBus } from './ai/download'
 import { type EngineService, EngineState } from './ai/engine'
 import { Connectivity, readConnectivity } from './domain/connectivity'
+import { Ownership } from './domain/ownership'
 import { SessionState } from './domain/session'
 import * as Shell from './layout/shell'
 import { Message } from './message'
@@ -15,6 +16,7 @@ import { AppRoute, urlToAppRoute } from './route'
 import { enterRoute } from './update'
 import { type DatabaseService, DatabaseState } from './whatsapp/database'
 import type { SessionService } from './whatsapp/session'
+import type { TabLockService } from './whatsapp/tabLock'
 
 // FLAGS
 
@@ -37,7 +39,7 @@ export const init: Runtime.RoutingApplicationInit<
   Message,
   Flags,
   DownloadBus,
-  EngineService | DatabaseService | SessionService
+  EngineService | TabLockService | DatabaseService | SessionService
 > = (flags: Flags, url: Url) => {
   const themeInit = Theme.init(flags.theme)
 
@@ -47,6 +49,7 @@ export const init: Runtime.RoutingApplicationInit<
     themeMenu: Menu.init({ id: 'theme-menu', isAnimated: true }),
     connectivity: flags.connectivity,
     engine: EngineState.Starting(),
+    ownership: Ownership.Claiming(),
     database: DatabaseState.Starting(),
     session: SessionState.Idle(),
     shell: Shell.init(),

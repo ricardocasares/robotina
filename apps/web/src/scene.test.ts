@@ -4,6 +4,7 @@ import {
   type Locator,
   ManagedResource,
   Mount,
+  Subscription,
   click,
   expect,
   focus,
@@ -26,15 +27,17 @@ import type {
 import { Menu, Tabs, Tooltip } from '@robotina/ui'
 
 import { type Engine, EngineState } from './ai/engine'
+import { Ownership } from './domain/ownership'
 import { Link, SessionState } from './domain/session'
 import * as Shell from './layout/shell'
 import { managedResources } from './managedResource'
 import { Message } from './message'
 import type { Model } from './model'
 import { AppRoute } from './route'
-import { NavigateInternal, enterRoute, update } from './update'
+import { EvictOtherTab, NavigateInternal, enterRoute, update } from './update'
 import { view } from './view'
 import { DatabaseState } from './whatsapp/database'
+import { TabLockError, TabLockHeld } from './whatsapp/tabLock'
 
 const runtime: Protocol.RuntimeInfo = {
   version: 'test',
@@ -80,6 +83,7 @@ const startingModel: Model = {
   themeMenu: Menu.init({ id: 'theme-menu', isAnimated: true }),
   connectivity: 'Online',
   engine: EngineState.Starting(),
+  ownership: Ownership.Claiming(),
   database: DatabaseState.Starting(),
   session: SessionState.Idle(),
   shell: Shell.init(),
@@ -343,6 +347,79 @@ describe('status icons in the top bar', () => {
       expect(announcement).toHaveText('Offline. Starting engine.'),
       ManagedResource.acquire(managedResources.engine, fakeEngine),
       expect(announcement).toHaveText('Offline. Engine ready.'),
+    )
+  })
+})
+
+describe('one tab at a time', () => {
+  const notice = role('heading', { name: 'Robotina is open in another tab' })
+  const useHere = role('button', { name: 'Use here' })
+  const mainNavigation = role('navigation', { name: 'Main' })
+
+  test('a tab that finds the lock held elsewhere shows the notice instead of the app', () => {
+    scene(
+      { update, view },
+      given(startingModel),
+      expect(mainNavigation).toExist(),
+      ManagedResource.failAcquire(managedResources.tabLock, new TabLockHeld()),
+      expect(notice).toExist(),
+      expect(
+        text(
+          'Robotina runs in one tab at a time, so this one stays idle. Use it here and the other tab lets go.',
+        ),
+      ).toExist(),
+      expect(useHere).not.toBeDisabled(),
+      expect(mainNavigation).toBeAbsent(),
+    )
+  })
+
+  test('Use here takes Robotina over and brings the app back', () => {
+    scene(
+      { update, view },
+      given(startingModel),
+      ManagedResource.failAcquire(managedResources.tabLock, new TabLockHeld()),
+      click(useHere),
+      expect(useHere).toBeDisabled(),
+      expect(role('status', { name: 'Taking over' })).toExist(),
+      Command.resolve(EvictOtherTab, Message.CompletedEvictOtherTab()),
+      expect(notice).toBeAbsent(),
+      expect(mainNavigation).toExist(),
+      ManagedResource.acquire(managedResources.tabLock, {
+        since: 5,
+        lost: Effect.never,
+      }),
+      expect(mainNavigation).toExist(),
+    )
+  })
+
+  test('a tab that lost the lock to another shows the notice', () => {
+    scene(
+      { update, view },
+      given(startingModel),
+      ManagedResource.acquire(managedResources.tabLock, {
+        since: 5,
+        lost: Effect.never,
+      }),
+      expect(mainNavigation).toExist(),
+      Subscription.emit(Message.LostTabLock()),
+      expect(notice).toExist(),
+    )
+  })
+
+  test('a tab the browser gives no lock says why', () => {
+    scene(
+      { update, view },
+      given(startingModel),
+      ManagedResource.failAcquire(
+        managedResources.tabLock,
+        new TabLockError({ message: 'This browser has no Web Locks.' }),
+      ),
+      expect(
+        role('heading', { name: 'Robotina cannot run in this tab' }),
+      ).toExist(),
+      expect(text('This browser has no Web Locks.')).toExist(),
+      expect(text('Reload the page to try again.')).toExist(),
+      expect(useHere).toBeAbsent(),
     )
   })
 })

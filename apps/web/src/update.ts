@@ -9,6 +9,7 @@ import { Theme } from '@robotina/ui'
 import type { DownloadBus } from './ai/download'
 import { type EngineService, EngineState } from './ai/engine'
 import type { ModelKind } from './domain/modelCatalogue'
+import { Ownership, isOwned } from './domain/ownership'
 import {
   ConnectionSnapshot,
   Link,
@@ -39,6 +40,7 @@ import {
   linkOfState,
 } from './whatsapp/database'
 import type { SessionService } from './whatsapp/session'
+import { evictOtherTab } from './whatsapp/tabLock'
 
 // COMMAND
 
@@ -94,6 +96,17 @@ export const ResetCredentials = Command.define('ResetCredentials', {
       Effect.succeed(
         Message.FailedResetCredentials({ reason: String(defect) }),
       ),
+    ),
+  ),
+})
+
+/** Takes Robotina over from the tab that runs it: that tab lets go of the database and the connection, and this one asks for the tab lock again. */
+export const EvictOtherTab = Command.define('EvictOtherTab', {
+  messages: [Message.CompletedEvictOtherTab, Message.FailedEvictOtherTab],
+  execute: evictOtherTab.pipe(
+    Effect.as(Message.CompletedEvictOtherTab()),
+    Effect.catch(({ message }) =>
+      Effect.succeed(Message.FailedEvictOtherTab({ reason: message })),
     ),
   ),
 })
@@ -195,6 +208,10 @@ const foldSettingsRefresh: UpdateStep = Update.foldChildStep({
 const setSession =
   (session: SessionState): UpdateStep =>
   model => ({ model: modifyFields(model, { session: () => session }) })
+
+const setDatabase =
+  (database: DatabaseState): UpdateStep =>
+  model => ({ model: modifyFields(model, { database: () => database }) })
 
 const setLink =
   (link: Link): UpdateStep =>
@@ -393,15 +410,70 @@ export const enterRoute = (model: Model, route: AppRoute): UpdateReturn => {
   )
 }
 
+// OWNERSHIP
+
+const setOwnership =
+  (ownership: Ownership): UpdateStep =>
+  model => ({ model: modifyFields(model, { ownership: () => ownership }) })
+
+/**
+ * The database and the session as they are at boot. Their resources are
+ * wanted only while the tab owns Robotina, so in a tab that does not they
+ * stay released, and in one that just took the lock they start afresh.
+ */
+const resetRobotina: UpdateStep = model =>
+  Update.combine(model, [
+    setDatabase(DatabaseState.Starting()),
+    changeSession(SessionState.Idle()),
+  ])
+
+/** Robotina stops here and shows `ownership` instead. */
+const stopRobotina =
+  (ownership: Ownership): UpdateStep =>
+  model =>
+    Update.combine(model, [setOwnership(ownership), resetRobotina])
+
+/** The tab lock is this tab's. A Model restored as owned keeps the database and session it restored; any other starts them afresh. */
+const takeOwnership =
+  (since: number): UpdateStep =>
+  model =>
+    isOwned(model.ownership)
+      ? setOwnership(Ownership.Owned({ since }))(model)
+      : Update.combine(model, [
+          setOwnership(Ownership.Owned({ since })),
+          resetRobotina,
+        ])
+
+/** The person asked to use Robotina here: evict the tab that runs it. Asked twice, the second eviction would steal this tab's own lock, so only `Elsewhere` asks. */
+const useHere: UpdateStep = model =>
+  Ownership.matchOrElse<UpdateReturn>(
+    model.ownership,
+    {
+      Elsewhere: () => ({
+        model: modifyFields(model, {
+          ownership: () => Ownership.TakingOver(),
+        }),
+        commands: [EvictOtherTab()],
+      }),
+    },
+    () => ({ model }),
+  )
+
+/** The eviction finished: `then` is where a tab still taking over goes next. */
+const finishTakeover =
+  (then: Ownership): UpdateStep =>
+  model =>
+    Ownership.matchOrElse<UpdateReturn>(
+      model.ownership,
+      { TakingOver: () => setOwnership(then)(model) },
+      () => ({ model }),
+    )
+
 // UPDATE
 
 const setEngine =
   (engine: EngineState): UpdateStep =>
   model => ({ model: modifyFields(model, { engine: () => engine }) })
-
-const setDatabase =
-  (database: DatabaseState): UpdateStep =>
-  model => ({ model: modifyFields(model, { database: () => database }) })
 
 export const update = (model: Model, message: Message) =>
   Message.match<UpdateReturn>(message, {
@@ -447,6 +519,27 @@ export const update = (model: Model, message: Message) =>
     StoppedEngine: () => ({ model }),
 
     ClickedRestartEngine: () => restartEngine(model),
+
+    GrantedTabLock: ({ since }) => takeOwnership(since)(model),
+
+    DeniedTabLock: () => stopRobotina(Ownership.Elsewhere())(model),
+
+    FailedRequestTabLock: ({ reason }) =>
+      stopRobotina(Ownership.Failed({ reason }))(model),
+
+    ReleasedTabLock: () => ({ model }),
+
+    LostTabLock: () =>
+      isOwned(model.ownership)
+        ? stopRobotina(Ownership.Elsewhere())(model)
+        : { model },
+
+    ClickedUseHere: () => useHere(model),
+
+    CompletedEvictOtherTab: () => finishTakeover(Ownership.Claiming())(model),
+
+    FailedEvictOtherTab: ({ reason }) =>
+      finishTakeover(Ownership.Failed({ reason }))(model),
 
     StartedDatabase: ({ link }) =>
       Update.combine(model, [
