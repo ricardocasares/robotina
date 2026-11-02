@@ -2,7 +2,7 @@
 
 This is a Bun workspaces monorepo orchestrated by Turborepo.
 
-- `apps/web`: the Foldkit app. Read [`apps/web/AGENTS.md`](./apps/web/AGENTS.md) and [`apps/web/FOLDKIT.md`](./apps/web/FOLDKIT.md) before touching it.
+- `apps/web`: the Robotina app (Foldkit), with its settings area and the in-browser model engine. Read [`apps/web/AGENTS.md`](./apps/web/AGENTS.md), [`apps/web/FOLDKIT.md`](./apps/web/FOLDKIT.md) and [`apps/web/DESIGN.md`](./apps/web/DESIGN.md) before touching it.
 - `packages/tsconfig`: shared TypeScript config (`@robotina/tsconfig/base.json`), extended by each workspace's `tsconfig.json`.
 - `packages/whatsapp`: the Effect WhatsApp client library. Read [`packages/whatsapp/AGENTS.md`](./packages/whatsapp/AGENTS.md) and [`packages/whatsapp/DESIGN.md`](./packages/whatsapp/DESIGN.md) before touching it.
 - `packages/ai-transformers`: the Effect AI provider for in-browser models (Transformers.js). Read [`packages/ai-transformers/AGENTS.md`](./packages/ai-transformers/AGENTS.md) and [`packages/ai-transformers/DESIGN.md`](./packages/ai-transformers/DESIGN.md) before touching it.
