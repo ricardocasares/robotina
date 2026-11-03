@@ -1,8 +1,7 @@
 {
   "mcpServers": {
     "foldkit-devtools": {
-      "command": "npx",
-      "args": ["-y", "@foldkit/devtools-mcp"]
+      "command": "apps/web/node_modules/.bin/foldkit-devtools-mcp"
     }
   }
 }
