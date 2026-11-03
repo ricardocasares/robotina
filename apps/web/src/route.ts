@@ -19,6 +19,8 @@ import { DEFAULT_KIND, ModelKind } from './domain/modelCatalogue'
  * the URL with that section's own address when it is entered.
  * `SettingsModels` (`/settings/models/language`, `/settings/models/decision`)
  * is one tab of the Models page, so a tab is a link and a reload keeps it.
+ * `SettingsWhatsApp` (`/settings/whatsapp`) is the WhatsApp section: the
+ * link page, or the linked account's details and the unlink.
  * `Chat` (`/chat`) is the chat area with no chat open and `ChatThread`
  * (`/chat/<jid>`) the area with that chat open; the JID is a `ChatJid`, so
  * a malformed address is `NotFound` rather than an empty conversation.
@@ -27,12 +29,22 @@ export const AppRoute = defineRouteUnion({
   Home: {},
   Settings: {},
   SettingsModels: { kind: ModelKind },
+  SettingsWhatsApp: {},
   Chat: {},
   ChatThread: { jid: ChatJid },
   NotFound: { path: Schema.String },
 })
 
 export type AppRoute = typeof AppRoute.Type
+
+/** The routes the settings area renders. */
+export const SettingsRoute = AppRoute.subset([
+  'Settings',
+  'SettingsModels',
+  'SettingsWhatsApp',
+])
+
+export type SettingsRoute = typeof SettingsRoute.Type
 
 /** The routes the chat area renders. */
 export const ChatRoute = AppRoute.subset(['Chat', 'ChatThread'])
@@ -53,6 +65,12 @@ export const settingsModelsRouter = pipe(
   mapTo(AppRoute.SettingsModels),
 )
 
+export const settingsWhatsAppRouter = pipe(
+  literal('settings'),
+  slash(literal('whatsapp')),
+  mapTo(AppRoute.SettingsWhatsApp),
+)
+
 export const chatRouter = pipe(literal('chat'), mapTo(AppRoute.Chat))
 
 export const chatThreadRouter = pipe(
@@ -63,6 +81,7 @@ export const chatThreadRouter = pipe(
 
 const routeParser = oneOf(
   settingsModelsRouter,
+  settingsWhatsAppRouter,
   settingsRouter,
   chatThreadRouter,
   chatRouter,

@@ -23,6 +23,7 @@ import * as Connectivity from '../domain/connectivity'
 import { DEFAULT_KIND } from '../domain/modelCatalogue'
 import {
   type AppRoute,
+  SettingsRoute,
   chatRouter,
   homeRouter,
   settingsModelsRouter,
@@ -304,10 +305,7 @@ const isCurrentDestination = (
       () => route._tag === 'Chat' || route._tag === 'ChatThread',
     ),
     Match.when('Home', () => route._tag === 'Home'),
-    Match.when(
-      'Settings',
-      () => route._tag === 'Settings' || route._tag === 'SettingsModels',
-    ),
+    Match.when('Settings', () => Schema.is(SettingsRoute)(route)),
     Match.exhaustive,
   )
 

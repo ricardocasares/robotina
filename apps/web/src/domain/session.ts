@@ -72,6 +72,8 @@ export const SessionState = defineTaggedUnion({
   Replaced: { attempt: Schema.Int },
   LoggedOut: {},
   Failed: { attempt: Schema.Int, reason: Schema.String },
+  Unlinking: { attempt: Schema.Int },
+  Forgetting: {},
 })
 export type SessionState = typeof SessionState.Type
 
@@ -98,11 +100,12 @@ export const maybeRequirements = (
       Pairing: ({ attempt }) => Option.some({ attempt }),
       Opening: ({ attempt }) => Option.some({ attempt }),
       Connected: ({ attempt }) => Option.some({ attempt }),
+      Unlinking: ({ attempt }) => Option.some({ attempt }),
     },
     () => Option.none(),
   )
 
-/** Whether the resource holds a client: `Pairing`, `Opening` or `Connected`. */
+/** Whether the resource holds a client: `Pairing`, `Opening`, `Connected` or `Unlinking`. */
 export const isAcquired = (state: SessionState): boolean =>
   SessionState.matchOrElse<boolean>(
     state,
@@ -110,12 +113,43 @@ export const isAcquired = (state: SessionState): boolean =>
       Pairing: () => true,
       Opening: () => true,
       Connected: () => true,
+      Unlinking: () => true,
     },
     () => false,
   )
 
 export const isConnected = (state: SessionState): boolean =>
   state._tag === 'Connected'
+
+/** Whether an unlink the person asked for is under way: `Unlinking` or `Forgetting`. */
+export const isUnlinking = (state: SessionState): boolean =>
+  SessionState.matchOrElse<boolean>(
+    state,
+    {
+      Unlinking: () => true,
+      Forgetting: () => true,
+    },
+    () => false,
+  )
+
+/**
+ * Where an unlink starts. A state that holds a client goes to `Unlinking`,
+ * which keeps that connection while the client tells WhatsApp to remove this
+ * device; any other has no connection to tell WhatsApp over and goes
+ * straight to `Forgetting`. An unlink under way is left alone.
+ */
+export const startUnlink = (state: SessionState): SessionState =>
+  SessionState.matchOrElse<SessionState>(
+    state,
+    {
+      Pairing: ({ attempt }) => SessionState.Unlinking({ attempt }),
+      Opening: ({ attempt }) => SessionState.Unlinking({ attempt }),
+      Connected: ({ attempt }) => SessionState.Unlinking({ attempt }),
+      Unlinking: () => state,
+      Forgetting: () => state,
+    },
+    () => SessionState.Forgetting(),
+  )
 
 const afterClose = (
   state: SessionState,
@@ -183,7 +217,8 @@ export const applyAcquired = (
  * `Closed` decides the follow-up from its code: 515 reconnects at once,
  * a logged-out code is `LoggedOut`, 440 is `Replaced`, 408 while pairing is
  * `Expired`, anything else waits in `Reconnecting`. A state that holds no
- * client ignores the snapshot, which can only be a late one.
+ * client ignores the snapshot, which can only be a late one, and so does
+ * `Unlinking`, whose connection closes because it was asked to.
  */
 export const applyConnection = (
   state: SessionState,
@@ -226,4 +261,6 @@ export const describe = (state: SessionState): string =>
     Replaced: () => 'Open elsewhere',
     LoggedOut: () => 'Logged out',
     Failed: ({ reason }) => `Could not connect: ${reason}`,
+    Unlinking: () => 'Unlinking…',
+    Forgetting: () => 'Unlinking…',
   })

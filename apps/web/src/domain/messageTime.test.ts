@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 
-import { clock, dayKey, dayLabel, listLabel } from './messageTime'
+import { clock, dayKey, dayLabel, listLabel, longDate } from './messageTime'
 import type { Options } from './messageTime'
 
 const UTC: Options = { locale: 'en-GB', timeZone: 'UTC' }
@@ -180,5 +180,29 @@ describe('dayLabel', () => {
         timeZone: 'UTC',
       }),
     ).toBe('2 de marzo de 2023')
+  })
+})
+
+describe('longDate', () => {
+  /** Friday 2025-03-14, 12:00 UTC. */
+  const LINKED_AT = at('2025-03-14T12:00:00Z')
+
+  test('writes the day, the month in words and the year in the named locale', () => {
+    expect(longDate(LINKED_AT, { locale: 'en-US', timeZone: 'UTC' })).toBe(
+      'March 14, 2025',
+    )
+    expect(longDate(LINKED_AT, UTC)).toBe('14 March 2025')
+    expect(longDate(LINKED_AT, { locale: 'es-AR', timeZone: 'UTC' })).toBe(
+      '14 de marzo de 2025',
+    )
+  })
+
+  test('names the day in the named time zone', () => {
+    expect(
+      longDate(LINKED_AT, { locale: 'en-US', timeZone: 'Pacific/Kiritimati' }),
+    ).toBe('March 15, 2025')
+    expect(
+      longDate(LINKED_AT, { locale: 'en-US', timeZone: 'Pacific/Pago_Pago' }),
+    ).toBe('March 14, 2025')
   })
 })

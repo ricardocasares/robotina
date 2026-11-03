@@ -1,5 +1,13 @@
-import { Context, Effect, Layer, SubscriptionRef } from 'effect'
-import type { Scope } from 'effect'
+import {
+  Context,
+  Duration,
+  Effect,
+  Exit,
+  Fiber,
+  Layer,
+  Scope,
+  SubscriptionRef,
+} from 'effect'
 import { FetchHttpClient, HttpClient } from 'effect/http'
 import { ManagedResource } from 'foldkit'
 
@@ -19,7 +27,8 @@ import * as Projector from './projector'
  * (closing its socket) before dialing again. The client is built over the
  * database the `database` resource already holds, through the shared memo
  * map, and the projector that folds its events into the `ChatStore` is
- * forked in the resource scope.
+ * forked beside it. Both live in a scope of their own inside the resource
+ * scope, so an unlink can stop them (`shutdown`) before it wipes the stores.
  */
 
 /**
@@ -53,10 +62,22 @@ const clientLayer = WhatsAppClient.layerWebSocket.pipe(
   Layer.provide(BrowserCrypto.layerSecureRandom),
 )
 
+/** How long `shutdown` lets the projector fold what the closed connection delivered before it stops it. */
+const PROJECTOR_DRAIN_TIMEOUT = Duration.seconds(10)
+
 export type Session = Readonly<{
   client: WhatsAppClient['Service']
   /** The connection's state when acquiring finished. */
   snapshot: ConnectionSnapshot
+  /**
+   * Stops the client before the resource is released: it waits (bounded)
+   * for the projector to fold the last event of a connection that has
+   * closed, then closes the client's scope, which ends the connection and
+   * every fiber the client runs (history downloads, app-state syncs). Once
+   * it returns nothing of this connection writes to the stores. Releasing
+   * the resource afterwards has nothing left to close.
+   */
+  shutdown: Effect.Effect<void>
 }>
 
 export const acquire: Effect.Effect<
@@ -70,20 +91,29 @@ export const acquire: Effect.Effect<
     memoMap,
     scope,
   )
+  const clientScope = yield* Scope.fork(scope)
   const clientContext = yield* Layer.buildWithMemoMap(
     clientLayer,
     memoMap,
-    scope,
+    clientScope,
   )
   const client = Context.get(clientContext, WhatsAppClient)
   const chats = Context.get(databaseContext, ChatStore)
   const auth = Context.get(databaseContext, AuthStore)
 
-  yield* Effect.forkScoped(Projector.run(client, chats, auth))
+  const projector = yield* Effect.forkIn(
+    Projector.run(client, chats, auth),
+    clientScope,
+  )
+
+  const shutdown = Fiber.join(projector).pipe(
+    Effect.timeoutOption(PROJECTOR_DRAIN_TIMEOUT),
+    Effect.andThen(Scope.close(clientScope, Exit.void)),
+  )
 
   const state = yield* SubscriptionRef.get(client.state)
 
-  return { client, snapshot: fromConnectionState(state) }
+  return { client, snapshot: fromConnectionState(state), shutdown }
 })
 
 export const Session = ManagedResource.tag<Session>()('Session')

@@ -14,9 +14,11 @@ import {
   describe as describeSession,
   fromConnectionState,
   isAcquired,
+  isUnlinking,
   maybeRequirements,
   next,
   start,
+  startUnlink,
   toMe,
 } from './session'
 
@@ -127,14 +129,70 @@ describe('maybeRequirements and isAcquired', () => {
         SessionState.Reconnecting({ attempt: 1, code: 408, reason: 'x' }),
       ),
     ).toStrictEqual(Option.none())
+    expect(maybeRequirements(SessionState.Forgetting())).toStrictEqual(
+      Option.none(),
+    )
   })
 
-  test('only pairing, opening and connected hold a client', () => {
+  test('an unlink keeps the connection of its attempt until the logout is done', () => {
+    expect(
+      maybeRequirements(SessionState.Unlinking({ attempt: 4 })),
+    ).toStrictEqual(Option.some({ attempt: 4 }))
+  })
+
+  test('only pairing, opening, connected and unlinking hold a client', () => {
     expect(isAcquired(SessionState.Connecting({ attempt: 1 }))).toBe(false)
     expect(isAcquired(SessionState.Pairing({ attempt: 1 }))).toBe(true)
     expect(isAcquired(SessionState.Opening({ attempt: 1 }))).toBe(true)
     expect(isAcquired(SessionState.Connected({ attempt: 1, me }))).toBe(true)
+    expect(isAcquired(SessionState.Unlinking({ attempt: 1 }))).toBe(true)
     expect(isAcquired(SessionState.Replaced({ attempt: 1 }))).toBe(false)
+    expect(isAcquired(SessionState.Forgetting())).toBe(false)
+  })
+})
+
+describe('startUnlink', () => {
+  test('a state that holds a client unlinks over its connection', () => {
+    expect(
+      startUnlink(SessionState.Connected({ attempt: 3, me })),
+    ).toStrictEqual(SessionState.Unlinking({ attempt: 3 }))
+    expect(startUnlink(SessionState.Opening({ attempt: 2 }))).toStrictEqual(
+      SessionState.Unlinking({ attempt: 2 }),
+    )
+    expect(startUnlink(SessionState.Pairing({ attempt: 1 }))).toStrictEqual(
+      SessionState.Unlinking({ attempt: 1 }),
+    )
+  })
+
+  test('a state without a client goes straight to forgetting the account', () => {
+    const withoutClient: ReadonlyArray<SessionState> = [
+      SessionState.Idle(),
+      SessionState.Connecting({ attempt: 1 }),
+      SessionState.Reconnecting({ attempt: 2, code: 428, reason: 'closed' }),
+      SessionState.Expired({ attempt: 1 }),
+      SessionState.Replaced({ attempt: 1 }),
+      SessionState.LoggedOut(),
+      SessionState.Failed({ attempt: 1, reason: 'no socket' }),
+    ]
+
+    for (const state of withoutClient) {
+      expect(startUnlink(state)).toStrictEqual(SessionState.Forgetting())
+    }
+  })
+
+  test('an unlink under way is left alone', () => {
+    const unlinking = SessionState.Unlinking({ attempt: 3 })
+    const forgetting = SessionState.Forgetting()
+
+    expect(startUnlink(unlinking)).toBe(unlinking)
+    expect(startUnlink(forgetting)).toBe(forgetting)
+  })
+
+  test('isUnlinking is true for both halves of an unlink and nothing else', () => {
+    expect(isUnlinking(SessionState.Unlinking({ attempt: 1 }))).toBe(true)
+    expect(isUnlinking(SessionState.Forgetting())).toBe(true)
+    expect(isUnlinking(SessionState.LoggedOut())).toBe(false)
+    expect(isUnlinking(SessionState.Connected({ attempt: 1, me }))).toBe(false)
   })
 })
 
@@ -233,6 +291,16 @@ describe('applyConnection', () => {
     ).toStrictEqual(pairing)
   })
 
+  test('an unlink ignores the close it asked for', () => {
+    const unlinking = SessionState.Unlinking({ attempt: 3 })
+
+    expect(applyConnection(unlinking, closed(428))).toBe(unlinking)
+    expect(applyConnection(unlinking, closed(401))).toBe(unlinking)
+    expect(applyConnection(unlinking, ConnectionSnapshot.Open({ me }))).toBe(
+      unlinking,
+    )
+  })
+
   test('a state without a client ignores a late snapshot', () => {
     const expired = SessionState.Expired({ attempt: 1 })
 
@@ -265,5 +333,9 @@ describe('describe', () => {
     expect(
       describeSession(SessionState.Failed({ attempt: 1, reason: 'no socket' })),
     ).toBe('Could not connect: no socket')
+    expect(describeSession(SessionState.Unlinking({ attempt: 1 }))).toBe(
+      'Unlinking…',
+    )
+    expect(describeSession(SessionState.Forgetting())).toBe('Unlinking…')
   })
 })

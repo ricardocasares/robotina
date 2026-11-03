@@ -161,6 +161,46 @@ describe('routes', () => {
     )
   })
 
+  test('the WhatsApp section is the current one on its own address', () => {
+    scene(
+      { update, view },
+      given(enterRoute(startingModel, AppRoute.SettingsWhatsApp()).model),
+      expect(role('navigation', { name: 'Settings sections' })).toExist(),
+      expect(role('link', { name: 'WhatsApp' })).toHaveAttr(
+        'href',
+        '/settings/whatsapp',
+      ),
+      expect(role('link', { name: 'WhatsApp' })).toHaveAttr(
+        'aria-current',
+        'page',
+      ),
+      expect(role('link', { name: 'Models' })).not.toHaveAttr(
+        'aria-current',
+        'page',
+      ),
+      expect(role('link', { name: 'Settings' })).toHaveAttr(
+        'aria-current',
+        'page',
+      ),
+    )
+  })
+
+  test("an unlinked browser links from the WhatsApp section with the chat area's link page", () => {
+    scene(
+      { update, view },
+      given(
+        enterRoute(
+          modifyFields(startingModel, {
+            database: () => DatabaseState.Ready({ link: Link.Unlinked() }),
+            session: () => SessionState.Pairing({ attempt: 1 }),
+          }),
+          AppRoute.SettingsWhatsApp(),
+        ).model,
+      ),
+      expect(text('Link Robotina to your WhatsApp')).toExist(),
+    )
+  })
+
   test('an unknown address shows the not-found page with a way home', () => {
     scene(
       { update, view },

@@ -18,7 +18,11 @@ import {
   applyAcquireFailure,
   applyAcquired,
   applyConnection,
+  isConnected,
+  isLinked,
+  isUnlinking,
   next as nextAttempt,
+  startUnlink,
 } from './domain/session'
 import * as Shell from './layout/shell'
 import { Message } from './message'
@@ -39,7 +43,7 @@ import {
   DatabaseState,
   linkOfState,
 } from './whatsapp/database'
-import type { SessionService } from './whatsapp/session'
+import { Session, type SessionService } from './whatsapp/session'
 import { evictOtherTab } from './whatsapp/tabLock'
 
 // COMMAND
@@ -96,6 +100,53 @@ export const ResetCredentials = Command.define('ResetCredentials', {
       Effect.succeed(
         Message.FailedResetCredentials({ reason: String(defect) }),
       ),
+    ),
+  ),
+})
+
+/**
+ * Tells WhatsApp to remove this device (best effort; the client closes the
+ * connection after), then shuts the client down, so nothing it was still
+ * doing (the projector's last fold, a history download) reaches the stores
+ * after the wipe. The shutdown runs even when the logout fails.
+ */
+export const Logout = Command.define('Logout', {
+  args: { attempt: Schema.Int },
+  messages: [Message.CompletedLogout, Message.FailedLogout],
+  execute: ({ attempt }) =>
+    Session.get.pipe(
+      Effect.flatMap(({ client, shutdown }) =>
+        client.logout.pipe(Effect.ensuring(shutdown)),
+      ),
+      Effect.as(Message.CompletedLogout({ attempt })),
+      Effect.catch(failure =>
+        Effect.succeed(
+          Message.FailedLogout({ attempt, reason: describeFailure(failure) }),
+        ),
+      ),
+      Effect.catchDefect(defect =>
+        Effect.succeed(
+          Message.FailedLogout({ attempt, reason: String(defect) }),
+        ),
+      ),
+    ),
+})
+
+/** Wipes what the browser keeps of the account it unlinked: the credentials first, then the stored messages and the chats. */
+export const ForgetAccount = Command.define('ForgetAccount', {
+  messages: [Message.CompletedForgetAccount, Message.FailedForgetAccount],
+  execute: Database.get.pipe(
+    Effect.flatMap(({ auth, messages, chats }) =>
+      Effect.all([auth.clear, messages.clear, chats.clear], { discard: true }),
+    ),
+    Effect.as(Message.CompletedForgetAccount()),
+    Effect.catch(failure =>
+      Effect.succeed(
+        Message.FailedForgetAccount({ reason: describeFailure(failure) }),
+      ),
+    ),
+    Effect.catchDefect(defect =>
+      Effect.succeed(Message.FailedForgetAccount({ reason: String(defect) })),
     ),
   ),
 })
@@ -186,10 +237,12 @@ const navigateToModels =
     commands: [NavigateInternal({ url: settingsModelsRouter({ kind }) })],
   })
 
-/** What the root does with the settings page's OutMessages: a chosen tab becomes a navigation, a request to start the engine again restarts it. */
+/** What the root does with the settings page's OutMessages: a chosen tab becomes a navigation, a request to start the engine again restarts it, an unlink unlinks, and a reconnect starts a new attempt. */
 export const foldSettingsOutMessage = Settings.OutMessage.match<UpdateStep>({
   RequestedKind: ({ kind }) => navigateToModels(kind),
   RequestedEngineRestart: () => restartEngine,
+  RequestedUnlink: () => unlink,
+  RequestedReconnect: () => reconnect,
 })
 
 const foldSettings = Update.foldChild({
@@ -202,6 +255,25 @@ const foldSettingsRefresh: UpdateStep = Update.foldChildStep({
   update: Settings.refresh,
   ...settingsFold,
 })
+
+const foldWhatsAppRefresh: UpdateStep = Update.foldChildStep({
+  update: Settings.refreshWhatsApp,
+  ...settingsFold,
+})
+
+/** The WhatsApp section reads the account's details again while it is shown and the database can answer. */
+const refreshWhatsAppWhenShown: UpdateStep = model =>
+  model.route._tag === 'SettingsWhatsApp' && isDatabaseReady(model)
+    ? foldWhatsAppRefresh(model)
+    : { model }
+
+/** An account that just connected may be one that just linked, so the WhatsApp section reads its details again. */
+const refreshWhatsAppOnConnect =
+  (previous: SessionState, session: SessionState): UpdateStep =>
+  model =>
+    isConnected(session) && !isConnected(previous)
+      ? refreshWhatsAppWhenShown(model)
+      : { model }
 
 // SESSION
 
@@ -236,7 +308,7 @@ const recordLinkFromSnapshot =
       () => ({ model }),
     )
 
-/** What a new session state sets in motion: a wait before the next attempt, or a credentials reset. */
+/** What a new session state sets in motion: a wait before the next attempt, a credentials reset, or the two halves of an unlink. */
 const followUpSession =
   (session: SessionState): UpdateStep =>
   model =>
@@ -248,6 +320,11 @@ const followUpSession =
           commands: [WaitBeforeReconnect({ attempt })],
         }),
         LoggedOut: () => ({ model, commands: [ResetCredentials()] }),
+        Unlinking: ({ attempt }) => ({
+          model,
+          commands: [Logout({ attempt })],
+        }),
+        Forgetting: () => ({ model, commands: [ForgetAccount()] }),
       },
       () => ({ model }),
     )
@@ -267,19 +344,56 @@ const informChatOfSession = (session: SessionState): UpdateStep =>
     foldOutMessage: foldChatOutMessage,
   })
 
-/** Moves the session to `session`, runs what it calls for, and tells the chat area. */
+const isSameSession = Schema.toEquivalence(SessionState)
+
+/**
+ * Moves the session to `session`, runs what it calls for, and tells the chat
+ * area and the WhatsApp section. What a state calls for runs when the session
+ * enters it, not again when a late snapshot leaves it where it was: the
+ * `Closed` an unlink asked for must not send a second logout.
+ */
 const changeSession =
   (session: SessionState): UpdateStep =>
   model =>
     Update.combine(model, [
       setSession(session),
-      followUpSession(session),
+      isSameSession(model.session, session)
+        ? stepModel => ({ model: stepModel })
+        : followUpSession(session),
       informChatOfSession(session),
+      refreshWhatsAppOnConnect(model.session, session),
     ])
 
 /** The person asked for a new connection: a fresh QR code, or the connection back. */
 const reconnect: UpdateStep = model =>
   changeSession(nextAttempt(model.session))(model)
+
+/** The person confirmed the unlink: a linked account is unlinked, once. */
+const unlink: UpdateStep = model =>
+  isLinked(linkOfState(model.database)) && !isUnlinking(model.session)
+    ? changeSession(startUnlink(model.session))(model)
+    : { model }
+
+const isSameUnlink = (session: SessionState, attempt: number): boolean =>
+  session._tag === 'Unlinking' && session.attempt === attempt
+
+/** The client is done telling WhatsApp, or gave up: the unlink for that attempt goes on to wipe the account. A late answer changes nothing. */
+const finishLogout =
+  (attempt: number): UpdateStep =>
+  model =>
+    isSameUnlink(model.session, attempt)
+      ? changeSession(SessionState.Forgetting())(model)
+      : { model }
+
+/** The account is wiped: the browser is unlinked, the chat area lets go of what it showed, and a new attempt pairs. */
+const finishForgetting: UpdateStep = model =>
+  model.session._tag === 'Forgetting'
+    ? Update.combine(model, [
+        setLink(Link.Unlinked()),
+        foldChatAccountForgotten,
+        changeSession(nextAttempt(model.session)),
+      ])
+    : { model }
 
 /** What the root does with the chat area's OutMessages: both ask for a new connection attempt. */
 export const foldChatOutMessage = ChatArea.OutMessage.match<UpdateStep>({
@@ -317,6 +431,12 @@ const foldChatDatabaseReady: UpdateStep = Update.foldChildStep({
   foldOutMessage: foldChatOutMessage,
 })
 
+const foldChatAccountForgotten: UpdateStep = Update.foldChildStep({
+  update: ChatArea.informAccountForgotten,
+  ...chatFold,
+  foldOutMessage: foldChatOutMessage,
+})
+
 const isDatabaseReady = (model: Model): boolean =>
   model.database._tag === 'Ready'
 
@@ -335,7 +455,7 @@ const isSameReconnect = (session: SessionState, attempt: number): boolean =>
 
 const isSettingsRoute = (route: AppRoute): boolean =>
   Match.value(route).pipe(
-    Match.tag('Settings', 'SettingsModels', () => true),
+    Match.tag('Settings', 'SettingsModels', 'SettingsWhatsApp', () => true),
     Match.orElse(() => false),
   )
 
@@ -368,8 +488,9 @@ const replaceWithDefaultSettings: UpdateStep = model => ({
  * Sets the route and makes sure the page it shows has a Model. The settings
  * page keeps its Model across visits. Entering the settings area while the
  * engine is `Ready` refreshes what the Models page knows of the cache; moving
- * between its tabs does not. `/settings` has no content of its own, so it
- * replaces the URL with the default Models tab. The chat area's Model is
+ * between its sections does not. `/settings` has no content of its own, so it
+ * replaces the URL with the default Models tab. The WhatsApp section reads
+ * the account's details each time it is entered. The chat area's Model is
  * there from boot; a `Chat*` route opens or closes the thread it names.
  */
 export const enterRoute = (model: Model, route: AppRoute): UpdateReturn => {
@@ -389,6 +510,14 @@ export const enterRoute = (model: Model, route: AppRoute): UpdateReturn => {
     ),
     Match.tag('SettingsModels', () =>
       Update.combine(model, [setRoute(route), ensureSettings, refreshOnEntry]),
+    ),
+    Match.tag('SettingsWhatsApp', () =>
+      Update.combine(model, [
+        setRoute(route),
+        ensureSettings,
+        refreshOnEntry,
+        refreshWhatsAppWhenShown,
+      ]),
     ),
     Match.tag('Chat', 'ChatThread', chatRoute =>
       Update.combine(model, [
@@ -538,6 +667,7 @@ export const update = (model: Model, message: Message) =>
         setDatabase(DatabaseState.Ready({ link })),
         startFirstSession,
         foldChatDatabaseReady,
+        refreshWhatsAppWhenShown,
       ]),
 
     FailedStartDatabase: ({ reason }) =>
@@ -581,6 +711,17 @@ export const update = (model: Model, message: Message) =>
 
     FailedResetCredentials: ({ reason }) =>
       changeSession(SessionState.Failed({ attempt: 0, reason }))(model),
+
+    CompletedLogout: ({ attempt }) => finishLogout(attempt)(model),
+
+    FailedLogout: ({ attempt }) => finishLogout(attempt)(model),
+
+    CompletedForgetAccount: () => finishForgetting(model),
+
+    FailedForgetAccount: ({ reason }) =>
+      model.session._tag === 'Forgetting'
+        ? changeSession(SessionState.Failed({ attempt: 0, reason }))(model)
+        : { model },
 
     GotShellMessage: ({ message: shellMessage }) =>
       foldShell(model, shellMessage),

@@ -22,6 +22,7 @@ import * as Settings from './page/settings/page'
 import { AppRoute } from './route'
 import {
   EvictOtherTab,
+  ForgetAccount,
   LoadExternal,
   NavigateInternal,
   ReplaceUrl,
@@ -85,6 +86,9 @@ const commandNames = (
 
 const refreshCommandNames = (): ReadonlyArray<string> =>
   commandNames(Settings.refresh(Settings.init()).commands)
+
+const whatsappRefreshCommandNames = (): ReadonlyArray<string> =>
+  commandNames(Settings.refreshWhatsApp(Settings.init()).commands)
 
 describe('routing', () => {
   test('a link to this app navigates and a link away loads', () => {
@@ -649,6 +653,253 @@ describe('database and session', () => {
     expect(reconnected.model.session).toStrictEqual(
       SessionState.Connecting({ attempt: 5 }),
     )
+  })
+})
+
+describe('the WhatsApp section', () => {
+  const me = { id: '5491112345678:12@s.whatsapp.net', name: 'Rick' }
+
+  const linkedOn = (route: AppRoute): Model =>
+    modifyFields(withSettings(startingModel), {
+      route: () => route,
+      database: () => DatabaseState.Ready({ link: Link.Linked({ me }) }),
+      session: () => SessionState.Opening({ attempt: 2 }),
+    })
+
+  test('entering it reads the account details once the database is ready', () => {
+    const ready = enterRoute(
+      modifyFields(startingModel, {
+        database: () => DatabaseState.Ready({ link: Link.Linked({ me }) }),
+      }),
+      AppRoute.SettingsWhatsApp(),
+    )
+    const starting = enterRoute(startingModel, AppRoute.SettingsWhatsApp())
+
+    expect(ready.model.route).toStrictEqual(AppRoute.SettingsWhatsApp())
+    expect(commandNames(ready.commands)).toStrictEqual(
+      whatsappRefreshCommandNames(),
+    )
+    expect(Option.isSome(starting.model.maybeSettings)).toBe(true)
+    expect(commandNames(starting.commands)).toStrictEqual([])
+  })
+
+  test('a database that opens while it is shown reads the details then', () => {
+    const opened = update(
+      enterRoute(startingModel, AppRoute.SettingsWhatsApp()).model,
+      Message.StartedDatabase({ link: Link.Linked({ me }) }),
+    )
+
+    expect(commandNames(opened.commands)).toStrictEqual(
+      whatsappRefreshCommandNames(),
+    )
+  })
+
+  test('the account connecting while it is shown reads the details again', () => {
+    const connected = update(
+      linkedOn(AppRoute.SettingsWhatsApp()),
+      Message.ChangedConnection({ snapshot: ConnectionSnapshot.Open({ me }) }),
+    )
+    const elsewhere = update(
+      linkedOn(AppRoute.Home()),
+      Message.ChangedConnection({ snapshot: ConnectionSnapshot.Open({ me }) }),
+    )
+
+    expect(connected.model.session).toStrictEqual(
+      SessionState.Connected({ attempt: 2, me }),
+    )
+    expect(commandNames(connected.commands)).toStrictEqual(
+      whatsappRefreshCommandNames(),
+    )
+    expect(commandNames(elsewhere.commands)).toStrictEqual([])
+  })
+
+  test('a reconnect from the page starts a new attempt', () => {
+    const replaced = modifyFields(linkedOn(AppRoute.SettingsWhatsApp()), {
+      session: () => SessionState.Replaced({ attempt: 4 }),
+    })
+    const reconnected = foldSettingsOutMessage(
+      Settings.OutMessage.RequestedReconnect(),
+    )(replaced)
+
+    expect(reconnected.model.session).toStrictEqual(
+      SessionState.Connecting({ attempt: 5 }),
+    )
+  })
+})
+
+describe('unlinking', () => {
+  const me = { id: '5491112345678:12@s.whatsapp.net', name: 'Rick' }
+
+  const linked = (session: SessionState): Model =>
+    modifyFields(withSettings(startingModel), {
+      route: () => AppRoute.SettingsWhatsApp(),
+      database: () => DatabaseState.Ready({ link: Link.Linked({ me }) }),
+      session: () => session,
+    })
+
+  const unlinkRequest = foldSettingsOutMessage(
+    Settings.OutMessage.RequestedUnlink(),
+  )
+
+  const jid = Option.getOrThrow(decodeJid('5491112345678@s.whatsapp.net'))
+
+  test('a connected account tells WhatsApp, waits for the projector, wipes the stores and pairs again', () => {
+    const withThread = modifyFields(
+      linked(SessionState.Connected({ attempt: 3, me })),
+      {
+        chat: () =>
+          enterRoute(
+            linked(SessionState.Connected({ attempt: 3, me })),
+            AppRoute.ChatThread({ jid }),
+          ).model.chat,
+      },
+    )
+    const requested = unlinkRequest(withThread)
+
+    expect(requested.model.session).toStrictEqual(
+      SessionState.Unlinking({ attempt: 3 }),
+    )
+    expect(commandNames(requested.commands)).toStrictEqual(['Logout'])
+
+    story(
+      update,
+      given(requested.model),
+      message(
+        Message.ChangedConnection({
+          snapshot: ConnectionSnapshot.Closed({
+            code: 428,
+            reason: 'closed by client',
+          }),
+        }),
+      ),
+      model(model => {
+        expect(model.session).toStrictEqual(
+          SessionState.Unlinking({ attempt: 3 }),
+        )
+      }),
+      Command.expectNone(),
+      message(Message.CompletedLogout({ attempt: 3 })),
+      model(model => {
+        expect(model.session).toStrictEqual(SessionState.Forgetting())
+        expect(model.database).toStrictEqual(
+          DatabaseState.Ready({ link: Link.Linked({ me }) }),
+        )
+      }),
+      Command.expectExact(ForgetAccount()),
+      Command.resolve(ForgetAccount, Message.CompletedForgetAccount()),
+      model(model => {
+        expect(model.session).toStrictEqual(
+          SessionState.Connecting({ attempt: 1 }),
+        )
+        expect(model.database).toStrictEqual(
+          DatabaseState.Ready({ link: Link.Unlinked() }),
+        )
+        expect(Option.isNone(model.chat.maybeThread)).toBe(true)
+        expect(model.chat.directory.chats).toStrictEqual({})
+      }),
+    )
+  })
+
+  test('the Logout Command names the attempt it unlinks', () => {
+    const requested = unlinkRequest(
+      linked(SessionState.Connected({ attempt: 3, me })),
+    )
+
+    expect(
+      Array.map(requested.commands ?? [], command => command.args),
+    ).toStrictEqual([{ attempt: 3 }])
+  })
+
+  test('a logout that failed still forgets the account', () => {
+    story(
+      update,
+      given(linked(SessionState.Unlinking({ attempt: 3 }))),
+      message(
+        Message.FailedLogout({
+          attempt: 3,
+          reason: 'the connection is closed',
+        }),
+      ),
+      model(model => {
+        expect(model.session).toStrictEqual(SessionState.Forgetting())
+      }),
+      Command.expectExact(ForgetAccount()),
+      Command.resolve(ForgetAccount, Message.CompletedForgetAccount()),
+    )
+  })
+
+  test('a late logout answer changes nothing', () => {
+    story(
+      update,
+      given(linked(SessionState.Connecting({ attempt: 1 }))),
+      message(Message.CompletedLogout({ attempt: 3 })),
+      model(model => {
+        expect(model.session).toStrictEqual(
+          SessionState.Connecting({ attempt: 1 }),
+        )
+      }),
+      Command.expectNone(),
+    )
+  })
+
+  test('an account without a connection is forgotten without telling WhatsApp', () => {
+    const requested = unlinkRequest(
+      linked(SessionState.Replaced({ attempt: 4 })),
+    )
+
+    expect(requested.model.session).toStrictEqual(SessionState.Forgetting())
+    expect(commandNames(requested.commands)).toStrictEqual(['ForgetAccount'])
+  })
+
+  test('an unlink under way, or an unlinked browser, is not unlinked again', () => {
+    const unlinking = linked(SessionState.Unlinking({ attempt: 3 }))
+    const forgetting = linked(SessionState.Forgetting())
+    const unlinked = modifyFields(
+      linked(SessionState.Pairing({ attempt: 1 })),
+      {
+        database: () => DatabaseState.Ready({ link: Link.Unlinked() }),
+      },
+    )
+    const starting = modifyFields(linked(SessionState.Idle()), {
+      database: () => DatabaseState.Starting(),
+    })
+
+    expect(unlinkRequest(unlinking)).toStrictEqual({ model: unlinking })
+    expect(unlinkRequest(forgetting)).toStrictEqual({ model: forgetting })
+    expect(unlinkRequest(unlinked)).toStrictEqual({ model: unlinked })
+    expect(unlinkRequest(starting)).toStrictEqual({ model: starting })
+  })
+
+  test('a wipe that failed leaves the account linked and the session failed', () => {
+    story(
+      update,
+      given(linked(SessionState.Forgetting())),
+      message(Message.FailedForgetAccount({ reason: 'clear directory' })),
+      model(model => {
+        expect(model.session).toStrictEqual(
+          SessionState.Failed({ attempt: 0, reason: 'clear directory' }),
+        )
+        expect(model.database).toStrictEqual(
+          DatabaseState.Ready({ link: Link.Linked({ me }) }),
+        )
+      }),
+      Command.expectNone(),
+    )
+
+    const retried = unlinkRequest(
+      linked(SessionState.Failed({ attempt: 0, reason: 'clear directory' })),
+    )
+
+    expect(retried.model.session).toStrictEqual(SessionState.Forgetting())
+    expect(commandNames(retried.commands)).toStrictEqual(['ForgetAccount'])
+  })
+
+  test('a wipe answer outside an unlink changes nothing', () => {
+    const connected = linked(SessionState.Connected({ attempt: 2, me }))
+
+    expect(update(connected, Message.CompletedForgetAccount())).toStrictEqual({
+      model: connected,
+    })
   })
 })
 

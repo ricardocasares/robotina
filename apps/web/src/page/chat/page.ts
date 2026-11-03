@@ -421,6 +421,16 @@ const followHistoryCompletion: UpdateStep = model =>
     ? foldThreadHistoryComplete(model)
     : { model }
 
+/** The root calls it once an unlink has wiped the stores: no thread stays open on the old account's messages, and nothing of its directory or sync is shown until the next account's arrives. */
+export const informAccountForgotten = (model: Model): UpdateReturn => ({
+  model: modifyFields(model, {
+    list: () => ListPage.init(),
+    maybeThread: () => Option.none(),
+    directory: () => emptyDirectory(),
+    maybeSyncProgress: () => Option.none(),
+  }),
+})
+
 /** The unread messages across the inbox, for the badge the shell puts on the Chat destination. */
 export const unreadCount = (model: Model): number =>
   unreadTotal(model.directory, model.nowSeconds)
@@ -639,23 +649,24 @@ const databaseFailure = (reason: string, h: HtmlBuilder<Message>): Html =>
     h,
   )
 
+const linkSlot = (
+  model: Model,
+  session: SessionState,
+  h: HtmlBuilder<Message>,
+): Html =>
+  h.submodel({
+    slotId: 'chat-link',
+    model: model.link,
+    view: LinkPage.view,
+    viewInputs: { session },
+    toParentMessage: message => Message.GotLinkMessage({ message }),
+  })
+
 const linkPage = (
   model: Model,
   inputs: ViewInputs,
   h: HtmlBuilder<Message>,
-): Html =>
-  centred(
-    [
-      h.submodel({
-        slotId: 'chat-link',
-        model: model.link,
-        view: LinkPage.view,
-        viewInputs: { session: inputs.session },
-        toParentMessage: message => Message.GotLinkMessage({ message }),
-      }),
-    ],
-    h,
-  )
+): Html => centred([linkSlot(model, inputs.session, h)], h)
 
 const reconnectButton = (label: string, h: HtmlBuilder<Message>): Html =>
   Button.view(
@@ -709,6 +720,16 @@ const statusLineContent = (
       ]),
     LoggedOut: () =>
       Option.some([Icon.triangleAlert('size-3.5 shrink-0'), 'Logged out.']),
+    Unlinking: () =>
+      Option.some([
+        Spinner.view({ size: 'sm', label: 'Unlinking' }, h),
+        'Unlinking…',
+      ]),
+    Forgetting: () =>
+      Option.some([
+        Spinner.view({ size: 'sm', label: 'Unlinking' }, h),
+        'Unlinking…',
+      ]),
     Failed: ({ reason }) =>
       Option.some([
         Icon.triangleAlert('size-3.5 shrink-0'),
@@ -911,6 +932,17 @@ const panes = (
     ],
   )
 }
+
+export type LinkViewInputs = Readonly<{ session: SessionState }>
+
+/**
+ * The link page alone, for another page that links the account (the
+ * WhatsApp settings page): the same QR code and pairing-code state `/chat`
+ * shows, so a code requested on one page is the code on the other.
+ */
+export const linkView = Submodel.defineView<Model, Message, LinkViewInputs>(
+  (model, { session }, h) => linkSlot(model, session, h),
+)
 
 export const view = Submodel.defineView<Model, Message, ViewInputs>(
   (model, inputs, h) =>

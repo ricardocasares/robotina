@@ -105,7 +105,8 @@ const shortDate = (seconds: number, options: Options): string =>
     year: 'numeric',
   }).format(toDate(seconds))
 
-const longDate = (seconds: number, options: Options): string =>
+/** A date such as `14 March 2025`: the day, the month in words and the year, in the reader's locale and time zone unless `options` names others. */
+export const longDate = (seconds: number, options: Options = {}): string =>
   formatter(options, { day: 'numeric', month: 'long', year: 'numeric' }).format(
     toDate(seconds),
   )

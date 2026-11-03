@@ -54,7 +54,7 @@ app adds are:
 | `src/update.ts`, `src/subscription.ts`      | root       | Routing, folds, the Engine Managed Resource, lifted subscriptions.                      |
 | `src/view.ts`, `src/layout/**`              | root       | The document, the shell (sidebar, top bar, sheet), the logo.                            |
 | `src/page/home.ts`, `src/page/notFound.ts`  | root       | The landing page and the fallback.                                                      |
-| `src/page/settings/page.ts`                 | root       | The settings area: section nav and the Models page slot.                                |
+| `src/page/settings/page.ts`                 | root       | The settings area: section nav and the Models and WhatsApp page slots.                  |
 | `src/page/otherTab.ts`                      | root       | The notice a tab shows instead of the app while Robotina runs in another tab.           |
 | `src/scene.test.ts`, `src/story.test.ts`    | root       | Cross-page flows: routes, engine lifecycle, connectivity.                               |
 | `src/page/settings/models/**`               | models     | The Models page Submodel, its Commands, row view and tests.                             |
@@ -79,6 +79,9 @@ app adds are:
 | `src/page/chat/link/**`                     | link       | The link page: QR code, countdown, pairing code, refresh.                               |
 | `src/page/chat/list/**`                     | list       | The chat list: search, filter chips, rows.                                              |
 | `src/page/chat/thread/**`                   | thread     | The conversation: header, messages, loading older ones, the composer.                   |
+| `src/domain/account.ts`                     | data       | `AccountDetails`: what the credentials say about the account and this device.           |
+| `src/domain/directorySummary.ts`            | data       | `DirectorySummary`: counts over the `Directory` for the WhatsApp settings page.         |
+| `src/page/settings/whatsapp/**`             | whatsapp   | The WhatsApp settings page: link, account details, unlink with confirmation.            |
 | `public/icon.svg`                           | integrator | The favicon.                                                                            |
 | `AGENTS.md`, `DESIGN.md`                    | integrator | These notes.                                                                            |
 
@@ -94,13 +97,17 @@ integrator.
 | `/settings`                 | `Settings`                | The settings landing: the root replaces the URL with the default Models tab. |
 | `/settings/models/language` | `SettingsModels { kind }` | The Models page, language tab.                                               |
 | `/settings/models/decision` | `SettingsModels { kind }` | The Models page, decision tab.                                               |
+| `/settings/whatsapp`        | `SettingsWhatsApp`        | The WhatsApp settings page: link the account, or its details and unlink.     |
 | `/chat`                     | `Chat`                    | The chat area: the link page, or the chat list with no chat open.            |
 | `/chat/<jid>`               | `ChatThread { jid }`      | The chat area with that chat open beside the list.                           |
 | anything else               | `NotFound { path }`       | The fallback with a link home.                                               |
 
 `kind` is a `schemaSegment` over `ModelKind`, so a misspelt kind is
 `NotFound`, not a page with an empty tab. `settingsModelsRouter({ kind })`
-prints a tab's address; `defaultSettingsHref()` is where `Settings` lands.
+prints a tab's address; `defaultSettingsHref()` is where `Settings` lands;
+`settingsWhatsAppRouter()` prints the WhatsApp section's.
+`SettingsRoute` is `AppRoute.subset(['Settings', 'SettingsModels',
+'SettingsWhatsApp'])`.
 `jid` is a `schemaSegment` over `ChatJid` (`src/domain/chat.ts`), so only a
 well-formed WhatsApp JID (`5491112345678@s.whatsapp.net`, `1234@lid`,
 `1234-5678@g.us`, `...@broadcast`) is a route; `chatRouter()` and
@@ -244,12 +251,20 @@ of total` otherwise) and a link-style `Cancel` beside the value.
 
 ## The settings area and the root
 
-`src/page/settings/page.ts` (root task) holds `{ models: Models.Model }`,
-folds `Models.update` (forwarding its `OutMessage` unchanged), lifts its
-subscriptions, exposes `refresh`, and renders the area: a heading, a vertical
-`Nav` of sections (`Models` only for now, linking to the default tab, current
-on every `Settings*` route) and the Models page beside it. Below the `@3xl`
-container width the nav stacks above the content.
+`src/page/settings/page.ts` (root task) holds `{ models: Models.Model,
+whatsapp: WhatsApp.Model }`, folds both pages (forwarding their
+OutMessages as its own union: `RequestedKind`, `RequestedEngineRestart`,
+`RequestedUnlink`, `RequestedReconnect`), lifts the Models subscriptions,
+exposes `refresh` (the Models page) and `refreshWhatsApp`, and renders the
+area: a heading, a vertical `Nav` of sections (`Models`, current on
+`Settings` and `SettingsModels`, linking to the default tab; `WhatsApp`,
+current on `SettingsWhatsApp`) and the current section's page beside it.
+Below the `@3xl` container width the nav stacks above the content. Its
+`ViewInputs` are `{ route: SettingsRoute, engine, connectivity, whatsapp:
+Omit<WhatsApp.ViewInputs, 'toLinkPage'>, toLinkPage }`: Foldkit allows a
+function only at the top level of `viewInputs`, where it is scoped to the
+boundary that passed it, so the link page keeps dispatching the root's
+Messages.
 
 The root (`src/update.ts`) folds the settings page, navigates on
 `RequestedKind` (`pushUrl(settingsModelsRouter({ kind }))`), restarts the
@@ -604,6 +619,7 @@ export const dayLabel: (
   options?: Options,
 ) => string // 'Today', 'Yesterday', weekday within 6 days, else a long date
 export const dayKey: (seconds: number, options?: Options) => string // 'YYYY-MM-DD' in the zone, for grouping
+export const longDate: (seconds: number, options?: Options) => string // '14 March 2025': dayLabel's fallback, and the WhatsApp page's dates
 ```
 
 ```ts
@@ -650,6 +666,8 @@ export const SessionState = defineTaggedUnion({
   Replaced: { attempt: Schema.Int }, // 440: another client took the session; the person reconnects
   LoggedOut: {}, // 401/403/419: the credentials are being cleared; then Connecting again
   Failed: { attempt: Schema.Int, reason: Schema.String }, // acquiring failed (no socket, a bad handshake); the person retries
+  Unlinking: { attempt: Schema.Int }, // the person unlinked: the client tells WhatsApp to remove this device over the connection it keeps
+  Forgetting: {}, // no connection; the credentials, messages and chats are being wiped; then Connecting again, unlinked
 })
 export const start: (attempt: number) => SessionState // Connecting
 export const next: (state: SessionState) => SessionState // Connecting with attempt + 1 (from any state; Idle → attempt 1)
@@ -671,8 +689,10 @@ export const applyAcquireFailure: (
 ) => SessionState
 export const maybeRequirements: (
   state: SessionState,
-) => Option<{ attempt: number }> // Some for Connecting, Pairing, Opening, Connected
-export const isAcquired: (state: SessionState) => boolean // Pairing, Opening, Connected
+) => Option<{ attempt: number }> // Some for Connecting, Pairing, Opening, Connected, Unlinking
+export const isAcquired: (state: SessionState) => boolean // Pairing, Opening, Connected, Unlinking
+export const isUnlinking: (state: SessionState) => boolean // Unlinking, Forgetting
+export const startUnlink: (state: SessionState) => SessionState // Pairing/Opening/Connected → Unlinking { attempt }; an unlink under way unchanged; anything else → Forgetting
 export const attemptOf: (state: SessionState) => Option<number>
 export const RECONNECT_DELAY: Duration // 3 seconds
 ```
@@ -728,6 +748,49 @@ The root (`src/update.ts`) owns the lifecycle policy:
   into the chat page (`Chat.informSession`), so the link page
   resets its QR state when a new attempt starts and requests the pairing
   code again once the new connection is pairing.
+
+### Unlinking
+
+The person unlinks from the WhatsApp settings page, which asks first (a
+confirmation `Dialog`) and then emits `RequestedUnlink`. The root owns the
+rest, and only acts while the database is `Ready` with a `Linked` link:
+
+- `SessionState.startUnlink`. A session that holds a client goes to
+  `Unlinking { attempt }`: the `session` resource stays acquired for that
+  attempt (requirements unchanged), `applyConnection` ignores the `Closed`
+  that follows, and the `Logout { attempt }` Command runs: `Session.get` →
+  `client.logout` (the `remove-companion-device` IQ, best effort, then the
+  socket closes) → `shutdown`, which lets the projector fold the last
+  events (bounded by `PROJECTOR_DRAIN_TIMEOUT`, 10 s) and then closes the
+  client's own scope, ending every fiber the client runs (history
+  downloads, app-state syncs), so nothing of this connection writes to the
+  stores after the wipe. → `CompletedLogout
+{ attempt }` or `FailedLogout { attempt, reason }`; both go on to
+  `Forgetting` while the session is still that `Unlinking` (WhatsApp may
+  not have heard, but the person asked to forget the account), and a late
+  answer changes nothing. Any other state has no connection to
+  tell WhatsApp over and goes straight to `Forgetting`; the confirmation
+  dialog says so beforehand.
+- `Forgetting` wants no connection, so the resource is released. Entering it
+  issues `ForgetAccount`: `Database.get` → `auth.clear`, `messages.clear`,
+  `chats.clear` → `CompletedForgetAccount` or `FailedForgetAccount
+{ reason }`.
+- `CompletedForgetAccount` sets the link `Unlinked`, tells the chat area
+  (`ChatArea.informAccountForgotten`: no open thread, an empty directory,
+  no sync progress) and starts the next attempt, which pairs and shows a
+  QR code on both the WhatsApp page and `/chat`.
+- `FailedForgetAccount` is `Failed { attempt: 0, reason }` with the link
+  still `Linked`; unlinking again starts from `Forgetting`, and every wipe
+  is idempotent.
+
+The `session` value is `{ client, snapshot, shutdown }`. The client layer
+and the projector are built in a scope forked from the resource scope;
+`shutdown` closes it early, and the resource's release closes whatever is
+left. The memo map counts the client scope as one more holder of the
+database layer, so closing it leaves the database open.
+
+A logout the phone asks for (`LoggedOut`) still only clears the
+credentials, as before; the chats and messages stay until the next unlink.
 
 ### One tab at a time
 
@@ -1129,6 +1192,169 @@ verified business name, then by the number. LID chats are resolved to the
 phone-number contact through `Directory.lidToPn`, fed by the history's
 mappings and the app state's `LidMapping` and `Contact` actions.
 
+## The WhatsApp settings page
+
+`src/page/settings/whatsapp/page.ts` (whatsapp task) is the second section
+of the settings area, at `/settings/whatsapp`. It links the browser to an
+account the way `/chat` does and, once linked, shows everything the browser
+knows about that account, and unlinks it.
+
+### Data
+
+```ts
+// src/domain/account.ts (data task)
+export const AccountDetails = Schema.Struct({
+  meId: Schema.String, // the device JID as stored: `5491112345678:12@s.whatsapp.net`
+  maybePhoneNumber: Schema.Option(PhoneNumber), // the user part of meId
+  maybeDevice: Schema.Option(Schema.Int), // 12 above: this browser's device number
+  maybeLid: Schema.Option(Schema.String), // `123456789012345@lid`, the device stripped
+  maybeName: Schema.Option(Schema.String), // creds.me.name
+  maybePlatform: Schema.Option(Schema.String), // creds.platform, raw (`android`, `iphone`, `smba`, `smbi`, …)
+  maybeLinkedAt: Schema.Option(Schema.Int), // seconds: ADVDeviceIdentity.timestamp of creds.account.details
+  maybeKeyIndex: Schema.Option(Schema.Int), // ADVDeviceIdentity.keyIndex
+  isHosted: Schema.Boolean, // ADVDeviceIdentity.accountType is HOSTED
+  registrationId: Schema.Int,
+  hasAppStateKeys: Schema.Boolean, // creds.myAppStateKeyId is present
+  processedHistoryChunks: Schema.Int, // creds.processedHistoryMessages.length
+})
+export const fromCreds: (creds: AuthCreds) => Option<AccountDetails> // None without creds.me; an undecodable account leaves its fields None
+export const platformLabel: (platform: string) => string // android → Android, iphone/ios → iPhone, smba → WhatsApp Business on Android, smbi → WhatsApp Business on iPhone, else the raw name capitalised
+```
+
+```ts
+// src/domain/directorySummary.ts (data task)
+export const DirectorySummary = Schema.Struct({
+  chats,
+  people,
+  groups,
+  broadcasts,
+  channels, // by Chat.kind; Person and Bot are people
+  archived,
+  pinned,
+  muted, // muted at nowSeconds
+  unreadChats,
+  unreadMessages, // every chat, archived and muted included
+  contacts,
+  savedContacts, // savedContacts: a Some maybeSavedName
+  lidMappings,
+  completeHistories, // lidToPn entries; chats with isHistoryComplete
+}) // all Schema.Int
+export const fromDirectory: (
+  directory: Directory,
+  nowSeconds: number,
+) => DirectorySummary
+```
+
+```ts
+// packages/whatsapp/src/MessageStore.ts (data task): two new members
+export const MessageStoreSummary = Schema.Struct({
+  messages: Schema.Int,
+  chats: Schema.Int, // distinct chat_jid
+  oldest: Schema.optionalKey(Schema.Int), // seconds; absent when empty
+  newest: Schema.optionalKey(Schema.Int),
+})
+readonly summary: Effect<MessageStoreSummary, MessageStoreError>
+readonly clear: Effect<void, MessageStoreError> // every message, both backends
+```
+
+### The page
+
+```ts
+export const Details = defineTaggedUnion({
+  Idle: {}, // never read
+  Loading: {}, // the first read is under way
+  Loaded: {
+    maybeAccount: Schema.Option(AccountDetails),
+    messages: MessageStoreSummary,
+    maybeDatabaseBytes: Schema.Option(Schema.Number),
+  },
+  Failed: { reason: Schema.String },
+})
+export const Model = Schema.Struct({
+  confirmDialog: Dialog.Model,
+  details: Details,
+  isTechnicalDetailsOpen: Schema.Boolean, // the "Technical details" Disclosure
+})
+export const init: () => Model
+export const Message = defineMessageUnion({
+  GotConfirmDialogMessage: { message: Dialog.Message },
+  ClickedUnlink: {}, // opens the dialog
+  ClickedConfirmUnlink: {}, // closes it and emits RequestedUnlink
+  ClickedReconnect: {}, // emits RequestedReconnect
+  ClickedRefreshDetails: {}, // LoadDetails again
+  ToggledTechnicalDetails: { isOpen: Schema.Boolean },
+  CompletedLoadDetails: { maybeAccount, messages, maybeDatabaseBytes },
+  FailedLoadDetails: { reason },
+})
+export const OutMessage = defineTaggedUnion({
+  RequestedUnlink: {},
+  RequestedReconnect: {},
+})
+export const update: (
+  model,
+  message,
+) => Update.ReturnWithOutMessage<Model, Message, OutMessage, DatabaseService>
+export const refresh: (model) => Update.Return<Model, Message, DatabaseService> // LoadDetails; Idle/Failed → Loading, Loaded stays shown
+export type ViewInputs = Readonly<{
+  database: DatabaseState
+  session: SessionState
+  directory: Directory
+  nowSeconds: number
+  maybeSyncProgress: Option<number>
+  toLinkPage: () => Html // the chat area's link page, rendered by the root
+}>
+export const view: Submodel.View<Model, Message, ViewInputs>
+```
+
+- **`LoadDetails`**: `Database.get` → `auth.creds` (`Option.flatMap(…,
+fromCreds)`), `messages.summary`, and the IndexedDB bytes from
+  `navigator.storage.estimate()` (`usageDetails.indexedDB`, Chromium only:
+  `None` elsewhere or on any failure) → `CompletedLoadDetails` or
+  `FailedLoadDetails` (`ResourceNotAvailable` and store errors alike). The
+  root calls `refresh` when `SettingsWhatsApp` is entered and when the
+  session becomes `Connected` while it is the route; the person can read
+  again with `ClickedRefreshDetails`.
+- **The link page is the chat area's.** `ChatArea.linkView` renders the same
+  `link` Submodel `/chat` shows (one QR state, one pairing-code state, fed by
+  the same root Messages); the root passes it in as `toLinkPage`, so its
+  Messages stay `GotChatMessage`.
+- **The view**, by `database`:
+  - `Starting`: a `Spinner` with "Opening your account…"; `Failed`: an
+    `Alert` with the reason.
+  - `Ready { Unlinked }`: a short heading ("Link your WhatsApp") and
+    `toLinkPage()`.
+  - `Ready { Linked { me } }`: the account details below, which show the
+    loaded details only while `maybeAccount`'s `meId` is `me.id` (a
+    skeleton otherwise, so a relinked account never shows the last one's):
+    - **Account**: an `Avatar` with the initials of the name (the
+      directory's `maybeMe` name, else `me.name`, else the formatted
+      number), the name, the number, and a `Badge` with
+      `SessionState.describe` (green dot while `Connected`), with a
+      `Reconnect` button while `Replaced`, `Expired`, `Failed` or
+      `Reconnecting`, and the initial-sync `Progress` while
+      `maybeSyncProgress` is `Some`.
+    - **This browser**: device number, linked on (a long date), the phone's
+      platform (`platformLabel`), the LID, whether the archive/pin/mute
+      sync keys have arrived; a `Disclosure` "Technical details" with the
+      device JID, registration id, key index, account type and processed
+      history chunks.
+    - **Chats**: the `DirectorySummary` counts.
+    - **Messages**: stored messages, across how many chats, the oldest and
+      newest dates, the database's size when known, and a `Refresh` button.
+    - **Unlink**: a card in the destructive tone that says what unlinking
+      does and a `destructive` `Unlink` button (`Icon.logOut`). While
+      `SessionState.isUnlinking` it shows a `Spinner` with "Unlinking…" and
+      the button is disabled.
+  - **The confirmation dialog** (`Dialog`, `whatsapp-unlink-dialog`): title
+    "Unlink this browser?", a description of what is lost (this browser
+    forgets the credentials, the N chats and the N stored messages; the
+    phone and the other devices keep everything; linking again means a new
+    QR code and a fresh copy of recent history), a warning when the session
+    is not `Connected` (WhatsApp will not hear about it: remove the device
+    under Linked devices on the phone), and the footer: `Cancel` (the
+    dialog's close bundle, the initial focus) and a `destructive` `Unlink`
+    → `ClickedConfirmUnlink`.
+
 ## The model cache
 
 The app itself needs a network (it talks to WhatsApp), so there is no
@@ -1209,8 +1435,12 @@ task, one dev server port per task.
   its skeleton with a `Check again` line.
 - The catalogue is static. Adding a model is adding an entry; nothing else
   changes.
-- The settings area has one section. Profile, notifications and the agent's
-  tools come later and slot into the section nav.
+- The settings area has two sections (Models, WhatsApp). Profile,
+  notifications and the agent's tools come later and slot into the section
+  nav.
+- Unlinking while the session holds no client (reconnecting, replaced,
+  failed) cannot reach WhatsApp: the browser forgets the account and the
+  phone keeps listing the device until the person removes it there.
 - A person the phone addresses by LID before their number is known is a
   chat of their own until a mapping arrives; the chats then fold into the
   phone-number chat and the thread reads both addresses. Messages the LID

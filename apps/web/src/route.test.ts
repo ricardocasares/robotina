@@ -12,6 +12,7 @@ import {
   homeRouter,
   settingsModelsRouter,
   settingsRouter,
+  settingsWhatsAppRouter,
   urlToAppRoute,
 } from './route'
 
@@ -45,6 +46,12 @@ describe('urlToAppRoute', () => {
     test('/settings/models/decision is the decision tab', () => {
       expect(urlToAppRoute(makeUrl('/settings/models/decision'))).toStrictEqual(
         AppRoute.SettingsModels({ kind: 'decision' }),
+      )
+    })
+
+    test('/settings/whatsapp is the WhatsApp section', () => {
+      expect(urlToAppRoute(makeUrl('/settings/whatsapp'))).toStrictEqual(
+        AppRoute.SettingsWhatsApp(),
       )
     })
 
@@ -123,6 +130,12 @@ describe('urlToAppRoute', () => {
       )
     })
 
+    test('a path below the WhatsApp section is NotFound', () => {
+      expect(urlToAppRoute(makeUrl('/settings/whatsapp/extra'))).toStrictEqual(
+        AppRoute.NotFound({ path: '/settings/whatsapp/extra' }),
+      )
+    })
+
     test('the match is case sensitive', () => {
       expect(urlToAppRoute(makeUrl('/Settings'))).toStrictEqual(
         AppRoute.NotFound({ path: '/Settings' }),
@@ -179,10 +192,15 @@ describe('routers', () => {
     )
   })
 
+  test('settingsWhatsAppRouter prints the address of the WhatsApp section', () => {
+    expect(settingsWhatsAppRouter()).toBe('/settings/whatsapp')
+  })
+
   test('every printed address parses back to the route that printed it', () => {
     const printed: ReadonlyArray<readonly [string, AppRoute]> = [
       [homeRouter(), AppRoute.Home()],
       [settingsRouter(), AppRoute.Settings()],
+      [settingsWhatsAppRouter(), AppRoute.SettingsWhatsApp()],
       ...Array.map(MODEL_KINDS, (kind): readonly [string, AppRoute] => [
         settingsModelsRouter({ kind }),
         AppRoute.SettingsModels({ kind }),
@@ -223,6 +241,7 @@ describe('AppRoute', () => {
         Home: () => 'home',
         Settings: () => 'settings',
         SettingsModels: ({ kind }) => `models:${kind}`,
+        SettingsWhatsApp: () => 'whatsapp',
         Chat: () => 'chat',
         ChatThread: ({ jid }) => `chat:${jid}`,
         NotFound: ({ path }) => `not found:${path}`,
@@ -233,6 +252,7 @@ describe('AppRoute', () => {
     expect(describeRoute(AppRoute.SettingsModels({ kind: 'decision' }))).toBe(
       'models:decision',
     )
+    expect(describeRoute(AppRoute.SettingsWhatsApp())).toBe('whatsapp')
     expect(describeRoute(AppRoute.NotFound({ path: '/x' }))).toBe(
       'not found:/x',
     )
