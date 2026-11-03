@@ -4,7 +4,7 @@ import { FetchHttpClient, HttpClient } from 'effect/http'
 import { ManagedResource } from 'foldkit'
 
 import { BrowserCrypto, BrowserSocket } from '@effect/platform-browser'
-import { AuthStore, WhatsAppClient } from '@robotina/whatsapp'
+import { AuthStore, WebVersion, WhatsAppClient } from '@robotina/whatsapp'
 import type { ConnectionError } from '@robotina/whatsapp'
 
 import { type ConnectionSnapshot, fromConnectionState } from '../domain/session'
@@ -39,7 +39,14 @@ const httpClient: Layer.Layer<HttpClient.HttpClient> = Layer.effect(
   ),
 ).pipe(Layer.provide(FetchHttpClient.layer))
 
+/**
+ * The client advertises the current WhatsApp Web version, read on every
+ * attempt. WhatsApp's site sends no CORS headers, so a page cannot read it
+ * from the service worker the way the CLI does; it reads the version list on
+ * jsDelivr instead, and falls back to the library default when that fails.
+ */
 const clientLayer = WhatsAppClient.layerWebSocket.pipe(
+  Layer.provide(WebVersion.layerVersionList),
   Layer.provide(database),
   Layer.provide(BrowserSocket.layerWebSocketConstructor),
   Layer.provide(httpClient),

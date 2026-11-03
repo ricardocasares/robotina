@@ -70,6 +70,12 @@ only against that origin (the proxy must be running:
 `agent-browser --session <your-task> open https://robotina.local`, then
 `snapshot`, `click`, `screenshot`, `network requests`.
 
+WhatsApp's site sends no CORS headers, so a page cannot read the current
+WhatsApp Web version from its service worker the way the CLI does.
+`src/whatsapp/session.ts` provides `WebVersion.layerVersionList`, which reads
+WPPConnect's version list from jsDelivr (CORS-enabled) on each connection
+attempt and falls back to the library default when it cannot.
+
 ### Ownership
 
 Touch only the files `DESIGN.md` assigns to your task. Never commit, branch,
