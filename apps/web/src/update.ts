@@ -708,6 +708,7 @@ export const update = (model: Model, message: Message) =>
       Update.combine(model, [
         setEngine(EngineState.Ready({ runtime })),
         foldSettingsRefresh,
+        refreshClassifiersWhenShown,
       ]),
 
     FailedStartEngine: ({ reason }) =>

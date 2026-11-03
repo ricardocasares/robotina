@@ -8,6 +8,7 @@ import {
   Result,
   Schema,
   String,
+  SubscriptionRef,
 } from 'effect'
 import type { AiError } from 'effect/ai'
 import { Command, ManagedResource, Submodel, Update } from 'foldkit'
@@ -35,11 +36,8 @@ import {
 
 import { Engine, type EngineService, EngineState } from '../../../ai/engine'
 import type { ClassificationStoreError } from '../../../classification/store'
-import {
-  DECISION_MODEL_ID,
-  decideOnce,
-  isModelCached,
-} from '../../../classification/worker'
+import { decideOnce, isModelCached } from '../../../classification/worker'
+import { decisionModelId, modelName } from '../../../domain/appSettings'
 import { Input as ClassificationInput } from '../../../domain/classificationInput'
 import {
   Classifier,
@@ -111,8 +109,8 @@ export type DeleteState = typeof DeleteState.Type
 
 /** Why a try could not run. */
 export const TryFailure = defineTaggedUnion({
-  /** kev is not in the browser; the panel links to the Models page. */
-  ModelNotDownloaded: {},
+  /** The chosen decision model is not in the browser; the panel links to the Models page. */
+  ModelNotDownloaded: { modelId: Schema.String },
   /** The engine is not running. */
   EngineUnavailable: {},
   Other: { reason: Schema.String },
@@ -333,16 +331,27 @@ type TryMessage =
 const sentAtOf = (seconds: number): string =>
   `${dayKey(seconds)} ${clock(seconds)}`
 
+/** The decision model the settings name, read when the try runs so a switch on the Classifiers page counts at once. */
+const chosenModelId: Effect.Effect<
+  string,
+  ManagedResource.ResourceNotAvailable,
+  DatabaseService
+> = Database.get.pipe(
+  Effect.flatMap(({ settings }) => SubscriptionRef.get(settings.settings)),
+  Effect.map(decisionModelId),
+)
+
 const tryOnce = (
   engine: Engine,
+  modelId: string,
   draft: ClassifierDraft.Draft,
   sample: ClassifierSample.Sample,
 ): Effect.Effect<TryMessage, AiError.AiError> =>
   Effect.gen(function* () {
-    const isCached = yield* isModelCached(engine, DECISION_MODEL_ID)
+    const isCached = yield* isModelCached(engine, modelId)
     if (!isCached) {
       return Message.FailedTryClassifier({
-        failure: TryFailure.ModelNotDownloaded(),
+        failure: TryFailure.ModelNotDownloaded({ modelId }),
       })
     }
 
@@ -354,9 +363,7 @@ const tryOnce = (
       Option.none(),
       seconds,
     )
-    const answers = yield* decideOnce(engine, DECISION_MODEL_ID, input, [
-      classifier,
-    ])
+    const answers = yield* decideOnce(engine, modelId, input, [classifier])
 
     return Message.CompletedTryClassifier({
       input,
@@ -369,24 +376,30 @@ const failedTry = (
 ): typeof Message.FailedTryClassifier.Type =>
   Message.FailedTryClassifier({ failure })
 
-/** Scores the sample against the unsaved draft with the decision model: the id it is scored under is never stored. */
+/** Scores the sample against the unsaved draft with the chosen decision model: the id it is scored under is never stored. */
 export const TryClassifier = Command.define('TryClassifier', {
   args: { draft: ClassifierDraft.Draft, sample: ClassifierSample.Sample },
   messages: [Message.CompletedTryClassifier, Message.FailedTryClassifier],
   execute: ({ draft, sample }) =>
     Engine.get.pipe(
+      Effect.catchTag('ResourceNotAvailable', () =>
+        Effect.fail(TryFailure.EngineUnavailable()),
+      ),
       Effect.flatMap(engine =>
-        tryOnce(engine, draft, sample).pipe(
-          Effect.catch(error =>
-            Effect.succeed(
-              failedTry(TryFailure.Other({ reason: error.message })),
+        chosenModelId.pipe(
+          Effect.catchTag('ResourceNotAvailable', () =>
+            Effect.fail(TryFailure.Other({ reason: DATABASE_NOT_OPEN })),
+          ),
+          Effect.flatMap(modelId =>
+            tryOnce(engine, modelId, draft, sample).pipe(
+              Effect.catch(error =>
+                Effect.fail(TryFailure.Other({ reason: error.message })),
+              ),
             ),
           ),
         ),
       ),
-      Effect.catchTag('ResourceNotAvailable', () =>
-        Effect.succeed(failedTry(TryFailure.EngineUnavailable())),
-      ),
+      Effect.catch(failure => Effect.succeed(failedTry(failure))),
       Effect.catchDefect(defect =>
         Effect.succeed(
           failedTry(TryFailure.Other({ reason: globalThis.String(defect) })),
@@ -1554,25 +1567,25 @@ const unansweredResult = (
     ],
   )
 
-const modelsLink = (h: HtmlBuilder<Message>): Html =>
+const modelsLink = (modelId: string, h: HtmlBuilder<Message>): Html =>
   h.a(
     [
       h.Href(settingsModelsRouter({ kind: 'decision' })),
       h.Class(LINK_CLASS_NAME),
     ],
-    ['Download kev 0.6B'],
+    [`Download ${modelName(modelId)}`],
   )
 
 const failedResult = (failure: TryFailure, h: HtmlBuilder<Message>): Html =>
   TryFailure.match<Html>(failure, {
-    ModelNotDownloaded: () =>
+    ModelNotDownloaded: ({ modelId }) =>
       Alert.view(
         {
           icon: Icon.triangleAlert(''),
-          title: ['kev 0.6B is not downloaded'],
+          title: [`${modelName(modelId)} is not downloaded`],
           description: [
             'The try-it panel scores with the decision model in this browser. ',
-            modelsLink(h),
+            modelsLink(modelId, h),
             '.',
           ],
         },

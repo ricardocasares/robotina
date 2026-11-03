@@ -3,6 +3,7 @@ import {
   Command,
   type Locator,
   all,
+  change,
   click,
   expect,
   expectAll,
@@ -14,6 +15,7 @@ import {
   scene,
   selector,
   text,
+  type as typeInto,
   withViewInputs,
   within,
 } from 'foldkit/scene'
@@ -21,16 +23,25 @@ import { modifyFields } from 'foldkit/struct'
 import { describe, test } from 'vitest'
 
 import { EngineState } from '../../../ai/engine'
-import { MODEL_NOT_DOWNLOADED } from '../../../classification/worker'
+import { modelNotDownloaded } from '../../../classification/worker'
+import {
+  type AppSettings,
+  DEFAULTS,
+  DEFAULT_DECISION_MODEL_ID,
+  withBusinessDescription,
+  withDecisionModel,
+} from '../../../domain/appSettings'
 import { ClassificationState } from '../../../domain/classificationState'
 import { type Classifier, Kind } from '../../../domain/classifier'
 import {
   LoadClassifiers,
+  LoadSettings,
   Loaded,
   Message,
   type Model,
   Notice,
   RequeueStale,
+  SaveSettings,
   UpdateClassifier,
   enterRoute,
   init,
@@ -319,7 +330,9 @@ describe('the status line', () => {
       {
         update,
         view: statusView(
-          ClassificationState.Off({ reason: MODEL_NOT_DOWNLOADED }),
+          ClassificationState.Off({
+            reason: modelNotDownloaded(DEFAULT_DECISION_MODEL_ID),
+          }),
         ),
       },
       given(withLoaded([area])),
@@ -567,6 +580,106 @@ describe('the editor routes', () => {
       given(enterRoute(withLoaded([area]), newRoute).model),
       expect(text('Idle')).not.toExist(),
       expect(selector('[data-slot="item-group"]')).not.toExist(),
+    )
+  })
+})
+
+describe('the settings card', () => {
+  const kev4b = 'onnx-community/kev-4b-ONNX'
+  const modelSelect = role('combobox', { name: 'Decision model' })
+  const business = role('textbox', { name: 'Your business' })
+  const save = role('button', { name: 'Save' })
+
+  const withSettings = (
+    settings: AppSettings = DEFAULTS,
+    maybeDownloaded: Option.Option<ReadonlyArray<string>> = Option.some([
+      DEFAULT_DECISION_MODEL_ID,
+      kev4b,
+    ]),
+  ): Model =>
+    modifyFields(
+      update(withLoaded([area]), Message.CompletedLoadSettings({ settings }))
+        .model,
+      { maybeDownloaded: () => maybeDownloaded },
+    )
+
+  test('is absent until the settings are read', () => {
+    scene(
+      { update, view: sceneView() },
+      given(withLoaded([area])),
+      expect(modelSelect).not.toExist(),
+      expect(business).not.toExist(),
+    )
+  })
+
+  test('offers the downloaded kev models and saves the one picked', () => {
+    scene(
+      { update, view: sceneView() },
+      given(withSettings()),
+      expect(modelSelect).toHaveValue(DEFAULT_DECISION_MODEL_ID),
+      expectAll(all.role('option')).toHaveCount(2),
+      expect(role('option', { name: 'kev 4B' })).toExist(),
+      change(modelSelect, kev4b),
+      Command.expectExact(
+        SaveSettings({ settings: withDecisionModel(DEFAULTS, kev4b) }),
+      ),
+      expect(modelSelect).toBeDisabled(),
+      Command.resolve(
+        SaveSettings,
+        Message.CompletedSaveSettings({
+          settings: withDecisionModel(DEFAULTS, kev4b),
+        }),
+      ),
+      expect(modelSelect).toHaveValue(kev4b),
+      expect(modelSelect).not.toBeDisabled(),
+    )
+  })
+
+  test('marks the chosen model when it is not downloaded, and links to the Models page when none is', () => {
+    scene(
+      { update, view: sceneView() },
+      given(withSettings(DEFAULTS, Option.some([]))),
+      expectAll(all.role('option')).toHaveCount(1),
+      expect(role('option', { name: 'kev 0.6B (not downloaded)' })).toExist(),
+      expect(role('link', { name: 'Models page' })).toHaveAttr(
+        'href',
+        '/settings/models/decision',
+      ),
+    )
+  })
+
+  test('waits for the engine before offering a choice', () => {
+    scene(
+      { update, view: sceneView() },
+      given(withSettings(DEFAULTS, Option.none())),
+      expect(modelSelect).toBeDisabled(),
+      expect(text(/Waiting for the engine/)).toExist(),
+    )
+  })
+
+  test('the business description saves once it was changed', () => {
+    scene(
+      { update, view: sceneView() },
+      given(withSettings()),
+      expect(save).toBeDisabled(),
+      typeInto(business, 'A dental clinic'),
+      expect(save).not.toBeDisabled(),
+      click(save),
+      Command.expectExact(
+        SaveSettings({
+          settings: withBusinessDescription(DEFAULTS, 'A dental clinic'),
+        }),
+      ),
+      Command.resolve(
+        SaveSettings,
+        Message.FailedSaveSettings({ reason: 'disk full' }),
+      ),
+      expect(text('The settings could not be saved')).toExist(),
+      expect(text('disk full')).toExist(),
+      Command.resolve(
+        LoadSettings,
+        Message.CompletedLoadSettings({ settings: DEFAULTS }),
+      ),
     )
   })
 })

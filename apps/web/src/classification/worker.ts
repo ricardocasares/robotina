@@ -26,6 +26,7 @@ import {
 import type { MessageStore } from '@robotina/whatsapp'
 
 import type { Engine } from '../ai/engine'
+import { decisionModelId, modelName } from '../domain/appSettings'
 import { userOf } from '../domain/chatJid'
 import type { ChatJid } from '../domain/chatJid'
 import { type ChatMessage, fromStored } from '../domain/chatMessage'
@@ -47,9 +48,6 @@ import { type ClassificationStoreService, type Job } from './store'
  * after a closed tab simply drains what is left. `run` reports where it
  * stands for the shell's icon.
  */
-
-/** The decision model the worker scores with; a setting in a later step. */
-export const DECISION_MODEL_ID = 'onnx-community/kev-0.6b-ONNX'
 
 /** Jobs taken off the queue per pass. */
 export const BATCH_SIZE = 8
@@ -298,10 +296,20 @@ export const run = (
 
 // THE ENGINE
 
-/** The `Off` reason while the decision model is not in the browser; the Classifiers page recognises it and links to the Models page. */
-export const MODEL_NOT_DOWNLOADED = 'download kev 0.6B on the Models page'
+const NOT_DOWNLOADED = ' is not downloaded'
 
-const specOf = (modelId: string): Protocol.ModelSpec =>
+/** The `Off` reason while the chosen decision model is not in the browser: `kev 4B is not downloaded`. */
+export const modelNotDownloaded = (modelId: string): string =>
+  `${modelName(modelId)}${NOT_DOWNLOADED}`
+
+/** The name of the model an `Off` reason says is missing, so a page can link to its download without knowing the setting. */
+export const maybeMissingModel = (reason: string): Option.Option<string> =>
+  reason.endsWith(NOT_DOWNLOADED)
+    ? Option.some(reason.slice(0, -NOT_DOWNLOADED.length))
+    : Option.none()
+
+/** What the engine loads for a model id: the catalogue's spec, or a bare decision spec for an id it does not list. */
+export const specOf = (modelId: string): Protocol.ModelSpec =>
   Option.match(ModelCatalogue.findById(modelId), {
     onNone: () => ({ modelId, task: 'decision' }),
     onSome: ModelCatalogue.toSpec,
@@ -384,39 +392,40 @@ export const decideOnce = (
   withDecide(engine, modelId, decide => decide(input, classifiers))
 
 /**
- * The worker bound to the app's engine and database: waits (checking every
- * `IDLE_WAIT`) until the decision model is downloaded, then holds it
- * resident and runs the loop. The stream ends only when it is interrupted,
- * which releases the model.
+ * The loop for one decision model: waits (checking every `IDLE_WAIT`)
+ * until the model is downloaded, then holds it resident and drains the
+ * queue. The stream ends only when it is interrupted, which releases the
+ * model.
  */
-export const start = (
+const startWith = (
   engine: Engine,
   database: Database,
+  modelId: string,
 ): Stream.Stream<ClassificationState> =>
   Stream.callback<ClassificationState>(queue =>
     Effect.gen(function* () {
       const last = yield* Ref.make(Option.none<ClassificationState>())
       const waitForModel = Effect.gen(function* () {
-        const isCached = yield* isModelCached(engine, DECISION_MODEL_ID)
+        const isCached = yield* isModelCached(engine, modelId)
         if (!isCached) {
           yield* report(
             queue,
             last,
-            ClassificationState.Off({ reason: MODEL_NOT_DOWNLOADED }),
+            ClassificationState.Off({ reason: modelNotDownloaded(modelId) }),
           )
           yield* Effect.sleep(IDLE_WAIT)
         }
         return isCached
       })
       yield* Effect.repeat(waitForModel, { until: isCached => isCached })
-      const decide = yield* makeDecide(engine, DECISION_MODEL_ID)
+      const decide = yield* makeDecide(engine, modelId)
       yield* Stream.runForEach(
         run({
           store: database.classification,
           messages: database.messages,
           directory: database.chats.directory,
           decide,
-          modelId: DECISION_MODEL_ID,
+          modelId,
         }),
         state => Queue.offer(queue, state),
       )
@@ -428,4 +437,20 @@ export const start = (
         ),
       ),
     ),
+  )
+
+/**
+ * The worker bound to the app's engine and database: runs the loop for
+ * the decision model the settings name, and starts over with the next
+ * model (the previous one released) whenever a save changes it. The
+ * queue in the database makes the switch harmless.
+ */
+export const start = (
+  engine: Engine,
+  database: Database,
+): Stream.Stream<ClassificationState> =>
+  SubscriptionRef.changes(database.settings.settings).pipe(
+    Stream.map(decisionModelId),
+    Stream.changes,
+    Stream.switchMap(modelId => startWith(engine, database, modelId)),
   )

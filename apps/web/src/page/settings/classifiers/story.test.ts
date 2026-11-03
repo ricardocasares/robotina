@@ -1,4 +1,12 @@
-import { Context, Effect, Layer, Option, Record, Ref } from 'effect'
+import {
+  Context,
+  Effect,
+  Layer,
+  Option,
+  Record,
+  Ref,
+  SubscriptionRef,
+} from 'effect'
 import {
   Command,
   expectNoOutMessage,
@@ -11,32 +19,48 @@ import {
 import { modifyFields } from 'foldkit/struct'
 import { describe, expect, test } from 'vitest'
 
+import { ModelCache, TransformersClient } from '@robotina/ai-transformers'
+import type { CachedFile } from '@robotina/ai-transformers'
+import { FakeClient } from '@robotina/ai-transformers/testing'
 import { Tabs } from '@robotina/ui'
 import { AuthStore, MessageStore } from '@robotina/whatsapp'
 
+import { Engine } from '../../../ai/engine'
 import {
   ClassificationStore,
   ClassificationStoreError,
 } from '../../../classification/store'
+import {
+  type AppSettings,
+  DEFAULTS,
+  withBusinessDescription,
+  withDecisionModel,
+} from '../../../domain/appSettings'
 import { type Classifier, Kind } from '../../../domain/classifier'
 import { Link } from '../../../domain/session'
 import { settingsClassifiersRouter } from '../../../route'
+import { SettingsStore } from '../../../settings/store'
 import { ChatStore } from '../../../whatsapp/chatStore'
 import { Database } from '../../../whatsapp/database'
 import * as Editor from './editor'
 import {
+  CheckDecisionModels,
   LoadClassifiers,
+  LoadSettings,
   Loaded,
   Message,
   type Model,
   Notice,
   OutMessage,
   RequeueStale,
+  SaveSettings,
+  SettingsSave,
   Target,
   UpdateClassifier,
   classifiersOf,
   enterRoute,
   init,
+  isDescriptionDirty,
   refresh,
   update,
 } from './page'
@@ -121,6 +145,8 @@ describe('entering the section', () => {
     expect(entered.model.maybeEditor).toEqual(Option.none())
     expect(entered.commands?.map(({ name }) => name)).toEqual([
       'LoadClassifiers',
+      'LoadSettings',
+      'CheckDecisionModels',
     ])
   })
 
@@ -257,8 +283,21 @@ describe('entering the section', () => {
     expect(refreshed.model.loaded._tag).toBe('Loaded')
     expect(refreshed.commands?.map(({ name }) => name)).toEqual([
       'LoadClassifiers',
+      'LoadSettings',
+      'CheckDecisionModels',
     ])
     expect(refresh(init()).model.loaded).toEqual(Loaded.Loading())
+  })
+
+  test('an editor route reads the list but not the settings', () => {
+    const entered = enterRoute(init(), { _tag: 'SettingsClassifierNew' })
+
+    expect(entered.commands?.map(({ name }) => name)).toEqual([
+      'LoadClassifiers',
+    ])
+    expect(refresh(entered.model).commands?.map(({ name }) => name)).toEqual([
+      'LoadClassifiers',
+    ])
   })
 })
 
@@ -766,6 +805,7 @@ describe('the Commands', () => {
         MessageStore.layerMemory,
         ChatStore.layerMemory,
         ClassificationStore.layerMemory,
+        SettingsStore.layerMemory,
       ),
     )
 
@@ -774,6 +814,7 @@ describe('the Commands', () => {
       messages: Context.get(context, MessageStore),
       chats: Context.get(context, ChatStore),
       classification: Context.get(context, ClassificationStore),
+      settings: Context.get(context, SettingsStore),
       link: Link.Unlinked(),
     }
   })
@@ -1085,5 +1126,328 @@ describe('the tabs', () => {
       ),
       Command.resolve(Tabs.FocusTab, Tabs.Message.CompletedFocusTab()),
     )
+  })
+})
+
+describe('the settings', () => {
+  const kev4b = 'onnx-community/kev-4b-ONNX'
+
+  const withSettings = (
+    current: Model,
+    settings: AppSettings = DEFAULTS,
+  ): Model => update(current, Message.CompletedLoadSettings({ settings })).model
+
+  test('CompletedLoadSettings holds the settings and fills the textarea', () => {
+    const loaded = withSettings(
+      init(),
+      withBusinessDescription(DEFAULTS, 'a dental clinic'),
+    )
+
+    expect(loaded.maybeSettings).toEqual(
+      Option.some(withBusinessDescription(DEFAULTS, 'a dental clinic')),
+    )
+    expect(loaded.descriptionDraft).toBe('a dental clinic')
+    expect(isDescriptionDirty(loaded)).toBe(false)
+  })
+
+  test('a reload leaves a textarea the person has typed into alone', () => {
+    const typed = update(
+      withSettings(init()),
+      Message.UpdatedDescriptionDraft({ value: 'a bakery' }),
+    ).model
+
+    expect(isDescriptionDirty(typed)).toBe(true)
+    expect(withSettings(typed).descriptionDraft).toBe('a bakery')
+  })
+
+  test('SelectedDecisionModel saves the new model at once', () => {
+    story(
+      update,
+      given(withSettings(init())),
+      message(Message.SelectedDecisionModel({ modelId: kev4b })),
+      model(current => {
+        expect(current.settingsSave).toEqual(SettingsSave.Saving())
+        expect(
+          Option.map(
+            current.maybeSettings,
+            settings => settings.classification,
+          ),
+        ).toEqual(Option.some({ modelId: kev4b }))
+      }),
+      Command.expectExact(
+        SaveSettings({ settings: withDecisionModel(DEFAULTS, kev4b) }),
+      ),
+      Command.resolve(
+        SaveSettings,
+        Message.CompletedSaveSettings({
+          settings: withDecisionModel(DEFAULTS, kev4b),
+        }),
+      ),
+      model(current => {
+        expect(current.settingsSave).toEqual(SettingsSave.Idle())
+      }),
+      expectNoOutMessage(),
+    )
+  })
+
+  test('selecting the model already chosen, or before the settings are read, does nothing', () => {
+    story(
+      update,
+      given(withSettings(init())),
+      message(
+        Message.SelectedDecisionModel({
+          modelId: DEFAULTS.classification.modelId,
+        }),
+      ),
+      Command.expectNone(),
+    )
+    story(
+      update,
+      given(init()),
+      message(Message.SelectedDecisionModel({ modelId: kev4b })),
+      Command.expectNone(),
+    )
+  })
+
+  test('ClickedSaveDescription saves the trimmed draft, and only when dirty', () => {
+    story(
+      update,
+      given(withSettings(init())),
+      message(Message.ClickedSaveDescription()),
+      Command.expectNone(),
+      message(Message.UpdatedDescriptionDraft({ value: '  a bakery \n' })),
+      message(Message.ClickedSaveDescription()),
+      model(current => {
+        expect(current.settingsSave).toEqual(SettingsSave.Saving())
+      }),
+      Command.expectExact(
+        SaveSettings({
+          settings: withBusinessDescription(DEFAULTS, 'a bakery'),
+        }),
+      ),
+      Command.resolve(
+        SaveSettings,
+        Message.CompletedSaveSettings({
+          settings: withBusinessDescription(DEFAULTS, 'a bakery'),
+        }),
+      ),
+      model(current => {
+        expect(isDescriptionDirty(current)).toBe(false)
+      }),
+    )
+  })
+
+  test('a second save waits for the first', () => {
+    const saving = update(
+      withSettings(init()),
+      Message.SelectedDecisionModel({ modelId: kev4b }),
+    ).model
+
+    story(
+      update,
+      given(
+        update(saving, Message.UpdatedDescriptionDraft({ value: 'x' })).model,
+      ),
+      message(Message.ClickedSaveDescription()),
+      Command.expectNone(),
+    )
+  })
+
+  test('a failed save keeps the reason and reads the settings again', () => {
+    story(
+      update,
+      given(withSettings(init())),
+      message(Message.SelectedDecisionModel({ modelId: kev4b })),
+      Command.resolve(
+        SaveSettings,
+        Message.FailedSaveSettings({ reason: 'disk full' }),
+      ),
+      model(current => {
+        expect(current.settingsSave).toEqual(
+          SettingsSave.Failed({ reason: 'disk full' }),
+        )
+      }),
+      Command.expectExact(LoadSettings()),
+      Command.resolve(
+        LoadSettings,
+        Message.CompletedLoadSettings({ settings: DEFAULTS }),
+      ),
+      model(current => {
+        expect(current.maybeSettings).toEqual(Option.some(DEFAULTS))
+      }),
+    )
+  })
+
+  test('FailedLoadSettings shows a notice, except while the database is not open yet', () => {
+    const failed = update(
+      init(),
+      Message.FailedLoadSettings({ reason: 'disk full' }),
+    ).model
+
+    expect(failed.maybeNotice).toEqual(
+      Option.some(
+        Notice.Failed({ reason: 'Could not read the settings. disk full' }),
+      ),
+    )
+    expect(
+      update(
+        init(),
+        Message.FailedLoadSettings({ reason: 'The database is not open yet.' }),
+      ).model.maybeNotice,
+    ).toEqual(Option.none())
+  })
+
+  test('CompletedCheckDecisionModels holds what is downloaded; a failed check changes nothing', () => {
+    const checked = update(
+      init(),
+      Message.CompletedCheckDecisionModels({ downloaded: [kev4b] }),
+    ).model
+
+    expect(checked.maybeDownloaded).toEqual(Option.some([kev4b]))
+    expect(
+      update(checked, Message.FailedCheckDecisionModels({ reason: 'x' })).model
+        .maybeDownloaded,
+    ).toEqual(Option.some([kev4b]))
+  })
+
+  describe('the Commands', () => {
+    const makeDatabase = Effect.gen(function* () {
+      const context = yield* Layer.build(
+        Layer.mergeAll(
+          AuthStore.layerMemory,
+          MessageStore.layerMemory,
+          ChatStore.layerMemory,
+          ClassificationStore.layerMemory,
+          SettingsStore.layerMemory,
+        ),
+      )
+
+      return {
+        auth: Context.get(context, AuthStore),
+        messages: Context.get(context, MessageStore),
+        chats: Context.get(context, ChatStore),
+        classification: Context.get(context, ClassificationStore),
+        settings: Context.get(context, SettingsStore),
+        link: Link.Unlinked(),
+      }
+    })
+
+    const provide = (database: Effect.Success<typeof makeDatabase>) =>
+      Effect.provideService(
+        Database._tag,
+        Ref.makeUnsafe(Option.some(database)),
+      )
+
+    test('LoadSettings reads the store', async () => {
+      const result = await Effect.runPromise(
+        Effect.gen(function* () {
+          const database = yield* makeDatabase
+          yield* database.settings.save(withDecisionModel(DEFAULTS, kev4b))
+
+          return yield* LoadSettings().effect.pipe(provide(database))
+        }).pipe(Effect.scoped),
+      )
+
+      expect(result).toEqual(
+        Message.CompletedLoadSettings({
+          settings: withDecisionModel(DEFAULTS, kev4b),
+        }),
+      )
+    })
+
+    test('SaveSettings writes the store', async () => {
+      const { result, stored } = await Effect.runPromise(
+        Effect.gen(function* () {
+          const database = yield* makeDatabase
+          const saved = yield* SaveSettings({
+            settings: withBusinessDescription(DEFAULTS, 'a bakery'),
+          }).effect.pipe(provide(database))
+
+          return {
+            result: saved,
+            stored: yield* SubscriptionRef.get(database.settings.settings),
+          }
+        }).pipe(Effect.scoped),
+      )
+
+      expect(result).toEqual(
+        Message.CompletedSaveSettings({
+          settings: withBusinessDescription(DEFAULTS, 'a bakery'),
+        }),
+      )
+      expect(stored).toEqual(withBusinessDescription(DEFAULTS, 'a bakery'))
+    })
+
+    test('both say the database is not open while it is not', async () => {
+      const closed = Effect.provideService(
+        Database._tag,
+        Ref.makeUnsafe(Option.none()),
+      )
+
+      expect(
+        await Effect.runPromise(LoadSettings().effect.pipe(closed)),
+      ).toEqual(
+        Message.FailedLoadSettings({ reason: 'The database is not open yet.' }),
+      )
+      expect(
+        await Effect.runPromise(
+          SaveSettings({ settings: DEFAULTS }).effect.pipe(closed),
+        ),
+      ).toEqual(
+        Message.FailedSaveSettings({ reason: 'The database is not open yet.' }),
+      )
+    })
+
+    test('CheckDecisionModels says which kev models are cached', async () => {
+      const file = (modelId: string): CachedFile => ({
+        modelId,
+        url: `https://huggingface.co/${modelId}/resolve/main/onnx/model.onnx`,
+        file: 'onnx/model.onnx',
+        size: 1,
+      })
+      const result = await Effect.runPromise(
+        Effect.gen(function* () {
+          const fake = yield* FakeClient.make({
+            generate: () => [],
+            cached: [file(kev4b)],
+          })
+          const context = yield* Layer.build(
+            ModelCache.layer.pipe(
+              Layer.provide(Layer.succeed(TransformersClient, fake.client)),
+            ),
+          )
+          const engine: Engine = {
+            client: fake.client,
+            cache: Context.get(context, ModelCache),
+            runtime: FakeClient.defaultRuntime,
+          }
+
+          return yield* CheckDecisionModels().effect.pipe(
+            Effect.provideService(
+              Engine._tag,
+              Ref.makeUnsafe(Option.some(engine)),
+            ),
+          )
+        }).pipe(Effect.scoped),
+      )
+
+      expect(result).toEqual(
+        Message.CompletedCheckDecisionModels({ downloaded: [kev4b] }),
+      )
+    })
+
+    test('CheckDecisionModels fails without an engine', async () => {
+      const result = await Effect.runPromise(
+        CheckDecisionModels().effect.pipe(
+          Effect.provideService(Engine._tag, Ref.makeUnsafe(Option.none())),
+        ),
+      )
+
+      expect(result).toEqual(
+        Message.FailedCheckDecisionModels({
+          reason: 'The engine is not running.',
+        }),
+      )
+    })
   })
 })

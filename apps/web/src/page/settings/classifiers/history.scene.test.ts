@@ -19,7 +19,8 @@ import { describe, test } from 'vitest'
 import { FakeClient } from '@robotina/ai-transformers/testing'
 
 import { EngineState } from '../../../ai/engine'
-import { MODEL_NOT_DOWNLOADED } from '../../../classification/worker'
+import { modelNotDownloaded } from '../../../classification/worker'
+import { DEFAULT_DECISION_MODEL_ID } from '../../../domain/appSettings'
 import * as ClassificationRun from '../../../domain/classificationRun'
 import { ClassificationState } from '../../../domain/classificationState'
 import { type Classifier, Kind } from '../../../domain/classifier'
@@ -299,7 +300,7 @@ describe('the worker status', () => {
         update,
         view: sceneView({
           classification: ClassificationState.Off({
-            reason: MODEL_NOT_DOWNLOADED,
+            reason: modelNotDownloaded(DEFAULT_DECISION_MODEL_ID),
           }),
         }),
       },

@@ -23,6 +23,7 @@ import { FakeClient } from '@robotina/ai-transformers/testing'
 import { Animation, Dialog, RadioGroup } from '@robotina/ui'
 
 import { EngineState } from '../../../ai/engine'
+import { DEFAULT_DECISION_MODEL_ID } from '../../../domain/appSettings'
 import type { Input as ClassificationInput } from '../../../domain/classificationInput'
 import { type Classifier, Kind } from '../../../domain/classifier'
 import { Answer } from '../../../domain/verdict'
@@ -644,7 +645,9 @@ describe('the try-it panel', () => {
       Command.resolve(
         TryClassifier,
         Message.FailedTryClassifier({
-          failure: TryFailure.ModelNotDownloaded(),
+          failure: TryFailure.ModelNotDownloaded({
+            modelId: DEFAULT_DECISION_MODEL_ID,
+          }),
         }),
       ),
       expect(text('kev 0.6B is not downloaded')).toExist(),

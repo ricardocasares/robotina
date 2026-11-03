@@ -41,7 +41,7 @@ import {
   type Job,
   jobKeyOf,
 } from '../../../classification/store'
-import { MODEL_NOT_DOWNLOADED } from '../../../classification/worker'
+import { maybeMissingModel } from '../../../classification/worker'
 import * as ClassificationRun from '../../../domain/classificationRun'
 import { ClassificationState } from '../../../domain/classificationState'
 import { Classifier, Kind } from '../../../domain/classifier'
@@ -683,18 +683,18 @@ const statusLine = (
         [h.Class(STATUS_LINE_CLASS_NAME)],
         [
           Icon.scale('size-3.5 shrink-0'),
-          reason === MODEL_NOT_DOWNLOADED
-            ? h.span([], ['Off · kev 0.6B is not downloaded'])
-            : h.span([], [`Off · ${reason}`]),
-          reason === MODEL_NOT_DOWNLOADED
-            ? h.a(
+          h.span([], [`Off · ${reason}`]),
+          Option.match(maybeMissingModel(reason), {
+            onNone: () => h.empty,
+            onSome: name =>
+              h.a(
                 [
                   h.Href(settingsModelsRouter({ kind: 'decision' })),
                   h.Class(TEXT_LINK_CLASS_NAME),
                 ],
-                ['Download kev 0.6B'],
-              )
-            : h.empty,
+                [`Download ${name}`],
+              ),
+          }),
         ],
       ),
     Idle: () =>

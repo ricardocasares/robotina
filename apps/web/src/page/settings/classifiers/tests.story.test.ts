@@ -26,6 +26,7 @@ import {
 } from '@robotina/ai-transformers'
 import type { CachedFile } from '@robotina/ai-transformers'
 import { FakeClient } from '@robotina/ai-transformers/testing'
+import { Animation, Dialog } from '@robotina/ui'
 import { AuthStore, MessageStore } from '@robotina/whatsapp'
 
 import { Engine } from '../../../ai/engine'
@@ -34,17 +35,28 @@ import {
   ClassificationStore,
   ClassificationStoreError,
 } from '../../../classification/store'
-import { DECISION_MODEL_ID } from '../../../classification/worker'
+import {
+  DEFAULTS,
+  DEFAULT_DECISION_MODEL_ID,
+  withBusinessDescription,
+} from '../../../domain/appSettings'
 import type { Classifier } from '../../../domain/classifier'
 import { Target } from '../../../domain/classifierFilter'
 import * as ClassifierTest from '../../../domain/classifierTest'
 import { Link } from '../../../domain/session'
+import type { Candidate } from '../../../domain/testGeneration'
 import { Answer } from '../../../domain/verdict'
+import { SettingsStore } from '../../../settings/store'
 import { ChatStore } from '../../../whatsapp/chatStore'
 import { Database, type DatabaseService } from '../../../whatsapp/database'
 import {
   AddState,
+  CheckLanguageModel,
   DeleteTest,
+  GenerateFailure,
+  GenerateState,
+  GenerateTests,
+  Generator,
   LoadTests,
   Loaded,
   Message,
@@ -52,6 +64,7 @@ import {
   RunFailure,
   RunState,
   RunTests,
+  SaveGenerated,
   SaveTest,
   init,
   receiveClassifier,
@@ -453,7 +466,7 @@ describe('running the tests', () => {
   })
 
   test.each([
-    [RunFailure.ModelNotDownloaded()],
+    [RunFailure.ModelNotDownloaded({ modelId: DEFAULT_DECISION_MODEL_ID })],
     [RunFailure.EngineUnavailable()],
     [RunFailure.Other({ reason: 'out of memory' })],
   ])('a failed run keeps the failure: %j', failure => {
@@ -529,6 +542,7 @@ const makeDatabase = Effect.gen(function* () {
       MessageStore.layerMemory,
       ChatStore.layerMemory,
       ClassificationStore.layerMemory,
+      SettingsStore.layerMemory,
     ),
   )
 
@@ -537,6 +551,7 @@ const makeDatabase = Effect.gen(function* () {
     messages: Context.get(context, MessageStore),
     chats: Context.get(context, ChatStore),
     classification: Context.get(context, ClassificationStore),
+    settings: Context.get(context, SettingsStore),
     link: Link.Unlinked(),
   }
 })
@@ -758,8 +773,8 @@ describe('RunTests', () => {
   const MODEL_FILE = 'onnx/model_q4f16.onnx'
 
   const kevFile: CachedFile = {
-    modelId: DECISION_MODEL_ID,
-    url: `https://huggingface.co/${DECISION_MODEL_ID}/resolve/main/${MODEL_FILE}`,
+    modelId: DEFAULT_DECISION_MODEL_ID,
+    url: `https://huggingface.co/${DEFAULT_DECISION_MODEL_ID}/resolve/main/${MODEL_FILE}`,
     file: MODEL_FILE,
     size: 1_000,
   }
@@ -837,7 +852,11 @@ describe('RunTests', () => {
     )
 
     expect(result).toEqual(
-      Message.FailedRunTests({ failure: RunFailure.ModelNotDownloaded() }),
+      Message.FailedRunTests({
+        failure: RunFailure.ModelNotDownloaded({
+          modelId: DEFAULT_DECISION_MODEL_ID,
+        }),
+      }),
     )
   })
 
@@ -952,5 +971,445 @@ describe('RunTests', () => {
         failure: RunFailure.Other({ reason: NOT_OPEN }),
       }),
     )
+  })
+})
+
+describe('Generate with AI', () => {
+  const qwen = 'onnx-community/Qwen3-0.6B-ONNX'
+
+  const firstCandidate: Candidate = {
+    index: 0,
+    text: 'Hola, cuánto sale una limpieza?',
+    expected: Target.Label({ label: 'ventas' }),
+    isKept: false,
+  }
+
+  const secondCandidate: Candidate = {
+    index: 1,
+    text: 'se me cayó el empaste',
+    expected: Target.Label({ label: 'soporte' }),
+    isKept: false,
+  }
+
+  const candidates: ReadonlyArray<Candidate> = [firstCandidate, secondCandidate]
+
+  const settledOpening = Command.resolveAll(
+    [Dialog.ShowDialog, Dialog.Message.SucceededShowDialog()],
+    [
+      Animation.WaitForPaint,
+      Animation.Message.CompletedWaitForPaint({ generation: 1 }),
+    ],
+    [
+      Animation.WaitForAnimationSettled,
+      Animation.Message.EndedAnimation({ generation: 1 }),
+    ],
+  )
+
+  const settledClosing = Command.resolveAll(
+    [
+      Animation.WaitForPaint,
+      Animation.Message.CompletedWaitForPaint({ generation: 2 }),
+    ],
+    [
+      Animation.WaitForAnimationSettled,
+      Animation.Message.EndedAnimation({ generation: 2 }),
+    ],
+    [Dialog.CloseDialog, Dialog.Message.CompletedCloseDialog()],
+  )
+
+  const opened = (current: Model = loadedModel([])): Model =>
+    sent(
+      current,
+      Message.ClickedGenerate(),
+      Message.CompletedCheckLanguageModel({ maybeModelId: Option.some(qwen) }),
+    )
+
+  const reviewing = (): Model =>
+    sent(
+      opened(),
+      Message.ClickedStartGenerate(),
+      Message.CompletedGenerateTests({ modelId: qwen, candidates }),
+    )
+
+  test('ClickedGenerate opens the dialog, resets the state and looks for a language model', () => {
+    story(
+      update,
+      given(loadedModel([])),
+      message(Message.ClickedGenerate()),
+      model(current => {
+        expect(current.generator).toEqual(Generator.Checking())
+        expect(current.generate).toEqual(GenerateState.Idle())
+        expect(current.perAnswer).toBe('3')
+      }),
+      Command.expectHas(CheckLanguageModel()),
+      Command.resolve(
+        CheckLanguageModel,
+        Message.CompletedCheckLanguageModel({ maybeModelId: Option.none() }),
+      ),
+      model(current => {
+        expect(current.generator).toEqual(Generator.Missing())
+        expect(current.generateDialog.isOpen).toBe(true)
+      }),
+      settledOpening,
+    )
+  })
+
+  test('the generator is ready once a language model is found', () => {
+    expect(opened().generator).toEqual(Generator.Ready({ modelId: qwen }))
+  })
+
+  test('ClickedStartGenerate writes with the model found and the count typed', () => {
+    story(
+      update,
+      given(sent(opened(), Message.UpdatedPerAnswer({ value: '2' }))),
+      message(Message.ClickedStartGenerate()),
+      model(current => {
+        expect(current.generate).toEqual(
+          GenerateState.Generating({ modelId: qwen }),
+        )
+      }),
+      Command.expectExact(
+        GenerateTests({ classifier: area, modelId: qwen, perAnswer: 2 }),
+      ),
+      Command.resolve(
+        GenerateTests,
+        Message.CompletedGenerateTests({ modelId: qwen, candidates }),
+      ),
+      model(current => {
+        expect(current.generate).toEqual(
+          GenerateState.Reviewing({ candidates }),
+        )
+      }),
+    )
+  })
+
+  test('ClickedStartGenerate waits for a model, a count that parses, and a state that is not under way', () => {
+    const checking = sent(loadedModel([]), Message.ClickedGenerate())
+    const zero = sent(opened(), Message.UpdatedPerAnswer({ value: '0' }))
+    const generating = sent(opened(), Message.ClickedStartGenerate())
+
+    expect(
+      update(checking, Message.ClickedStartGenerate()).commands,
+    ).toBeUndefined()
+    expect(
+      update(zero, Message.ClickedStartGenerate()).commands,
+    ).toBeUndefined()
+    expect(
+      update(generating, Message.ClickedStartGenerate()).commands,
+    ).toBeUndefined()
+  })
+
+  test('candidates arriving after the dialog closed are dropped', () => {
+    const closed = sent(
+      opened(),
+      Message.GotGenerateDialogMessage({
+        message: Dialog.Message.CompletedCloseDialog(),
+      }),
+    )
+
+    expect(
+      sent(
+        closed,
+        Message.CompletedGenerateTests({ modelId: qwen, candidates }),
+      ).generate,
+    ).toEqual(GenerateState.Idle())
+  })
+
+  test('a failure while generating is kept, and Try again starts over', () => {
+    const failed = sent(
+      opened(),
+      Message.ClickedStartGenerate(),
+      Message.FailedGenerateTests({
+        failure: GenerateFailure.Other({ reason: 'out of memory' }),
+      }),
+    )
+
+    expect(failed.generate).toEqual(
+      GenerateState.Failed({
+        failure: GenerateFailure.Other({ reason: 'out of memory' }),
+      }),
+    )
+    expect(
+      update(failed, Message.ClickedStartGenerate()).model.generate,
+    ).toEqual(GenerateState.Generating({ modelId: qwen }))
+  })
+
+  test('ToggledCandidate keeps and drops one candidate', () => {
+    const kept = sent(
+      reviewing(),
+      Message.ToggledCandidate({ index: 1, isKept: true }),
+    )
+
+    expect(kept.generate).toEqual(
+      GenerateState.Reviewing({
+        candidates: [firstCandidate, { ...secondCandidate, isKept: true }],
+      }),
+    )
+  })
+
+  test('ClickedAddGenerated saves the kept candidates, then adds the cases and closes the dialog', () => {
+    const kept = sent(
+      reviewing(),
+      Message.ToggledCandidate({ index: 1, isKept: true }),
+    )
+    const generated = ClassifierTest.make({
+      id: 'generated',
+      classifierId: area.id,
+      text: 'se me cayó el empaste',
+      context: '',
+      expected: Target.Label({ label: 'soporte' }),
+      source: 'Generated',
+      createdAt: 9,
+    })
+
+    story(
+      update,
+      given(reviewing()),
+      message(Message.ClickedAddGenerated()),
+      Command.expectNone(),
+    )
+    story(
+      update,
+      given(kept),
+      message(Message.ClickedAddGenerated()),
+      model(current => {
+        expect(current.generate._tag).toBe('Adding')
+      }),
+      Command.expectExact(
+        SaveGenerated({
+          classifier: area,
+          candidates: [firstCandidate, { ...secondCandidate, isKept: true }],
+        }),
+      ),
+      Command.resolve(
+        SaveGenerated,
+        Message.CompletedSaveGenerated({ tests: [generated] }),
+      ),
+      model(current => {
+        expect(testsOfModel(current)).toEqual([generated])
+        expect(current.generate).toEqual(GenerateState.Idle())
+        expect(current.generateDialog.isOpen).toBe(false)
+      }),
+      settledClosing,
+    )
+  })
+
+  test('a failed save goes back to the review and says why', () => {
+    const failed = sent(
+      reviewing(),
+      Message.ToggledCandidate({ index: 0, isKept: true }),
+      Message.ClickedAddGenerated(),
+      Message.FailedSaveGenerated({ reason: 'disk full' }),
+    )
+
+    expect(failed.generate._tag).toBe('Reviewing')
+    expect(failed.add).toEqual(AddState.Failed({ reason: 'disk full' }))
+  })
+
+  describe('the Commands', () => {
+    const qwenFile: CachedFile = {
+      modelId: qwen,
+      url: `https://huggingface.co/${qwen}/resolve/main/onnx/model_q4f16.onnx`,
+      file: 'onnx/model_q4f16.onnx',
+      size: 1_000,
+    }
+
+    const makeEngine = (
+      script: Partial<FakeClient.Script>,
+      cached: ReadonlyArray<CachedFile>,
+    ) =>
+      Effect.gen(function* () {
+        const fake = yield* FakeClient.make({
+          generate: () => [],
+          cached,
+          ...script,
+        })
+        const context = yield* Layer.build(
+          ModelCache.layer.pipe(
+            Layer.provide(Layer.succeed(TransformersClient, fake.client)),
+          ),
+        )
+        const engine: Engine = {
+          client: fake.client,
+          cache: Context.get(context, ModelCache),
+          runtime: FakeClient.defaultRuntime,
+        }
+
+        return { fake, engine }
+      })
+
+    const withEngine = (maybeEngine: Option.Option<Engine>) =>
+      Effect.provideService(Engine._tag, Ref.makeUnsafe(maybeEngine))
+
+    test('CheckLanguageModel finds the best downloaded language model, or none', async () => {
+      const { found, missing, noEngine } = await Effect.runPromise(
+        Effect.gen(function* () {
+          const { engine } = yield* makeEngine({}, [qwenFile])
+          const { engine: empty } = yield* makeEngine({}, [])
+
+          return {
+            found: yield* CheckLanguageModel().effect.pipe(
+              withEngine(Option.some(engine)),
+            ),
+            missing: yield* CheckLanguageModel().effect.pipe(
+              withEngine(Option.some(empty)),
+            ),
+            noEngine: yield* CheckLanguageModel().effect.pipe(
+              withEngine(Option.none()),
+            ),
+          }
+        }).pipe(Effect.scoped),
+      )
+
+      expect(found).toEqual(
+        Message.CompletedCheckLanguageModel({
+          maybeModelId: Option.some(qwen),
+        }),
+      )
+      expect(missing).toEqual(
+        Message.CompletedCheckLanguageModel({ maybeModelId: Option.none() }),
+      )
+      expect(noEngine).toEqual(
+        Message.CompletedCheckLanguageModel({ maybeModelId: Option.none() }),
+      )
+    })
+
+    test('GenerateTests briefs the model with the business and reads the examples back', async () => {
+      const reply = JSON.stringify({
+        examples: [
+          { text: 'Hola, cuánto sale una limpieza?', expected: 'ventas' },
+          { text: 'se me cayó el empaste', expected: 'soporte' },
+          { text: 'qué onda', expected: 'otro' },
+        ],
+      })
+      const { result, requests } = await Effect.runPromise(
+        Effect.gen(function* () {
+          const database = yield* makeDatabase
+          yield* database.settings.save(
+            withBusinessDescription(DEFAULTS, 'una clínica dental'),
+          )
+          const { fake, engine } = yield* makeEngine(
+            { generate: () => [reply] },
+            [qwenFile],
+          )
+          const outcome = yield* GenerateTests({
+            classifier: area,
+            modelId: qwen,
+            perAnswer: 2,
+          }).effect.pipe(withEngine(Option.some(engine)), effect =>
+            withDatabase(effect, database),
+          )
+
+          return { result: outcome, requests: yield* Ref.get(fake.requests) }
+        }).pipe(Effect.scoped),
+      )
+
+      expect(result).toEqual(
+        Message.CompletedGenerateTests({ modelId: qwen, candidates }),
+      )
+      const generate = requests.find(request => request._tag === 'Generate')
+      expect(generate?._tag).toBe('Generate')
+      const prompt = JSON.stringify(
+        generate?._tag === 'Generate' ? generate.request.messages : [],
+      )
+      expect(prompt).toContain('una clínica dental')
+      expect(prompt).toContain('Write 2 messages for each answer')
+      expect(prompt).toContain(area.question)
+    })
+
+    test('GenerateTests says the engine is not running without one', async () => {
+      const result = await Effect.runPromise(
+        Effect.gen(function* () {
+          const database = yield* makeDatabase
+
+          return yield* GenerateTests({
+            classifier: area,
+            modelId: qwen,
+            perAnswer: 2,
+          }).effect.pipe(withEngine(Option.none()), effect =>
+            withDatabase(effect, database),
+          )
+        }).pipe(Effect.scoped),
+      )
+
+      expect(result).toEqual(
+        Message.FailedGenerateTests({
+          failure: GenerateFailure.EngineUnavailable(),
+        }),
+      )
+    })
+
+    test('GenerateTests reports a model that fails', async () => {
+      const result = await Effect.runPromise(
+        Effect.gen(function* () {
+          const database = yield* makeDatabase
+          const { engine } = yield* makeEngine(
+            {
+              generate: () =>
+                transformersError('UnsupportedInput', {
+                  detail: 'too long',
+                }),
+            },
+            [qwenFile],
+          )
+
+          return yield* GenerateTests({
+            classifier: area,
+            modelId: qwen,
+            perAnswer: 2,
+          }).effect.pipe(withEngine(Option.some(engine)), effect =>
+            withDatabase(effect, database),
+          )
+        }).pipe(Effect.scoped),
+      )
+
+      expect(result._tag).toBe('FailedGenerateTests')
+      expect(
+        result._tag === 'FailedGenerateTests' ? result.failure._tag : '',
+      ).toBe('Other')
+    })
+
+    test('SaveGenerated stores the kept candidates as generated cases', async () => {
+      const { result, stored } = await Effect.runPromise(
+        Effect.gen(function* () {
+          const database = yield* makeDatabase
+          const saved = yield* SaveGenerated({
+            classifier: area,
+            candidates: [firstCandidate, { ...secondCandidate, isKept: true }],
+          }).effect.pipe(effect => withDatabase(effect, database))
+
+          return {
+            result: saved,
+            stored: yield* database.classification.testsOf(area.id),
+          }
+        }).pipe(Effect.scoped),
+      )
+
+      expect(result._tag).toBe('CompletedSaveGenerated')
+      expect(stored).toHaveLength(1)
+      expect(stored[0]).toMatchObject({
+        classifierId: area.id,
+        text: 'se me cayó el empaste',
+        context: '',
+        expected: Target.Label({ label: 'soporte' }),
+        source: 'Generated',
+      })
+      expect(
+        result._tag === 'CompletedSaveGenerated' ? result.tests : [],
+      ).toEqual(stored)
+    })
+
+    test('SaveGenerated says the database is not open without one', async () => {
+      const result = await Effect.runPromise(
+        SaveGenerated({
+          classifier: area,
+          candidates: [{ ...firstCandidate, isKept: true }],
+        }).effect.pipe(
+          Effect.provideService(Database._tag, Ref.makeUnsafe(Option.none())),
+        ),
+      )
+
+      expect(result).toEqual(Message.FailedSaveGenerated({ reason: NOT_OPEN }))
+    })
   })
 })

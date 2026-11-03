@@ -609,8 +609,33 @@ Each one is usable on its own and lands as its own branch.
    message, since the worker does not measure its passes yet; the model
    picker is still not there (milestone 5 brings the settings store it
    needs); the Generate with AI way of adding cases waits for milestone 5.
-5. **Synthetic examples**: the Generate with AI dialog, the business
-   description setting.
+5. **Synthetic examples**: done (`web, ui: generate test cases and choose the
+decision model`). The app's first settings of its own (`AppSettings`:
+   `classification.modelId` and `business.description`) in a `SettingsStore`
+   over one `app_settings` row of the same PGlite database; the Classifiers
+   page shows them above the list as a card: the decision model `Select`
+   over the downloaded kev entries (the chosen one listed even when it is
+   not, "Download one on the Models page" when none is) and the business
+   textarea with Save. The worker follows the setting and switches models
+   when it changes; the try-it panel and Run all read it when they run, and
+   their "not downloaded" alerts name the model. The Tests tab's "Generate
+   with AI" dialog asks how many per answer (3), says which language model
+   it will use (the best downloaded of Gemma 4, Qwen3 0.6B, SmolLM2 360M,
+   with a link to the Models page when none is), briefs it with the
+   question, the answers with their descriptions and the business, and
+   lists what came back as unchecked candidates to keep or drop before they
+   join the table with source `Generated`. Where it departs from the text
+   above: the structured output is `{ examples: [{ text, expected }] }`
+   rather than a bare array, since the provider's constrained decoding and
+   a small model both keep to an object root better; a generated case for a
+   scale expects its exact level (`Label`), not "that level or above"; and
+   the model picker saves on change while the description has a Save
+   button. Verified in the browser: the settings card and its persistence
+   across a reload, the dialog without a language model, and the review
+   list through to the table with candidates staged through the devtools
+   (the pane cannot cache a model's files); the generation itself is
+   covered by the Command's test against the provider with a scripted
+   client.
 
 ## Left out of the MVP, on purpose
 

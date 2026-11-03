@@ -2,6 +2,7 @@ import { Array, Option } from 'effect'
 import {
   Command,
   type Locator,
+  Mount,
   all,
   change,
   click,
@@ -16,25 +17,33 @@ import {
   title,
   type as typeInto,
   withViewInputs,
+  within,
 } from 'foldkit/scene'
 import { modifyFields } from 'foldkit/struct'
 import { describe, test } from 'vitest'
 
 import { FakeClient } from '@robotina/ai-transformers/testing'
+import { Animation, Dialog } from '@robotina/ui'
 
 import { EngineState } from '../../../ai/engine'
 import { FIXTURE_CLASSIFIERS } from '../../../classification/fixture'
+import { DEFAULT_DECISION_MODEL_ID } from '../../../domain/appSettings'
 import type { Classifier } from '../../../domain/classifier'
 import { Target } from '../../../domain/classifierFilter'
 import * as ClassifierTest from '../../../domain/classifierTest'
+import type { Candidate } from '../../../domain/testGeneration'
 import { Answer } from '../../../domain/verdict'
 import {
+  CheckLanguageModel,
   DeleteTest,
+  GenerateFailure,
+  GenerateTests,
   LoadTests,
   Message,
   type Model,
   RunFailure,
   RunTests,
+  SaveGenerated,
   SaveTest,
   init,
   receiveClassifier,
@@ -361,7 +370,11 @@ describe('Run all', () => {
       click(runAll),
       Command.resolve(
         RunTests,
-        Message.FailedRunTests({ failure: RunFailure.ModelNotDownloaded() }),
+        Message.FailedRunTests({
+          failure: RunFailure.ModelNotDownloaded({
+            modelId: DEFAULT_DECISION_MODEL_ID,
+          }),
+        }),
       ),
       expect(text('kev 0.6B is not downloaded')).toExist(),
       expect(role('link', { name: 'Download kev 0.6B' })).toHaveAttr(
@@ -493,6 +506,200 @@ describe('deleting a test', () => {
       expectAll(rows).toHaveCount(2),
       expect(rowAt(1)).toContainText('message second'),
       expectAll(remove).toHaveCount(1),
+    )
+  })
+})
+
+describe('Generate with AI', () => {
+  const qwen = 'onnx-community/Qwen3-0.6B-ONNX'
+  const generate = role('button', { name: 'Generate with AI' })
+  const dialogPanel = selector('#classifier-generate-dialog-panel')
+  const start = within(dialogPanel, role('button', { name: 'Generate' }))
+  const perAnswer = role('spinbutton', { name: 'Examples per answer' })
+
+  const candidates: ReadonlyArray<Candidate> = [
+    {
+      index: 0,
+      text: 'Hola, cuánto sale una limpieza?',
+      expected: Target.Label({ label: 'ventas' }),
+      isKept: false,
+    },
+    {
+      index: 1,
+      text: 'se me cayó el empaste',
+      expected: Target.Label({ label: 'soporte' }),
+      isKept: false,
+    },
+  ]
+
+  const shown = () =>
+    Command.resolve(Dialog.ShowDialog, Dialog.Message.SucceededShowDialog())
+  const acquired = () =>
+    Mount.resolve(
+      Dialog.AcquireResources,
+      Dialog.Message.SucceededAcquireResources(),
+    )
+  const paintedAfterOpening = () =>
+    Command.resolveAll(
+      [
+        Animation.WaitForPaint,
+        Animation.Message.CompletedWaitForPaint({ generation: 1 }),
+      ],
+      [
+        Animation.WaitForPaint,
+        Animation.Message.CompletedWaitForPaint({ generation: 1 }),
+      ],
+    )
+  const settledAt = (generation: number) =>
+    Command.resolve(
+      Animation.WaitForAnimationSettled,
+      Animation.Message.EndedAnimation({ generation }),
+    )
+  const paintedAt = (generation: number) =>
+    Command.resolve(
+      Animation.WaitForPaint,
+      Animation.Message.CompletedWaitForPaint({ generation }),
+    )
+  const closed = () =>
+    Command.resolve(Dialog.CloseDialog, Dialog.Message.CompletedCloseDialog())
+  const released = () => Mount.expectEnded(Dialog.AcquireResources)
+  const closeDialog = () =>
+    [paintedAt(2), settledAt(2), closed(), released()] as const
+  const found = (maybeModelId: Option.Option<string>) =>
+    Command.resolve(
+      CheckLanguageModel,
+      Message.CompletedCheckLanguageModel({ maybeModelId }),
+    )
+
+  const openDialog = () =>
+    [
+      click(generate),
+      shown(),
+      acquired(),
+      paintedAfterOpening(),
+      settledAt(1),
+    ] as const
+
+  test('is off while the engine is not ready', () => {
+    scene(
+      { update, view: sceneView({ engine: EngineState.Starting() }) },
+      given(loadedModel([])),
+      expect(generate).toBeDisabled(),
+    )
+    scene(
+      { update, view: sceneView() },
+      given(loadedModel([])),
+      expect(generate).toBeEnabled(),
+    )
+  })
+
+  test('opens a dialog that looks for a language model and says which it found', () => {
+    scene(
+      { update, view: sceneView() },
+      given(loadedModel([])),
+      expect(dialogPanel).not.toExist(),
+      ...openDialog(),
+      expect(role('heading', { name: 'Generate with AI' })).toExist(),
+      expect(text('Looking for a language model…')).toExist(),
+      expect(start).toBeDisabled(),
+      found(Option.some(qwen)),
+      expect(text('Uses Qwen3 0.6B in this browser.')).toExist(),
+      expect(perAnswer).toHaveValue('3'),
+      expect(start).toBeEnabled(),
+    )
+  })
+
+  test('links to the language models when none is downloaded', () => {
+    scene(
+      { update, view: sceneView() },
+      given(loadedModel([])),
+      ...openDialog(),
+      found(Option.none()),
+      expect(text(/No language model is downloaded/)).toExist(),
+      expect(role('link', { name: 'Download one' })).toHaveAttr(
+        'href',
+        '/settings/models/language',
+      ),
+      expect(start).toBeDisabled(),
+    )
+  })
+
+  test('refuses a count out of bounds', () => {
+    scene(
+      { update, view: sceneView() },
+      given(loadedModel([])),
+      ...openDialog(),
+      found(Option.some(qwen)),
+      typeInto(perAnswer, '12'),
+      expect(text('A whole number from 1 to 10.')).toExist(),
+      expect(start).toBeDisabled(),
+    )
+  })
+
+  test('writes the examples, lists them unchecked and adds the kept ones', () => {
+    scene(
+      { update, view: sceneView() },
+      given(loadedModel([])),
+      ...openDialog(),
+      found(Option.some(qwen)),
+      typeInto(perAnswer, '2'),
+      click(start),
+      expect(text('Writing examples with Qwen3 0.6B…')).toExist(),
+      Command.resolve(
+        GenerateTests,
+        Message.CompletedGenerateTests({ modelId: qwen, candidates }),
+      ),
+      expect(text('Keep the ones that read right.')).toExist(),
+      expectAll(all.role('checkbox')).toHaveCount(2),
+      expect(role('checkbox', { name: 'se me cayó el empaste' })).toHaveAttr(
+        'aria-checked',
+        'false',
+      ),
+      expect(text('Expected: soporte')).toExist(),
+      expect(role('button', { name: 'Add 0' })).toBeDisabled(),
+      click(role('checkbox', { name: 'se me cayó el empaste' })),
+      expect(role('button', { name: 'Add 1' })).toBeEnabled(),
+      click(role('button', { name: 'Add 1' })),
+      expect(role('status', { name: 'Adding' })).toExist(),
+      Command.resolve(
+        SaveGenerated,
+        Message.CompletedSaveGenerated({
+          tests: [
+            ClassifierTest.make({
+              id: 'generated',
+              classifierId: area.id,
+              text: 'se me cayó el empaste',
+              context: '',
+              expected: Target.Label({ label: 'soporte' }),
+              source: 'Generated',
+              createdAt: 9,
+            }),
+          ],
+        }),
+      ),
+      expectAll(rows).toHaveCount(2),
+      expect(rowAt(1)).toContainText('se me cayó el empaste'),
+      ...closeDialog(),
+      expect(dialogPanel).not.toExist(),
+    )
+  })
+
+  test('shows why the model failed and offers to try again', () => {
+    scene(
+      { update, view: sceneView() },
+      given(loadedModel([])),
+      ...openDialog(),
+      found(Option.some(qwen)),
+      click(start),
+      Command.resolve(
+        GenerateTests,
+        Message.FailedGenerateTests({
+          failure: GenerateFailure.Other({ reason: 'out of memory' }),
+        }),
+      ),
+      expect(text('The examples could not be written')).toExist(),
+      expect(text('out of memory')).toExist(),
+      expect(role('button', { name: 'Try again' })).toBeEnabled(),
     )
   })
 })

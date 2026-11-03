@@ -1,4 +1,15 @@
-import { Array, Clock, Effect, Match, Option, Record, Schema } from 'effect'
+import {
+  Array,
+  Clock,
+  Effect,
+  Layer,
+  Match,
+  Option,
+  Record,
+  Schema,
+  SubscriptionRef,
+} from 'effect'
+import { LanguageModel } from 'effect/ai'
 import { Command, ManagedResource, Submodel, Update } from 'foldkit'
 import type { Html, HtmlBuilder } from 'foldkit/html'
 import { defineMessageUnion } from 'foldkit/message'
@@ -6,12 +17,19 @@ import { defineTaggedUnion } from 'foldkit/schema'
 import { modifyFields } from 'foldkit/struct'
 
 import {
+  TransformersClient,
+  TransformersLanguageModel,
+} from '@robotina/ai-transformers'
+import {
   Alert,
   Button,
   Card,
+  Checkbox,
+  Dialog,
   Disclosure,
   Empty,
   Icon,
+  Input,
   Select,
   Skeleton,
   Spinner,
@@ -23,11 +41,16 @@ import {
 import { Engine, type EngineService, EngineState } from '../../../ai/engine'
 import type { ClassificationStoreError } from '../../../classification/store'
 import {
-  DECISION_MODEL_ID,
   type Decide,
   isModelCached,
+  specOf,
   withDecide,
 } from '../../../classification/worker'
+import {
+  businessDescription,
+  decisionModelId,
+  modelName,
+} from '../../../domain/appSettings'
 import { Classifier, ClassifierId } from '../../../domain/classifier'
 import {
   findTarget,
@@ -39,6 +62,8 @@ import * as ClassifierSample from '../../../domain/classifierSample'
 import * as ClassifierTest from '../../../domain/classifierTest'
 import { TestCase, TestCaseId } from '../../../domain/classifierTest'
 import { clock, dayKey } from '../../../domain/messageTime'
+import * as TestGeneration from '../../../domain/testGeneration'
+import { Candidate } from '../../../domain/testGeneration'
 import { labelOf, strengthOf } from '../../../domain/verdict'
 import { settingsModelsRouter } from '../../../route'
 import { Database, type DatabaseService } from '../../../whatsapp/database'
@@ -46,9 +71,11 @@ import { Database, type DatabaseService } from '../../../whatsapp/database'
 /**
  * The Tests tab of a classifier: the examples the person keeps with the
  * answer they expect, run all at once against the saved classifier with the
- * decision model, and a form to type a new one. A case remembers the
- * classifier version it ran under, so a saved edit to the question makes the
- * table read as not run until the next Run all.
+ * decision model, a form to type a new one, and a dialog that asks the
+ * downloaded language model to write some, which the person keeps or drops
+ * one by one before they join the table. A case remembers the classifier
+ * version it ran under, so a saved edit to the question makes the table
+ * read as not run until the next Run all.
  */
 
 // MODEL
@@ -77,8 +104,8 @@ export type AddState = typeof AddState.Type
 
 /** Why Run all could not run. */
 export const RunFailure = defineTaggedUnion({
-  /** kev is not in the browser; the tab links to the Models page. */
-  ModelNotDownloaded: {},
+  /** The chosen decision model is not in the browser; the tab links to the Models page. */
+  ModelNotDownloaded: { modelId: Schema.String },
   /** The engine is not running. */
   EngineUnavailable: {},
   Other: { reason: Schema.String },
@@ -92,6 +119,30 @@ export const RunState = defineTaggedUnion({
 })
 export type RunState = typeof RunState.Type
 
+/** The language model the Generate dialog will use, once the engine was asked. */
+export const Generator = defineTaggedUnion({
+  Checking: {},
+  Ready: { modelId: Schema.String },
+  Missing: {},
+})
+export type Generator = typeof Generator.Type
+
+export const GenerateFailure = defineTaggedUnion({
+  EngineUnavailable: {},
+  Other: { reason: Schema.String },
+})
+export type GenerateFailure = typeof GenerateFailure.Type
+
+export const GenerateState = defineTaggedUnion({
+  Idle: {},
+  Generating: { modelId: Schema.String },
+  /** The candidates, for the person to keep or drop. */
+  Reviewing: { candidates: Schema.Array(Candidate) },
+  Adding: { candidates: Schema.Array(Candidate) },
+  Failed: { failure: GenerateFailure },
+})
+export type GenerateState = typeof GenerateState.Type
+
 export const Model = Schema.Struct({
   classifier: Classifier,
   loaded: Loaded,
@@ -100,8 +151,15 @@ export const Model = Schema.Struct({
   add: AddState,
   run: RunState,
   deleting: Schema.Array(TestCaseId),
+  generateDialog: Dialog.Model,
+  generator: Generator,
+  /** The "Examples per answer" field as typed. */
+  perAnswer: Schema.String,
+  generate: GenerateState,
 })
 export type Model = typeof Model.Type
+
+export const GENERATE_DIALOG_ID = 'classifier-generate-dialog'
 
 // MESSAGE
 
@@ -122,6 +180,20 @@ export const Message = defineMessageUnion({
   ClickedRunAll: {},
   CompletedRunTests: { tests: Schema.Array(TestCase) },
   FailedRunTests: { failure: RunFailure },
+  ClickedGenerate: {},
+  GotGenerateDialogMessage: { message: Dialog.Message },
+  CompletedCheckLanguageModel: { maybeModelId: Schema.Option(Schema.String) },
+  UpdatedPerAnswer: { value: Schema.String },
+  ClickedStartGenerate: {},
+  CompletedGenerateTests: {
+    modelId: Schema.String,
+    candidates: Schema.Array(Candidate),
+  },
+  FailedGenerateTests: { failure: GenerateFailure },
+  ToggledCandidate: { index: Schema.Int, isKept: Schema.Boolean },
+  ClickedAddGenerated: {},
+  CompletedSaveGenerated: { tests: Schema.Array(TestCase) },
+  FailedSaveGenerated: { reason: Schema.String },
 })
 export type Message = typeof Message.Type
 
@@ -258,18 +330,29 @@ const scoreOne = (
     ),
   )
 
+/** The decision model the settings name, read when the run starts so a switch on the Classifiers page counts at once. */
+const chosenModelId: Effect.Effect<string, RunFailure, DatabaseService> =
+  Database.get.pipe(
+    Effect.flatMap(({ settings }) => SubscriptionRef.get(settings.settings)),
+    Effect.map(decisionModelId),
+    Effect.catchTag('ResourceNotAvailable', () =>
+      Effect.fail(RunFailure.Other({ reason: DATABASE_NOT_OPEN })),
+    ),
+  )
+
 const runOn = (
   engine: Engine,
   classifier: Classifier,
   tests: ReadonlyArray<TestCase>,
 ): Effect.Effect<RunMessage, never, DatabaseService> =>
   Effect.gen(function* () {
-    const isCached = yield* isModelCached(engine, DECISION_MODEL_ID)
+    const modelId = yield* chosenModelId
+    const isCached = yield* isModelCached(engine, modelId)
     if (!isCached) {
-      return failedRun(RunFailure.ModelNotDownloaded())
+      return failedRun(RunFailure.ModelNotDownloaded({ modelId }))
     }
 
-    const judged = yield* withDecide(engine, DECISION_MODEL_ID, decide =>
+    const judged = yield* withDecide(engine, modelId, decide =>
       Effect.forEach(tests, test => scoreOne(decide, classifier, test)),
     ).pipe(
       Effect.catch(error =>
@@ -314,6 +397,150 @@ export const RunTests = Command.define('RunTests', {
     ),
 })
 
+/** Asks the engine for the first language model of `GENERATOR_PREFERENCE` that is downloaded; none when the engine cannot answer. */
+export const CheckLanguageModel = Command.define('CheckLanguageModel', {
+  messages: [Message.CompletedCheckLanguageModel],
+  execute: Engine.get.pipe(
+    Effect.flatMap(engine =>
+      Effect.forEach(TestGeneration.GENERATOR_PREFERENCE, modelId =>
+        isModelCached(engine, modelId).pipe(
+          Effect.map(isCached =>
+            isCached ? Option.some(modelId) : Option.none<string>(),
+          ),
+        ),
+      ),
+    ),
+    Effect.map(checked =>
+      Message.CompletedCheckLanguageModel({
+        maybeModelId: Array.head(Array.getSomes(checked)),
+      }),
+    ),
+    Effect.catch(() =>
+      Effect.succeed(
+        Message.CompletedCheckLanguageModel({ maybeModelId: Option.none() }),
+      ),
+    ),
+    Effect.catchDefect(() =>
+      Effect.succeed(
+        Message.CompletedCheckLanguageModel({ maybeModelId: Option.none() }),
+      ),
+    ),
+  ),
+})
+
+const chosenBusiness: Effect.Effect<string, GenerateFailure, DatabaseService> =
+  Database.get.pipe(
+    Effect.flatMap(({ settings }) => SubscriptionRef.get(settings.settings)),
+    Effect.map(businessDescription),
+    Effect.catchTag('ResourceNotAvailable', () =>
+      Effect.fail(GenerateFailure.Other({ reason: DATABASE_NOT_OPEN })),
+    ),
+  )
+
+/** Asks the language model for the examples, constrained to `Output`, and keeps the ones that name an answer. */
+const generateWith = (
+  engine: Engine,
+  modelId: string,
+  classifier: Classifier,
+  business: string,
+  perAnswer: number,
+): Effect.Effect<ReadonlyArray<Candidate>, GenerateFailure> => {
+  const spec = specOf(modelId)
+
+  return LanguageModel.generateObject({
+    prompt: TestGeneration.prompt(classifier, business, perAnswer),
+    schema: TestGeneration.Output,
+    objectName: 'examples',
+  }).pipe(
+    Effect.map(response =>
+      TestGeneration.toCandidates(classifier, response.value.examples),
+    ),
+    Effect.provide(
+      TransformersLanguageModel.layer({
+        model: modelId,
+        config: {
+          ...(spec.dtype === undefined ? {} : { dtype: spec.dtype }),
+          enableThinking: false,
+        },
+      }).pipe(Layer.provide(Layer.succeed(TransformersClient, engine.client))),
+    ),
+    Effect.catch(error =>
+      Effect.fail(GenerateFailure.Other({ reason: error.message })),
+    ),
+  )
+}
+
+/** Writes `perAnswer` examples per answer with the language model, briefed with the business description from the settings. */
+export const GenerateTests = Command.define('GenerateTests', {
+  args: {
+    classifier: Classifier,
+    modelId: Schema.String,
+    perAnswer: Schema.Int,
+  },
+  messages: [Message.CompletedGenerateTests, Message.FailedGenerateTests],
+  execute: ({ classifier, modelId, perAnswer }) =>
+    Engine.get.pipe(
+      Effect.catchTag('ResourceNotAvailable', () =>
+        Effect.fail(GenerateFailure.EngineUnavailable()),
+      ),
+      Effect.flatMap(engine =>
+        chosenBusiness.pipe(
+          Effect.flatMap(business =>
+            generateWith(engine, modelId, classifier, business, perAnswer),
+          ),
+        ),
+      ),
+      Effect.map(candidates =>
+        Message.CompletedGenerateTests({ modelId, candidates }),
+      ),
+      Effect.catch(failure =>
+        Effect.succeed(Message.FailedGenerateTests({ failure })),
+      ),
+      Effect.catchDefect(defect =>
+        Effect.succeed(
+          Message.FailedGenerateTests({
+            failure: GenerateFailure.Other({
+              reason: globalThis.String(defect),
+            }),
+          }),
+        ),
+      ),
+    ),
+})
+
+/** Keeps the kept candidates as generated cases of the classifier: fresh ids and the clock's time are read here. */
+export const SaveGenerated = Command.define('SaveGenerated', {
+  args: { classifier: Classifier, candidates: Schema.Array(Candidate) },
+  messages: [Message.CompletedSaveGenerated, Message.FailedSaveGenerated],
+  execute: ({ classifier, candidates }) =>
+    Effect.gen(function* () {
+      const createdAt = yield* nowSeconds
+      const tests = yield* Effect.forEach(
+        TestGeneration.keptOf(candidates),
+        candidate =>
+          newId.pipe(
+            Effect.map(id =>
+              ClassifierTest.make({
+                id,
+                classifierId: classifier.id,
+                text: candidate.text,
+                context: '',
+                expected: candidate.expected,
+                source: 'Generated',
+                createdAt,
+              }),
+            ),
+          ),
+      )
+      const { classification } = yield* Database.get
+      yield* classification.saveTests(tests)
+
+      return Message.CompletedSaveGenerated({ tests })
+    }).pipe(
+      recoverStoreWith(reason => Message.FailedSaveGenerated({ reason })),
+    ),
+})
+
 // INIT
 
 export type UpdateReturn = Update.Return<Model, Message, Requirements>
@@ -333,6 +560,10 @@ export const init = (classifier: Classifier): UpdateReturn => ({
     add: AddState.Idle(),
     run: RunState.Idle(),
     deleting: [],
+    generateDialog: Dialog.init({ id: GENERATE_DIALOG_ID, isAnimated: true }),
+    generator: Generator.Checking(),
+    perAnswer: globalThis.String(TestGeneration.DEFAULT_PER_ANSWER),
+    generate: GenerateState.Idle(),
   },
   commands: [LoadTests({ classifierId: classifier.id })],
 })
@@ -460,6 +691,172 @@ const selectExpected = (model: Model, key: string): Model =>
     ? editDraft(model, draft => modifyFields(draft, { targetKey: () => key }))
     : model
 
+// THE GENERATOR
+
+const setGenerate = (model: Model, generate: GenerateState): Model =>
+  modifyFields(model, { generate: () => generate })
+
+const generateDialogFold = {
+  read: (model: Model) => Option.some(model.generateDialog),
+  write: (model: Model, nextGenerateDialog: Dialog.Model): Model =>
+    modifyFields(model, { generateDialog: () => nextGenerateDialog }),
+  toParentMessage: (message: Dialog.Message): Message =>
+    Message.GotGenerateDialogMessage({ message }),
+  foldOutMessage: Dialog.OutMessage.match<Update.Step<Model, Message>>({
+    Opened: () => stepModel => ({ model: stepModel }),
+    Closed: () => stepModel => ({
+      model: setGenerate(stepModel, GenerateState.Idle()),
+    }),
+  }),
+}
+
+const foldGenerateDialog = Update.foldChild({
+  update: Dialog.update,
+  ...generateDialogFold,
+})
+
+const openGenerateDialog = Update.foldChildStep({
+  update: Dialog.open,
+  ...generateDialogFold,
+})
+
+const closeGenerateDialog = Update.foldChildStep({
+  update: Dialog.close,
+  ...generateDialogFold,
+})
+
+const isBusy = (model: Model): boolean =>
+  isRunning(model) ||
+  isSaving(model) ||
+  Array.isReadonlyArrayNonEmpty(model.deleting)
+
+/** Whether the dialog may start writing: a model to write with, a count that parses, and nothing under way. */
+const canStartGenerate = (model: Model): boolean =>
+  Generator.matchOrElse<boolean>(
+    model.generator,
+    { Ready: () => true },
+    () => false,
+  ) &&
+  Option.isSome(TestGeneration.parsePerAnswer(model.perAnswer)) &&
+  GenerateState.matchOrElse<boolean>(
+    model.generate,
+    { Idle: () => true, Failed: () => true },
+    () => false,
+  )
+
+const clickGenerate = (model: Model): UpdateReturn => {
+  const opened = openGenerateDialog(
+    modifyFields(model, {
+      generator: () => Generator.Checking(),
+      generate: () => GenerateState.Idle(),
+    }),
+  )
+
+  return {
+    model: opened.model,
+    commands: [...(opened.commands ?? []), CheckLanguageModel()],
+  }
+}
+
+const startGenerate = (model: Model): UpdateReturn =>
+  Option.match(
+    Option.all([
+      Generator.matchOrElse<Option.Option<string>>(
+        model.generator,
+        { Ready: ({ modelId }) => Option.some(modelId) },
+        () => Option.none(),
+      ),
+      TestGeneration.parsePerAnswer(model.perAnswer),
+    ]),
+    {
+      onNone: () => ({ model }),
+      onSome: ([modelId, perAnswer]) =>
+        canStartGenerate(model)
+          ? {
+              model: setGenerate(model, GenerateState.Generating({ modelId })),
+              commands: [
+                GenerateTests({
+                  classifier: model.classifier,
+                  modelId,
+                  perAnswer,
+                }),
+              ],
+            }
+          : { model },
+    },
+  )
+
+const receiveCandidates = (
+  model: Model,
+  candidates: ReadonlyArray<Candidate>,
+): Model =>
+  GenerateState.matchOrElse<Model>(
+    model.generate,
+    {
+      Generating: () =>
+        setGenerate(model, GenerateState.Reviewing({ candidates })),
+    },
+    () => model,
+  )
+
+const toggleCandidate = (model: Model, index: number, isKept: boolean): Model =>
+  GenerateState.matchOrElse<Model>(
+    model.generate,
+    {
+      Reviewing: ({ candidates }) =>
+        setGenerate(
+          model,
+          GenerateState.Reviewing({
+            candidates: TestGeneration.toggle(candidates, index, isKept),
+          }),
+        ),
+    },
+    () => model,
+  )
+
+const addGenerated = (model: Model): UpdateReturn =>
+  GenerateState.matchOrElse<UpdateReturn>(
+    model.generate,
+    {
+      Reviewing: ({ candidates }) =>
+        Array.isReadonlyArrayEmpty(TestGeneration.keptOf(candidates))
+          ? { model }
+          : {
+              model: setGenerate(model, GenerateState.Adding({ candidates })),
+              commands: [
+                SaveGenerated({ classifier: model.classifier, candidates }),
+              ],
+            },
+    },
+    () => ({ model }),
+  )
+
+const completeSaveGenerated = (
+  model: Model,
+  tests: ReadonlyArray<TestCase>,
+): UpdateReturn =>
+  closeGenerateDialog(
+    setGenerate(
+      modifyTests(model, current =>
+        Array.reduce(tests, current, (all, test) => upsertTest(all, test)),
+      ),
+      GenerateState.Idle(),
+    ),
+  )
+
+const failSaveGenerated = (model: Model, reason: string): Model =>
+  GenerateState.matchOrElse<Model>(
+    model.generate,
+    {
+      Adding: ({ candidates }) =>
+        modifyFields(
+          setGenerate(model, GenerateState.Reviewing({ candidates })),
+          { add: () => AddState.Failed({ reason }) },
+        ),
+    },
+    () => model,
+  )
+
 export const update = (model: Model, message: Message): UpdateReturn =>
   Message.match<UpdateReturn>(message, {
     CompletedLoadTests: ({ tests }) => ({
@@ -537,6 +934,54 @@ export const update = (model: Model, message: Message): UpdateReturn =>
     FailedRunTests: ({ failure }) => ({
       model: modifyFields(model, { run: () => RunState.Failed({ failure }) }),
     }),
+
+    ClickedGenerate: () => clickGenerate(model),
+
+    GotGenerateDialogMessage: ({ message: dialogMessage }) =>
+      foldGenerateDialog(model, dialogMessage),
+
+    CompletedCheckLanguageModel: ({ maybeModelId }) => ({
+      model: modifyFields(model, {
+        generator: () =>
+          Option.match(maybeModelId, {
+            onNone: () => Generator.Missing(),
+            onSome: modelId => Generator.Ready({ modelId }),
+          }),
+      }),
+    }),
+
+    UpdatedPerAnswer: ({ value }) => ({
+      model: modifyFields(model, { perAnswer: () => value }),
+    }),
+
+    ClickedStartGenerate: () => startGenerate(model),
+
+    CompletedGenerateTests: ({ candidates }) => ({
+      model: receiveCandidates(model, candidates),
+    }),
+
+    FailedGenerateTests: ({ failure }) => ({
+      model: GenerateState.matchOrElse<Model>(
+        model.generate,
+        {
+          Generating: () =>
+            setGenerate(model, GenerateState.Failed({ failure })),
+        },
+        () => model,
+      ),
+    }),
+
+    ToggledCandidate: ({ index, isKept }) => ({
+      model: toggleCandidate(model, index, isKept),
+    }),
+
+    ClickedAddGenerated: () => addGenerated(model),
+
+    CompletedSaveGenerated: ({ tests }) => completeSaveGenerated(model, tests),
+
+    FailedSaveGenerated: ({ reason }) => ({
+      model: failSaveGenerated(model, reason),
+    }),
   })
 
 // VIEW
@@ -587,25 +1032,25 @@ const engineNotice = (engine: EngineState, h: HtmlBuilder<Message>): Html =>
     () => h.empty,
   )
 
-const modelsLink = (h: HtmlBuilder<Message>): Html =>
+const modelsLink = (modelId: string, h: HtmlBuilder<Message>): Html =>
   h.a(
     [
       h.Href(settingsModelsRouter({ kind: 'decision' })),
       h.Class(LINK_CLASS_NAME),
     ],
-    ['Download kev 0.6B'],
+    [`Download ${modelName(modelId)}`],
   )
 
 const failedRunAlert = (failure: RunFailure, h: HtmlBuilder<Message>): Html =>
   RunFailure.match<Html>(failure, {
-    ModelNotDownloaded: () =>
+    ModelNotDownloaded: ({ modelId }) =>
       Alert.view(
         {
           icon: Icon.triangleAlert(''),
-          title: ['kev 0.6B is not downloaded'],
+          title: [`${modelName(modelId)} is not downloaded`],
           description: [
             'Run all scores the tests with the decision model in this browser. ',
-            modelsLink(h),
+            modelsLink(modelId, h),
             '.',
           ],
         },
@@ -695,6 +1140,299 @@ const runAllButton = (
     h,
   )
 }
+
+const generateButton = (
+  model: Model,
+  inputs: ViewInputs,
+  h: HtmlBuilder<Message>,
+): Html => {
+  const isDisabled = !isEngineReady(inputs.engine) || isBusy(model)
+
+  return Button.view(
+    {
+      variant: 'outline',
+      isDisabled,
+      ...(isDisabled ? {} : { onClick: Message.ClickedGenerate() }),
+      children: [Icon.sparkles(''), 'Generate with AI'],
+    },
+    h,
+  )
+}
+
+// THE GENERATE DIALOG
+
+const PER_ANSWER_ID = 'classifier-generate-per-answer'
+
+const CANDIDATE_LIST_CLASS_NAME =
+  'flex max-h-[50vh] flex-col gap-3 overflow-y-auto pr-1'
+
+const languageModelsLink = (h: HtmlBuilder<Message>): Html =>
+  h.a(
+    [
+      h.Href(settingsModelsRouter({ kind: 'language' })),
+      h.Class(LINK_CLASS_NAME),
+    ],
+    ['Download one'],
+  )
+
+const generatorLine = (model: Model, h: HtmlBuilder<Message>): Html =>
+  Generator.match<Html>(model.generator, {
+    Checking: () =>
+      h.p(
+        [
+          h.Class(`${NOTE_CLASS_NAME} flex items-center gap-2`),
+          h.Role('status'),
+        ],
+        [
+          Spinner.view({ size: 'sm', label: 'Checking' }, h),
+          'Looking for a language model…',
+        ],
+      ),
+    Ready: ({ modelId }) =>
+      note([`Uses ${modelName(modelId)} in this browser.`], h),
+    Missing: () =>
+      h.p(
+        [h.Class(NOTE_CLASS_NAME)],
+        [
+          'No language model is downloaded. ',
+          languageModelsLink(h),
+          ' on the Models page.',
+        ],
+      ),
+  })
+
+const perAnswerError = (model: Model): Input.Slot | undefined =>
+  Option.isSome(TestGeneration.parsePerAnswer(model.perAnswer))
+    ? undefined
+    : [
+        `A whole number from ${TestGeneration.MIN_PER_ANSWER} to ${TestGeneration.MAX_PER_ANSWER}.`,
+      ]
+
+const perAnswerInput = (model: Model, h: HtmlBuilder<Message>): Html =>
+  Input.view(
+    {
+      id: PER_ANSWER_ID,
+      type: 'number',
+      value: model.perAnswer,
+      onInput: value => Message.UpdatedPerAnswer({ value }),
+      label: ['Examples per answer'],
+      description: [
+        `${TestGeneration.answersOf(model.classifier).length} answers; the model writes this many messages for each.`,
+      ],
+      ...(perAnswerError(model) === undefined
+        ? {}
+        : { error: perAnswerError(model) }),
+      className: 'max-w-48',
+      inputAttributes: [
+        h.Min(globalThis.String(TestGeneration.MIN_PER_ANSWER)),
+        h.Max(globalThis.String(TestGeneration.MAX_PER_ANSWER)),
+        h.Step('1'),
+      ],
+    },
+    h,
+  )
+
+const generateFailureAlert = (
+  failure: GenerateFailure,
+  h: HtmlBuilder<Message>,
+): Html =>
+  GenerateFailure.match<Html>(failure, {
+    EngineUnavailable: () =>
+      Alert.view(
+        {
+          variant: 'destructive',
+          icon: Icon.triangleAlert(''),
+          title: ['The engine is not running'],
+        },
+        h,
+      ),
+    Other: ({ reason }) =>
+      Alert.view(
+        {
+          variant: 'destructive',
+          icon: Icon.triangleAlert(''),
+          title: ['The examples could not be written'],
+          description: [reason],
+        },
+        h,
+      ),
+  })
+
+const candidateRow = (
+  candidate: Candidate,
+  isDisabled: boolean,
+  h: HtmlBuilder<Message>,
+): Html =>
+  h.keyed('li')(
+    globalThis.String(candidate.index),
+    [],
+    [
+      Checkbox.view(
+        {
+          id: `classifier-generate-candidate-${candidate.index}`,
+          isChecked: candidate.isKept,
+          isDisabled,
+          onToggle: isKept =>
+            Message.ToggledCandidate({ index: candidate.index, isKept }),
+          label: [candidate.text],
+          description: [`Expected: ${targetLabel(candidate.expected)}`],
+        },
+        h,
+      ),
+    ],
+  )
+
+const candidateList = (
+  candidates: ReadonlyArray<Candidate>,
+  isDisabled: boolean,
+  h: HtmlBuilder<Message>,
+): Html =>
+  Array.match(candidates, {
+    onEmpty: () =>
+      note(
+        [
+          'The model wrote nothing that names one of the answers. Try again, or describe the answers in the Define tab.',
+        ],
+        h,
+      ),
+    onNonEmpty: nonEmpty =>
+      h.div(
+        [h.Class('flex flex-col gap-3')],
+        [
+          note(['Keep the ones that read right.'], h),
+          h.ul(
+            [h.Class(CANDIDATE_LIST_CLASS_NAME)],
+            Array.map(nonEmpty, candidate =>
+              candidateRow(candidate, isDisabled, h),
+            ),
+          ),
+        ],
+      ),
+  })
+
+const generateBody = (model: Model, h: HtmlBuilder<Message>): Html =>
+  GenerateState.match<Html>(model.generate, {
+    Idle: () =>
+      h.div(
+        [h.Class('flex flex-col gap-4')],
+        [perAnswerInput(model, h), generatorLine(model, h)],
+      ),
+    Generating: ({ modelId }) =>
+      h.p(
+        [
+          h.Class(`${NOTE_CLASS_NAME} flex items-center gap-2`),
+          h.Role('status'),
+        ],
+        [
+          Spinner.view({ size: 'sm', label: 'Writing' }, h),
+          `Writing examples with ${modelName(modelId)}…`,
+        ],
+      ),
+    Reviewing: ({ candidates }) => candidateList(candidates, false, h),
+    Adding: ({ candidates }) => candidateList(candidates, true, h),
+    Failed: ({ failure }) => generateFailureAlert(failure, h),
+  })
+
+const startGenerateButton = (model: Model, h: HtmlBuilder<Message>): Html => {
+  const isDisabled = !canStartGenerate(model)
+
+  return Button.view(
+    {
+      isDisabled,
+      ...(isDisabled ? {} : { onClick: Message.ClickedStartGenerate() }),
+      children: [Icon.sparkles(''), 'Generate'],
+    },
+    h,
+  )
+}
+
+const addGeneratedButton = (
+  candidates: ReadonlyArray<Candidate>,
+  isAdding: boolean,
+  h: HtmlBuilder<Message>,
+): Html => {
+  const kept = TestGeneration.keptOf(candidates).length
+  const isDisabled = isAdding || kept === 0
+
+  return Button.view(
+    {
+      isDisabled,
+      ...(isDisabled ? {} : { onClick: Message.ClickedAddGenerated() }),
+      children: isAdding
+        ? [Spinner.view({ size: 'sm', label: 'Adding' }, h), `Add ${kept}`]
+        : [Icon.plus(''), `Add ${kept}`],
+    },
+    h,
+  )
+}
+
+const tryAgainButton = (h: HtmlBuilder<Message>): Html =>
+  Button.view(
+    {
+      onClick: Message.ClickedStartGenerate(),
+      children: [Icon.refreshCw(''), 'Try again'],
+    },
+    h,
+  )
+
+const generateAction = (model: Model, h: HtmlBuilder<Message>): Html =>
+  GenerateState.match<Html>(model.generate, {
+    Idle: () => startGenerateButton(model, h),
+    Generating: () => h.empty,
+    Reviewing: ({ candidates }) => addGeneratedButton(candidates, false, h),
+    Adding: ({ candidates }) => addGeneratedButton(candidates, true, h),
+    Failed: () => tryAgainButton(h),
+  })
+
+const generateDialog = (model: Model, h: HtmlBuilder<Message>): Html =>
+  h.submodel({
+    slotId: model.generateDialog.id,
+    model: model.generateDialog,
+    view: Dialog.view,
+    viewInputs: {
+      hasDescription: true,
+      className: 'sm:max-w-lg',
+      toContent: ({ title, description, initialFocus, closeButton }) => [
+        Dialog.header(
+          {
+            children: [
+              Dialog.title(
+                { attributes: title, children: ['Generate with AI'] },
+                h,
+              ),
+              Dialog.description(
+                {
+                  attributes: description,
+                  children: [
+                    'A language model in this browser writes example messages for this classifier. You choose which ones become tests.',
+                  ],
+                },
+                h,
+              ),
+            ],
+          },
+          h,
+        ),
+        generateBody(model, h),
+        Dialog.footer(
+          {
+            children: [
+              Dialog.closeButton(
+                {
+                  attributes: [...closeButton, ...initialFocus],
+                  children: ['Cancel'],
+                },
+                h,
+              ),
+              generateAction(model, h),
+            ],
+          },
+          h,
+        ),
+      ],
+    },
+    toParentMessage: message => Message.GotGenerateDialogMessage({ message }),
+  })
 
 // THE CASES
 
@@ -1088,7 +1826,16 @@ export const view = Submodel.defineView<Model, Message, ViewInputs>(
           [
             h.div(
               [h.Class(HEADER_CLASS_NAME)],
-              [passRateLine(model, h), runAllButton(model, inputs, h)],
+              [
+                passRateLine(model, h),
+                h.div(
+                  [h.Class(ACTIONS_CLASS_NAME)],
+                  [
+                    generateButton(model, inputs, h),
+                    runAllButton(model, inputs, h),
+                  ],
+                ),
+              ],
             ),
             engineNotice(inputs.engine, h),
             runAlert(model, h),
@@ -1096,6 +1843,7 @@ export const view = Submodel.defineView<Model, Message, ViewInputs>(
           ],
         ),
         addCard(model, h),
+        generateDialog(model, h),
       ],
     ),
 )

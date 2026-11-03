@@ -87,6 +87,9 @@ app adds are:
 | `src/classification/store.ts`               | integrator  | `ClassificationStore`: classifiers, the work queue and the verdicts, in SQL or memory.       |
 | `src/classification/worker.ts`              | integrator  | The worker: drains the queue through the decision model on the engine; its state stream.     |
 | `src/classification/fixture.ts`             | integrator  | The spike's three classifiers, for the tests.                                                |
+| `src/domain/appSettings.ts`                 | integrator  | `AppSettings`: the app's own settings (the decision model, the business description).        |
+| `src/settings/store.ts`                     | integrator  | `SettingsStore`: the settings held in memory and persisted in SQL.                           |
+| `src/domain/testGeneration.ts`              | integrator  | `TestGeneration`: the generator's brief, its output and the candidates to review.            |
 | `src/domain/classifierDraft.ts`             | integrator  | `Draft`: the editor's form state, its issues and warnings, and the `Classifier` it saves as. |
 | `src/domain/classifierSample.ts`            | integrator  | `Sample`: a try-it message with context, and the `Input` the model reads for it.             |
 | `src/domain/classifierFilter.ts`            | integrator  | `ClassifierFilter`, `Target`: what the chat list asks of a chat's latest verdict.            |
@@ -809,7 +812,8 @@ reference-counts what it builds: the database layer is built once and
 survives every reconnection, because the `database` resource holds it.
 
 - **`database`** (`Database` tag, `src/whatsapp/database.ts`; the value also
-  holds `classification`, the `ClassificationStore`): requirements
+  holds `classification`, the `ClassificationStore`, and `settings`, the
+  `SettingsStore`): requirements
   `Option<null>`, `Some` while this tab owns Robotina (see
   [One tab at a time](#one-tab-at-a-time)), so it is acquired once the tab
   lock is granted and released when another tab takes over. `acquire` builds
@@ -2334,6 +2338,228 @@ the heading for a stored classifier, each tab a navigation
 pass rate (`describePassRate`) after the kind badge. `subscriptions` lifts
 `History.subscriptions` over `maybeHistory`; the settings page lifts it
 beside the Models page's, and the root gates it on the database.
+
+### Synthetic examples and settings
+
+The fifth slice (`CLASSIFICATION.md`, milestone 5) gives the app its first
+settings of its own and lets a language model write test cases. The
+decision model is a setting, so the worker, the try-it panel and Run all
+score with the model the person chose; a short description of the business
+is the other setting, and the Tests tab's **Generate with AI** uses it to
+ask the downloaded language model for realistic messages, which the person
+reviews before they join the table. What it adds:
+
+- **`AppSettings`** (`src/domain/appSettings.ts`): the app's own settings,
+  one value.
+
+  ```ts
+  export const AppSettings = Schema.Struct({
+    classification: Schema.Struct({ modelId: Schema.String }), // the decision model
+    business: Schema.Struct({ description: Schema.String }), // 'a dental clinic in Buenos Aires; patients write in Spanish'
+  })
+  export const DEFAULT_DECISION_MODEL_ID = 'onnx-community/kev-0.6b-ONNX'
+  export const DECISION_MODEL_IDS: ReadonlyArray<string> // the catalogue's kev entries: kev 0.6B, kev 4B
+  export const DEFAULTS: AppSettings // kev 0.6B, an empty description
+  export const decisionModelId, businessDescription: (settings) => string
+  export const withDecisionModel: (settings, modelId) => AppSettings
+  export const withBusinessDescription: (settings, description) => AppSettings // trimmed
+  export const modelName: (modelId) => string // the catalogue's name, else the id
+  ```
+
+- **The settings store** (`src/settings/store.ts`): `SettingsStore`, the
+  fifth store of the database resource (`Database.settings`), over one
+  table `app_settings(key TEXT PRIMARY KEY, data TEXT)` with a single row
+  (`'app'`, the JSON). A memory layer for tests. A row that no longer
+  decodes reads as `DEFAULTS`, so an older shape never blocks the boot.
+
+  ```ts
+  export interface SettingsStoreService {
+    readonly settings: SubscriptionRef<AppSettings> // read once while the store builds; `.changes` emits every save
+    save(settings: AppSettings): Effect<void, SettingsStoreError>
+  }
+  SettingsStore.layerMemory / layerSql
+  ```
+
+  The account wipe leaves it alone: the settings are the person's, not the
+  account's.
+
+- **The worker** no longer hard-codes the model: `start(engine, database)`
+  follows `database.settings.settings` and runs the loop for the chosen
+  `classification.modelId`, switching (the model released, the next one
+  waited for and held) whenever a save changes it. `DECISION_MODEL_ID` is
+  gone; `modelNotDownloaded(modelId)` is the `Off` reason (`kev 4B is not
+downloaded`) and `maybeMissingModel(reason)` reads the model's name back
+  out of it, so every page that shows the status line links to
+  `Download kev 4B` without knowing the setting.
+- **The editor and the Tests tab** read the chosen model inside their
+  Commands (`Database.get` → `settings`): `TryClassifier` and `RunTests`
+  score with it, and their `ModelNotDownloaded` failures carry `modelId`
+  so the alert names the model that is missing. Switching the model is a
+  setting and a re-run, nothing else: a verdict already carries `modelId`.
+- **`TestGeneration`** (`src/domain/testGeneration.ts`): what the
+  generator asks and what comes back.
+
+  ```ts
+  export const Example = Schema.Struct({ text, expected: Schema.String })
+  export const Output = Schema.Struct({ examples: Schema.Array(Example) }) // the object `generateObject` decodes
+  export const Candidate = Schema.Struct({
+    index,
+    text,
+    expected: Expected,
+    isKept: Schema.Boolean,
+  })
+  export const GENERATOR_PREFERENCE: ReadonlyArray<string> // language models, best first: Gemma 4, Qwen3 0.6B, SmolLM2 360M
+  export const DEFAULT_PER_ANSWER = 3,
+    MIN_PER_ANSWER = 1,
+    MAX_PER_ANSWER = 10
+  export const parsePerAnswer: (value: string) => Option<number> // an integer within the bounds
+  export const Answer = { label, maybeDescription } // what one answer looks like, for the prompt
+  export const answersOf: (classifier) => ReadonlyArray<Answer> // the options, the levels lowest first, or yes and no with their descriptions
+  export const prompt: (classifier, businessDescription, perAnswer) => string // the brief: the business, the question, every answer with its description, how many per answer, realistic WhatsApp messages in the customers' language
+  export const toCandidates: (classifier, examples) => ReadonlyArray<Candidate> // examples with text whose `expected` is one of the answers (matched trimmed, case-insensitively), as `Target.Label`, unchecked, deduplicated by text
+  export const keptOf: (candidates) => ReadonlyArray<Candidate>
+  ```
+
+  The plan's `Schema.Array(Schema.Struct({ text, expected }))` is wrapped
+  in an object: the provider's structured output and the grammar it
+  constrains want an object at the root, and a small model keeps to an
+  object better than to a bare array.
+
+- **The Classifiers page** (`src/page/settings/classifiers/page.ts`) gains
+  the two settings above the list, on the list route only (the tabs read
+  the settings themselves).
+
+  ```ts
+  export const SettingsSave = defineTaggedUnion({ Idle: {}, Saving: {}, Failed: { reason } })
+  // Model gains
+  maybeSettings: Schema.Option(AppSettings), // as last read
+  descriptionDraft: Schema.String, // the textarea; dirty when it differs, trimmed, from the saved one
+  settingsSave: SettingsSave,
+  maybeDownloaded: Schema.Option(Schema.Array(Schema.String)), // which of DECISION_MODEL_IDS the browser holds; None until the engine answered
+  // Message gains
+  CompletedLoadSettings: { settings: AppSettings },
+  FailedLoadSettings: { reason },
+  CompletedCheckDecisionModels: { downloaded: Schema.Array(Schema.String) },
+  FailedCheckDecisionModels: { reason },
+  SelectedDecisionModel: { modelId },
+  UpdatedDescriptionDraft: { value },
+  ClickedSaveDescription: {},
+  CompletedSaveSettings: { settings: AppSettings },
+  FailedSaveSettings: { reason },
+  ```
+
+  - **Commands**: `LoadSettings` (`Database.get` →
+    `SubscriptionRef.get(settings.settings)` → `CompletedLoadSettings`),
+    `CheckDecisionModels` (`Engine.get` → `isModelCached` for each of
+    `DECISION_MODEL_IDS` → `CompletedCheckDecisionModels { downloaded }`;
+    an engine that is not ready fails it, and the failure keeps
+    `maybeDownloaded` as it was), `SaveSettings { settings }` (`save` →
+    `CompletedSaveSettings { settings }` or `FailedSaveSettings`). The
+    list route (`enterRoute` with `SettingsClassifiers`, and `refresh`
+    while it is shown) issues both reads beside `LoadClassifiers`; the
+    root also refreshes the section when the engine becomes ready while
+    it is shown, so the check runs once the engine can answer.
+  - **Update**: `SelectedDecisionModel` with the settings read and a
+    different id sets `withDecisionModel`, `Saving`, and issues
+    `SaveSettings`; `ClickedSaveDescription` does the same with
+    `withBusinessDescription(settings, descriptionDraft)` unless the draft
+    is not dirty or a save is in flight; `CompletedSaveSettings` keeps the
+    settings (the draft stays what was typed); `CompletedLoadSettings` sets
+    both the settings and the draft, unless the draft is dirty.
+  - **The view**, on the list route after the status line: a `Card`
+    ("Classification settings") with a `Select` "Decision model" over the
+    downloaded ids of `DECISION_MODEL_IDS` (`modelName` as the text; the
+    chosen one is listed even when it is not downloaded, marked "not
+    downloaded"; disabled while saving or while `maybeDownloaded` is
+    `None`), its description "Checking which models are downloaded…" while
+    `None`, "Download one on the Models page." with the link to
+    `/settings/models/decision` when none is, and "kev 4B is more accurate
+    and needs a capable GPU." otherwise; a `Textarea` "Your business" (3
+    rows, the placeholder "A dental clinic in Buenos Aires; patients write
+    in Spanish", the description "Generate with AI writes example messages
+    for this business, in your customers' language."); and `Save`
+    (disabled unless dirty; a spinner while saving) with the save failure
+    as an `Alert`. The status line's link reads `Download <name>` from
+    `maybeMissingModel`.
+
+- **The Tests tab** (`src/page/settings/classifiers/tests.ts`) gains the
+  generator.
+
+  ```ts
+  export const Generator = defineTaggedUnion({ Checking: {}, Ready: { modelId }, Missing: {} }) // the language model the dialog will use
+  export const GenerateFailure = defineTaggedUnion({ EngineUnavailable: {}, Other: { reason } })
+  export const GenerateState = defineTaggedUnion({
+    Idle: {},
+    Generating: { modelId },
+    Reviewing: { candidates: Schema.Array(Candidate) },
+    Adding: { candidates: Schema.Array(Candidate) },
+    Failed: { failure: GenerateFailure },
+  })
+  // Model gains
+  generateDialog: Dialog.Model, // id 'classifier-generate-dialog', animated
+  generator: Generator,
+  perAnswer: Schema.String, // the number field as typed; DEFAULT_PER_ANSWER at first
+  generate: GenerateState,
+  // Message gains
+  ClickedGenerate: {},
+  GotGenerateDialogMessage: { message: Dialog.Message },
+  CompletedCheckLanguageModel: { maybeModelId: Schema.Option(Schema.String) },
+  UpdatedPerAnswer: { value },
+  ClickedStartGenerate: {},
+  CompletedGenerateTests: { modelId, candidates: Schema.Array(Candidate) },
+  FailedGenerateTests: { failure: GenerateFailure },
+  ToggledCandidate: { index, isKept },
+  ClickedAddGenerated: {},
+  CompletedSaveGenerated: { tests: Schema.Array(TestCase) },
+  FailedSaveGenerated: { reason },
+  ```
+
+  - **Commands**: `CheckLanguageModel` (`Engine.get` → the first of
+    `GENERATOR_PREFERENCE` that `isModelCached` → `CompletedCheckLanguageModel { maybeModelId }`;
+    `None` when none is, or when the engine is not ready).
+    `GenerateTests { classifier, modelId, perAnswer }`: `Engine.get` (→
+    `EngineUnavailable`), `Database.get` → the business description,
+    `LanguageModel.generateObject({ prompt, schema: Output, objectName: 'examples' })`
+    provided with `TransformersLanguageModel.layer({ model: modelId, config: { dtype } })`
+    over the engine's client (the catalogue's dtype, as the worker's
+    `specOf`), `toCandidates` → `CompletedGenerateTests { modelId, candidates }`
+    or `FailedGenerateTests { failure: Other }`. `SaveGenerated { classifier, candidates }`:
+    for each kept candidate an id from `crypto.randomUUID()` and
+    `createdAt` from `Clock` in `execute`, `ClassifierTest.make` with
+    source `Generated`, `saveTests` → `CompletedSaveGenerated { tests }`
+    or `FailedSaveGenerated`.
+  - **Update**: `ClickedGenerate` opens the dialog with `Checking`, `Idle`
+    and the per-answer field as it was, and issues `CheckLanguageModel`;
+    `CompletedCheckLanguageModel` sets `Ready { modelId }` or `Missing`.
+    `ClickedStartGenerate` issues nothing unless the generator is `Ready`,
+    the field parses (`parsePerAnswer`) and the state is `Idle` or
+    `Failed`; else `Generating { modelId }` and `GenerateTests`.
+    `CompletedGenerateTests` while `Generating` sets `Reviewing`
+    (ignored otherwise: the dialog was closed meanwhile);
+    `FailedGenerateTests` sets `Failed`. `ToggledCandidate` flips one
+    candidate's `isKept`; `ClickedAddGenerated` while `Reviewing` with a
+    kept candidate sets `Adding` and issues `SaveGenerated`;
+    `CompletedSaveGenerated` appends the cases, closes the dialog and
+    resets `Idle`; `FailedSaveGenerated` goes back to `Reviewing` with the
+    reason shown through `AddState.Failed`. Closing the dialog
+    (`Dialog.OutMessage.Closed`) resets `generate` to `Idle`.
+  - **The view**: a `Generate with AI` button (`Icon.sparkles`, outline;
+    disabled while the engine is not `Ready` or while a run, an add or a
+    delete is in flight) beside `Run all`, and the dialog ("Generate with
+    AI", `sm:max-w-lg`): `Idle` → an `Input` "Examples per answer"
+    (`type` number, `MIN_PER_ANSWER` to `MAX_PER_ANSWER`, with an error
+    line when it does not parse) and the generator line: `Checking` → a
+    `Spinner` and "Looking for a language model…"; `Ready` → "Uses
+    <name> in this browser."; `Missing` → "No language model is
+    downloaded." with a link "Download one" to `/settings/models/language`;
+    the footer `Cancel` (the close button) and `Generate` (disabled as
+    `ClickedStartGenerate` would ignore it). `Generating` → a `Spinner`
+    and "Writing examples with <name>…". `Reviewing` and `Adding` → "Keep
+    the ones that read right." and one `Checkbox` per candidate (the text
+    as the label, "Expected: <targetLabel>" as the description), with
+    `Add <n>` (`Icon.plus`; disabled at 0 or while adding, a spinner
+    while adding) beside `Cancel`. `Failed` → the failure as a
+    destructive `Alert` and `Try again`, which goes back to `Idle`.
 
 ## The WhatsApp settings page
 

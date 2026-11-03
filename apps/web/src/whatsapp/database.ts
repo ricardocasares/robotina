@@ -19,6 +19,11 @@ import {
 } from '../classification/store'
 import { Link, toMe } from '../domain/session'
 import {
+  SettingsStore,
+  type SettingsStoreError,
+  type SettingsStoreService,
+} from '../settings/store'
+import {
   ChatStore,
   type ChatStoreError,
   type ChatStoreService,
@@ -59,17 +64,19 @@ export type DatabaseError =
   | MessageStoreError
   | ChatStoreError
   | ClassificationStoreError
+  | SettingsStoreError
   | TabLockError
 
-/** The four stores over one PGlite client. */
+/** The five stores over one PGlite client. */
 export const layer: Layer.Layer<
-  AuthStore | MessageStore | ChatStore | ClassificationStore,
+  AuthStore | MessageStore | ChatStore | ClassificationStore | SettingsStore,
   DatabaseError
 > = Layer.mergeAll(
   AuthStore.layerSql,
   MessageStore.layerSql,
   ChatStore.layerSql,
   ClassificationStore.layerSql,
+  SettingsStore.layerSql,
 ).pipe(Layer.provide(sqlClient))
 
 export type Database = Readonly<{
@@ -77,6 +84,7 @@ export type Database = Readonly<{
   messages: MessageStore['Service']
   chats: ChatStoreService
   classification: ClassificationStoreService
+  settings: SettingsStoreService
   /** Whether the stored credentials belong to a linked account, read once while acquiring. */
   link: Link
 }>
@@ -105,6 +113,7 @@ export const acquire: Effect.Effect<Database, DatabaseError, Scope.Scope> =
     const messages = Context.get(context, MessageStore)
     const chats = Context.get(context, ChatStore)
     const classification = Context.get(context, ClassificationStore)
+    const settings = Context.get(context, SettingsStore)
     const maybeCreds = yield* auth.creds
 
     return {
@@ -112,6 +121,7 @@ export const acquire: Effect.Effect<Database, DatabaseError, Scope.Scope> =
       messages,
       chats,
       classification,
+      settings,
       link: linkOf(maybeCreds),
     }
   })

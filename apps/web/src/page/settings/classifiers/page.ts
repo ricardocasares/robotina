@@ -6,6 +6,7 @@ import {
   Record,
   Schema,
   SubscriptionRef,
+  pipe,
 } from 'effect'
 import {
   Command,
@@ -23,19 +24,34 @@ import {
   Alert,
   Badge,
   Button,
+  Card,
   Empty,
   Icon,
   Item,
+  Select,
   Skeleton,
   Spinner,
   Switch,
   Tabs,
+  Textarea,
   Typography,
 } from '@robotina/ui'
 
-import type { EngineService, EngineState } from '../../../ai/engine'
+import { Engine, type EngineService, EngineState } from '../../../ai/engine'
 import { ClassificationStoreError } from '../../../classification/store'
-import { MODEL_NOT_DOWNLOADED } from '../../../classification/worker'
+import {
+  isModelCached,
+  maybeMissingModel,
+} from '../../../classification/worker'
+import {
+  AppSettings,
+  DECISION_MODEL_IDS,
+  businessDescription,
+  decisionModelId,
+  modelName,
+  withBusinessDescription,
+  withDecisionModel,
+} from '../../../domain/appSettings'
 import { ClassificationState } from '../../../domain/classificationState'
 import {
   Classifier,
@@ -59,6 +75,7 @@ import {
   settingsClassifiersRouter,
   settingsModelsRouter,
 } from '../../../route'
+import { SettingsStoreError } from '../../../settings/store'
 import { Database, type DatabaseService } from '../../../whatsapp/database'
 import * as Editor from './editor'
 import * as History from './history'
@@ -68,10 +85,12 @@ import * as Tests from './tests'
  * The Classifiers section of the settings area: the list of the person's
  * classifiers (name, kind, the enabled switch, the pass rate of its tests,
  * a stale notice with Re-run when verdicts lag the version), the worker's
- * status line, and for the classifier the route names its three tabs:
- * Define (the editor), Tests and History. The list is read from the store
- * on entry and after every change the page makes; the tabs are Submodels
- * built from the route's target once the list is loaded.
+ * status line, the two settings above the list (the decision model that
+ * scores the messages and a line about the business for the examples
+ * generator), and for the classifier the route names its three tabs:
+ * Define (the editor), Tests and History. The list and the settings are
+ * read from the store on entry and after every change the page makes; the
+ * tabs are Submodels built from the route's target once the list is loaded.
  *
  * The editor and the tab models are synced from the target and the list
  * after every entry and every load: a reload never discards an editor that
@@ -114,6 +133,14 @@ export const Notice = defineTaggedUnion({
 })
 export type Notice = typeof Notice.Type
 
+/** A save of the settings in flight, or the reason the last one failed. */
+export const SettingsSave = defineTaggedUnion({
+  Idle: {},
+  Saving: {},
+  Failed: { reason: Schema.String },
+})
+export type SettingsSave = typeof SettingsSave.Type
+
 export const Model = Schema.Struct({
   loaded: Loaded,
   /** Every classifier's test cases, as last read with the list, for the pass rates. */
@@ -126,6 +153,13 @@ export const Model = Schema.Struct({
   /** Classifiers with an enable toggle or a re-run in flight. */
   busy: Schema.Array(ClassifierId),
   maybeNotice: Schema.Option(Notice),
+  /** The settings as last read; the card shows once they are. */
+  maybeSettings: Schema.Option(AppSettings),
+  /** The business textarea as typed; dirty when it differs, trimmed, from the saved description. */
+  descriptionDraft: Schema.String,
+  settingsSave: SettingsSave,
+  /** Which of `DECISION_MODEL_IDS` the browser holds; `None` until the engine answered. */
+  maybeDownloaded: Schema.Option(Schema.Array(Schema.String)),
 })
 export type Model = typeof Model.Type
 
@@ -141,6 +175,10 @@ export const init = (): Model => ({
   tabs: Tabs.init({ id: TABS_ID }),
   busy: [],
   maybeNotice: Option.none(),
+  maybeSettings: Option.none(),
+  descriptionDraft: '',
+  settingsSave: SettingsSave.Idle(),
+  maybeDownloaded: Option.none(),
 })
 
 // MESSAGE
@@ -164,6 +202,15 @@ export const Message = defineMessageUnion({
   FailedUpdateClassifier: { id: ClassifierId, reason: Schema.String },
   CompletedRequeueStale: { id: ClassifierId, count: Schema.Int },
   FailedRequeueStale: { id: ClassifierId, reason: Schema.String },
+  CompletedLoadSettings: { settings: AppSettings },
+  FailedLoadSettings: { reason: Schema.String },
+  CompletedCheckDecisionModels: { downloaded: Schema.Array(Schema.String) },
+  FailedCheckDecisionModels: { reason: Schema.String },
+  SelectedDecisionModel: { modelId: Schema.String },
+  UpdatedDescriptionDraft: { value: Schema.String },
+  ClickedSaveDescription: {},
+  CompletedSaveSettings: { settings: AppSettings },
+  FailedSaveSettings: { reason: Schema.String },
 })
 export type Message = typeof Message.Type
 
@@ -177,14 +224,18 @@ export type OutMessage = typeof OutMessage.Type
 
 const DATABASE_NOT_OPEN = 'The database is not open yet.'
 
+const ENGINE_NOT_RUNNING = 'The engine is not running.'
+
 type CommandFailure =
   | ManagedResource.ResourceNotAvailable
   | ClassificationStoreError
+  | SettingsStoreError
 
 const describeFailure = (failure: CommandFailure): string =>
   Match.value(failure).pipe(
     Match.tag('ResourceNotAvailable', () => DATABASE_NOT_OPEN),
     Match.tag('ClassificationStoreError', ({ reason }) => reason),
+    Match.tag('SettingsStoreError', ({ reason }) => reason),
     Match.exhaustive,
   )
 
@@ -243,6 +294,62 @@ export const RequeueStale = Command.define('RequeueStale', {
       Effect.flatMap(({ classification }) => classification.requeueStale(id)),
       Effect.map(count => Message.CompletedRequeueStale({ id, count })),
       recoverWith(reason => Message.FailedRequeueStale({ id, reason })),
+    ),
+})
+
+/** Reads the app's settings. */
+export const LoadSettings = Command.define('LoadSettings', {
+  messages: [Message.CompletedLoadSettings, Message.FailedLoadSettings],
+  execute: Database.get.pipe(
+    Effect.flatMap(({ settings }) => SubscriptionRef.get(settings.settings)),
+    Effect.map(settings => Message.CompletedLoadSettings({ settings })),
+    recoverWith(reason => Message.FailedLoadSettings({ reason })),
+  ),
+})
+
+/** Asks the engine which of the decision models the pipeline is built for are in the browser. */
+export const CheckDecisionModels = Command.define('CheckDecisionModels', {
+  messages: [
+    Message.CompletedCheckDecisionModels,
+    Message.FailedCheckDecisionModels,
+  ],
+  execute: Engine.get.pipe(
+    Effect.flatMap(engine =>
+      Effect.forEach(DECISION_MODEL_IDS, modelId =>
+        isModelCached(engine, modelId).pipe(
+          Effect.map(isCached =>
+            isCached ? Option.some(modelId) : Option.none<string>(),
+          ),
+        ),
+      ),
+    ),
+    Effect.map(checked =>
+      Message.CompletedCheckDecisionModels({
+        downloaded: Array.getSomes(checked),
+      }),
+    ),
+    Effect.catchTag('ResourceNotAvailable', () =>
+      Effect.succeed(
+        Message.FailedCheckDecisionModels({ reason: ENGINE_NOT_RUNNING }),
+      ),
+    ),
+    Effect.catchDefect(defect =>
+      Effect.succeed(
+        Message.FailedCheckDecisionModels({ reason: String(defect) }),
+      ),
+    ),
+  ),
+})
+
+/** Replaces the settings. */
+export const SaveSettings = Command.define('SaveSettings', {
+  args: { settings: AppSettings },
+  messages: [Message.CompletedSaveSettings, Message.FailedSaveSettings],
+  execute: ({ settings }) =>
+    Database.get.pipe(
+      Effect.flatMap(database => database.settings.save(settings)),
+      Effect.as(Message.CompletedSaveSettings({ settings })),
+      recoverWith(reason => Message.FailedSaveSettings({ reason })),
     ),
 })
 
@@ -522,9 +629,66 @@ const loadClassifiers: UpdateStep = model => ({
   commands: [LoadClassifiers()],
 })
 
+/** The settings and the downloaded decision models are read for the list route, where the card shows them. */
+const loadSettingsWhenList: UpdateStep = model =>
+  Option.isNone(model.maybeTarget)
+    ? { model, commands: [LoadSettings(), CheckDecisionModels()] }
+    : { model }
+
 const setTarget =
   (maybeTarget: Option.Option<Target>): UpdateStep =>
   model => ({ model: modifyFields(model, { maybeTarget: () => maybeTarget }) })
+
+const isSavingSettings = (model: Model): boolean =>
+  SettingsSave.matchOrElse<boolean>(
+    model.settingsSave,
+    { Saving: () => true },
+    () => false,
+  )
+
+/** Whether the textarea holds something other than the saved description. */
+export const isDescriptionDirty = (model: Model): boolean =>
+  Option.exists(
+    model.maybeSettings,
+    settings => businessDescription(settings) !== model.descriptionDraft.trim(),
+  )
+
+const saveSettings = (model: Model, settings: AppSettings): UpdateReturn => ({
+  model: modifyFields(model, {
+    maybeSettings: () => Option.some(settings),
+    settingsSave: () => SettingsSave.Saving(),
+  }),
+  commands: [SaveSettings({ settings })],
+})
+
+const selectDecisionModel = (model: Model, modelId: string): UpdateReturn =>
+  Option.match(model.maybeSettings, {
+    onNone: () => ({ model }),
+    onSome: settings =>
+      isSavingSettings(model) || decisionModelId(settings) === modelId
+        ? { model }
+        : saveSettings(model, withDecisionModel(settings, modelId)),
+  })
+
+const saveDescription = (model: Model): UpdateReturn =>
+  Option.match(model.maybeSettings, {
+    onNone: () => ({ model }),
+    onSome: settings =>
+      isSavingSettings(model) || !isDescriptionDirty(model)
+        ? { model }
+        : saveSettings(
+            model,
+            withBusinessDescription(settings, model.descriptionDraft),
+          ),
+  })
+
+/** What was read becomes the settings shown; the textarea follows unless the person has typed into it. */
+const receiveSettings = (model: Model, settings: AppSettings): Model =>
+  modifyFields(model, {
+    maybeSettings: () => Option.some(settings),
+    descriptionDraft: draft =>
+      isDescriptionDirty(model) ? draft : businessDescription(settings),
+  })
 
 const listAddress = settingsClassifiersRouter()
 
@@ -733,6 +897,52 @@ export const update = (model: Model, message: Message) =>
         }),
       ),
     }),
+
+    CompletedLoadSettings: ({ settings }) => ({
+      model: receiveSettings(model, settings),
+    }),
+
+    FailedLoadSettings: ({ reason }) => ({
+      model:
+        reason === DATABASE_NOT_OPEN
+          ? model
+          : showNotice(
+              model,
+              Notice.Failed({
+                reason: `Could not read the settings. ${reason}`,
+              }),
+            ),
+    }),
+
+    CompletedCheckDecisionModels: ({ downloaded }) => ({
+      model: modifyFields(model, {
+        maybeDownloaded: () => Option.some(downloaded),
+      }),
+    }),
+
+    FailedCheckDecisionModels: () => ({ model }),
+
+    SelectedDecisionModel: ({ modelId }) => selectDecisionModel(model, modelId),
+
+    UpdatedDescriptionDraft: ({ value }) => ({
+      model: modifyFields(model, { descriptionDraft: () => value }),
+    }),
+
+    ClickedSaveDescription: () => saveDescription(model),
+
+    CompletedSaveSettings: ({ settings }) => ({
+      model: modifyFields(model, {
+        maybeSettings: () => Option.some(settings),
+        settingsSave: () => SettingsSave.Idle(),
+      }),
+    }),
+
+    FailedSaveSettings: ({ reason }) => ({
+      model: modifyFields(model, {
+        settingsSave: () => SettingsSave.Failed({ reason }),
+      }),
+      commands: [LoadSettings()],
+    }),
   })
 
 /**
@@ -750,12 +960,14 @@ export const enterRoute = (
     syncTests,
     syncHistory,
     loadClassifiers,
+    loadSettingsWhenList,
   ])
 
-/** Reads the list and the stale counts again. The root calls it when the database becomes ready while the section is shown. */
+/** Reads the list and the stale counts again, and the settings on the list route. The root calls it when the database or the engine becomes ready while the section is shown. */
 export const refresh = (
   model: Model,
-): Update.Return<Model, Message, Requirements> => loadClassifiers(model)
+): Update.Return<Model, Message, Requirements> =>
+  Update.combine(model, [loadClassifiers, loadSettingsWhenList])
 
 // SUBSCRIPTION
 
@@ -837,18 +1049,18 @@ const statusLine = (
         [h.Class(STATUS_LINE_CLASS_NAME)],
         [
           Icon.scale('size-3.5 shrink-0'),
-          reason === MODEL_NOT_DOWNLOADED
-            ? h.span([], ['Off · kev 0.6B is not downloaded'])
-            : h.span([], [`Off · ${reason}`]),
-          reason === MODEL_NOT_DOWNLOADED
-            ? h.a(
+          h.span([], [`Off · ${reason}`]),
+          Option.match(maybeMissingModel(reason), {
+            onNone: () => h.empty,
+            onSome: name =>
+              h.a(
                 [
                   h.Href(settingsModelsRouter({ kind: 'decision' })),
                   h.Class(TEXT_LINK_CLASS_NAME),
                 ],
-                ['Download kev 0.6B'],
-              )
-            : h.empty,
+                [`Download ${name}`],
+              ),
+          }),
         ],
       ),
     Idle: () =>
@@ -931,6 +1143,199 @@ const notice = (model: Model, h: HtmlBuilder<Message>): Html =>
           ),
       }),
   })
+
+// THE SETTINGS CARD
+
+const MODEL_SELECT_ID = 'classification-model'
+
+const DESCRIPTION_TEXTAREA_ID = 'business-description'
+
+const NOT_DOWNLOADED = ' (not downloaded)'
+
+const isEngineReady = (engine: EngineState): boolean =>
+  EngineState.matchOrElse<boolean>(engine, { Ready: () => true }, () => false)
+
+/** The downloaded models of the pipeline in the catalogue's order, and the chosen one even when it is not. */
+const modelChoices = (
+  chosen: string,
+  downloaded: ReadonlyArray<string>,
+): ReadonlyArray<Readonly<{ modelId: string; isDownloaded: boolean }>> =>
+  pipe(
+    DECISION_MODEL_IDS,
+    Array.filter(
+      modelId => modelId === chosen || Array.contains(downloaded, modelId),
+    ),
+    Array.map(modelId => ({
+      modelId,
+      isDownloaded: Array.contains(downloaded, modelId),
+    })),
+  )
+
+const modelsLink = (text: string, h: HtmlBuilder<Message>): Html =>
+  h.a(
+    [
+      h.Href(settingsModelsRouter({ kind: 'decision' })),
+      h.Class(TEXT_LINK_CLASS_NAME),
+    ],
+    [text],
+  )
+
+const modelDescription = (
+  model: Model,
+  inputs: ViewInputs,
+  h: HtmlBuilder<Message>,
+): ReadonlyArray<Html | string> =>
+  Option.match(model.maybeDownloaded, {
+    onNone: () => [
+      isEngineReady(inputs.engine)
+        ? 'Checking which models are downloaded…'
+        : 'Waiting for the engine to say which models are downloaded.',
+    ],
+    onSome: downloaded =>
+      Array.isReadonlyArrayEmpty(downloaded)
+        ? ['Download one on the ', modelsLink('Models page', h), '.']
+        : [
+            'kev 0.6B scores in well under a second; kev 4B is more accurate and needs a capable GPU.',
+          ],
+  })
+
+const modelSelect = (
+  model: Model,
+  settings: AppSettings,
+  inputs: ViewInputs,
+  h: HtmlBuilder<Message>,
+): Html => {
+  const chosen = decisionModelId(settings)
+
+  return Select.view(
+    {
+      id: MODEL_SELECT_ID,
+      value: chosen,
+      onChange: modelId => Message.SelectedDecisionModel({ modelId }),
+      isDisabled:
+        isSavingSettings(model) || Option.isNone(model.maybeDownloaded),
+      label: ['Decision model'],
+      description: modelDescription(model, inputs, h),
+      children: Array.map(
+        modelChoices(
+          chosen,
+          Option.getOrElse(model.maybeDownloaded, () => []),
+        ),
+        ({ modelId, isDownloaded }) =>
+          Select.option(
+            {
+              value: modelId,
+              children: [
+                `${modelName(modelId)}${isDownloaded ? '' : NOT_DOWNLOADED}`,
+              ],
+            },
+            h,
+          ),
+      ),
+    },
+    h,
+  )
+}
+
+const descriptionTextarea = (model: Model, h: HtmlBuilder<Message>): Html =>
+  Textarea.view(
+    {
+      id: DESCRIPTION_TEXTAREA_ID,
+      value: model.descriptionDraft,
+      onInput: value => Message.UpdatedDescriptionDraft({ value }),
+      rows: 3,
+      placeholder: 'A dental clinic in Buenos Aires; patients write in Spanish',
+      label: ['Your business'],
+      description: [
+        'Generate with AI writes example messages for this business, in your customers’ language.',
+      ],
+    },
+    h,
+  )
+
+const saveDescriptionButton = (model: Model, h: HtmlBuilder<Message>): Html => {
+  const saving = isSavingSettings(model)
+  const isDisabled = saving || !isDescriptionDirty(model)
+
+  return Button.view(
+    {
+      isDisabled,
+      ...(isDisabled ? {} : { onClick: Message.ClickedSaveDescription() }),
+      children: saving
+        ? [Spinner.view({ size: 'sm', label: 'Saving' }, h), 'Save']
+        : ['Save'],
+    },
+    h,
+  )
+}
+
+const settingsFailure = (model: Model, h: HtmlBuilder<Message>): Html =>
+  SettingsSave.matchOrElse<Html>(
+    model.settingsSave,
+    {
+      Failed: ({ reason }) =>
+        Alert.view(
+          {
+            variant: 'destructive',
+            icon: Icon.triangleAlert(''),
+            title: ['The settings could not be saved'],
+            description: [reason],
+          },
+          h,
+        ),
+    },
+    () => h.empty,
+  )
+
+const settingsCard = (
+  model: Model,
+  inputs: ViewInputs,
+  h: HtmlBuilder<Message>,
+): Html =>
+  Option.match(model.maybeSettings, {
+    onNone: () => h.empty,
+    onSome: settings =>
+      Card.view(
+        {
+          children: [
+            Card.header(
+              {
+                children: [
+                  Card.title({ children: ['Classification settings'] }, h),
+                  Card.description(
+                    {
+                      children: [
+                        'The model that scores your messages, and what the examples generator should know about you.',
+                      ],
+                    },
+                    h,
+                  ),
+                ],
+              },
+              h,
+            ),
+            Card.content(
+              {
+                className: 'flex flex-col gap-4',
+                children: [
+                  modelSelect(model, settings, inputs, h),
+                  descriptionTextarea(model, h),
+                  h.div(
+                    [h.Class('flex flex-wrap items-center gap-2')],
+                    [saveDescriptionButton(model, h)],
+                  ),
+                  settingsFailure(model, h),
+                ],
+              },
+              h,
+            ),
+          ],
+        },
+        h,
+      ),
+  })
+
+// THE LIST
 
 const staleLine = (count: number): string =>
   `${count} ${count === 1 ? 'message' : 'messages'} scored with the previous version`
@@ -1182,6 +1587,7 @@ const listPage = (
     [
       listHeader(model, h),
       statusLine(inputs.classification, h),
+      settingsCard(model, inputs, h),
       notice(model, h),
       listContent(model, h),
     ],

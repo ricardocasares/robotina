@@ -51,6 +51,7 @@ import {
   completeHistory,
 } from '../../../domain/thread'
 import { Answer, type Verdict } from '../../../domain/verdict'
+import { SettingsStore } from '../../../settings/store'
 import { ChatStore } from '../../../whatsapp/chatStore'
 import { Database } from '../../../whatsapp/database'
 import { type Download, MediaCache } from '../../../whatsapp/mediaCache'
@@ -1015,6 +1016,7 @@ describe('Commands', () => {
         MessageStore.layerMemory,
         ChatStore.layerMemory,
         ClassificationStore.layerMemory,
+        SettingsStore.layerMemory,
       ),
     )
 
@@ -1023,6 +1025,7 @@ describe('Commands', () => {
       messages: Context.get(context, MessageStore),
       chats: Context.get(context, ChatStore),
       classification: Context.get(context, ClassificationStore),
+      settings: Context.get(context, SettingsStore),
       link: Link.Unlinked(),
     }
   })
@@ -2054,6 +2057,7 @@ describe('DownloadMedia', () => {
         MessageStore.layerMemory,
         ChatStore.layerMemory,
         ClassificationStore.layerMemory,
+        SettingsStore.layerMemory,
       ),
     )
 
@@ -2062,6 +2066,7 @@ describe('DownloadMedia', () => {
       messages: Context.get(context, MessageStore),
       chats: Context.get(context, ChatStore),
       classification: Context.get(context, ClassificationStore),
+      settings: Context.get(context, SettingsStore),
       link: Link.Unlinked(),
     }
   })
@@ -2821,6 +2826,7 @@ describe('using a message as a test example', () => {
           MessageStore.layerMemory,
           ChatStore.layerMemory,
           ClassificationStore.layerMemory,
+          SettingsStore.layerMemory,
         ),
       )
 
@@ -2829,6 +2835,7 @@ describe('using a message as a test example', () => {
         messages: Context.get(context, MessageStore),
         chats: Context.get(context, ChatStore),
         classification: Context.get(context, ClassificationStore),
+        settings: Context.get(context, SettingsStore),
         link: Link.Unlinked(),
       }
     })

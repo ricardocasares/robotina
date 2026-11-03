@@ -35,12 +35,13 @@ import {
   ClassificationStore,
   ClassificationStoreError,
 } from '../../../classification/store'
-import { DECISION_MODEL_ID } from '../../../classification/worker'
+import { DEFAULT_DECISION_MODEL_ID } from '../../../domain/appSettings'
 import type { Input as ClassificationInput } from '../../../domain/classificationInput'
 import { type Classifier, Kind, MAX_LEVELS } from '../../../domain/classifier'
 import * as ClassifierDraft from '../../../domain/classifierDraft'
 import { Link } from '../../../domain/session'
 import { Answer } from '../../../domain/verdict'
+import { SettingsStore } from '../../../settings/store'
 import { ChatStore } from '../../../whatsapp/chatStore'
 import { Database, type DatabaseService } from '../../../whatsapp/database'
 import {
@@ -758,7 +759,7 @@ describe('trying', () => {
   })
 
   test.each([
-    [TryFailure.ModelNotDownloaded()],
+    [TryFailure.ModelNotDownloaded({ modelId: DEFAULT_DECISION_MODEL_ID })],
     [TryFailure.EngineUnavailable()],
     [TryFailure.Other({ reason: 'out of memory' })],
   ])('a failed try keeps the failure: %j', failure => {
@@ -795,6 +796,7 @@ const makeDatabase = Effect.gen(function* () {
       MessageStore.layerMemory,
       ChatStore.layerMemory,
       ClassificationStore.layerMemory,
+      SettingsStore.layerMemory,
     ),
   )
 
@@ -803,6 +805,7 @@ const makeDatabase = Effect.gen(function* () {
     messages: Context.get(context, MessageStore),
     chats: Context.get(context, ChatStore),
     classification: Context.get(context, ClassificationStore),
+    settings: Context.get(context, SettingsStore),
     link: Link.Unlinked(),
   }
 })
@@ -983,8 +986,8 @@ describe('TryClassifier', () => {
   const MODEL_FILE = 'onnx/model_q4f16.onnx'
 
   const kevFile: CachedFile = {
-    modelId: DECISION_MODEL_ID,
-    url: `https://huggingface.co/${DECISION_MODEL_ID}/resolve/main/${MODEL_FILE}`,
+    modelId: DEFAULT_DECISION_MODEL_ID,
+    url: `https://huggingface.co/${DEFAULT_DECISION_MODEL_ID}/resolve/main/${MODEL_FILE}`,
     file: MODEL_FILE,
     size: 1_000,
   }
@@ -1024,12 +1027,24 @@ describe('TryClassifier', () => {
     )
 
   const runTry = (current: Model, maybeEngine: Option.Option<Engine>) =>
-    TryClassifier({ draft: current.draft, sample: current.sample }).effect.pipe(
-      Effect.provideService(Engine._tag, Ref.makeUnsafe(maybeEngine)),
+    makeDatabase.pipe(
+      Effect.flatMap(database =>
+        withDatabase(
+          TryClassifier({
+            draft: current.draft,
+            sample: current.sample,
+          }).effect.pipe(
+            Effect.provideService(Engine._tag, Ref.makeUnsafe(maybeEngine)),
+          ),
+          database,
+        ),
+      ),
     )
 
   test('says the engine is not running when there is none', async () => {
-    const result = await Effect.runPromise(runTry(yesNoDraft(), Option.none()))
+    const result = await Effect.runPromise(
+      runTry(yesNoDraft(), Option.none()).pipe(Effect.scoped),
+    )
 
     expect(result).toEqual(
       Message.FailedTryClassifier({
@@ -1049,7 +1064,9 @@ describe('TryClassifier', () => {
 
     expect(result).toEqual(
       Message.FailedTryClassifier({
-        failure: TryFailure.ModelNotDownloaded(),
+        failure: TryFailure.ModelNotDownloaded({
+          modelId: DEFAULT_DECISION_MODEL_ID,
+        }),
       }),
     )
   })

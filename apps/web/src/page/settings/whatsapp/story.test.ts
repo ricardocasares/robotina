@@ -24,6 +24,7 @@ import { ClassificationStore } from '../../../classification/store'
 import type { AccountDetails } from '../../../domain/account'
 import { fromInput } from '../../../domain/phoneNumber'
 import { Link } from '../../../domain/session'
+import { SettingsStore } from '../../../settings/store'
 import { ChatStore } from '../../../whatsapp/chatStore'
 import { Database } from '../../../whatsapp/database'
 import {
@@ -450,6 +451,7 @@ describe('LoadDetails', () => {
         MessageStore.layerMemory,
         ChatStore.layerMemory,
         ClassificationStore.layerMemory,
+        SettingsStore.layerMemory,
       ),
     )
 
@@ -458,6 +460,7 @@ describe('LoadDetails', () => {
       messages: Context.get(context, MessageStore),
       chats: Context.get(context, ChatStore),
       classification: Context.get(context, ClassificationStore),
+      settings: Context.get(context, SettingsStore),
       link: Link.Unlinked(),
     }
   })
