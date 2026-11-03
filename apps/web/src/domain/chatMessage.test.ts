@@ -8,6 +8,7 @@ import {
   ChatMessage,
   type DeliveryStatus,
   MessageContent,
+  downloadsOnRequest,
   fromStored,
   idOf,
   isBubble,
@@ -301,24 +302,48 @@ describe('fromStored: media', () => {
     )
   })
 
-  test('a video with a caption is not a GIF', () => {
+  test('a video with a caption is not a GIF, and keeps its size and length', () => {
     expectContent(
-      storedWith({ videoMessage: { caption: 'clip', seconds: 12 } }),
-      MessageContent.Video({ maybeCaption: Option.some('clip'), isGif: false }),
+      storedWith({
+        videoMessage: {
+          caption: 'clip',
+          seconds: 12,
+          width: 720,
+          height: 1280,
+        },
+      }),
+      MessageContent.Video({
+        maybeCaption: Option.some('clip'),
+        isGif: false,
+        maybeSize: Option.some({ width: 720, height: 1280 }),
+        maybeSeconds: Option.some(12),
+      }),
     )
   })
 
   test('a video played back as a GIF', () => {
     expectContent(
       storedWith({ videoMessage: { gifPlayback: true } }),
-      MessageContent.Video({ maybeCaption: Option.none(), isGif: true }),
+      MessageContent.Video({
+        maybeCaption: Option.none(),
+        isGif: true,
+        maybeSize: Option.none(),
+        maybeSeconds: Option.none(),
+      }),
     )
   })
 
   test('a video note is a Video without a caption', () => {
     expectContent(
-      storedWith({ ptvMessage: { caption: 'ignored', seconds: 8 } }),
-      MessageContent.Video({ maybeCaption: Option.none(), isGif: false }),
+      storedWith({
+        ptvMessage: { caption: 'ignored', seconds: 8, width: 480, height: 480 },
+      }),
+      MessageContent.Video({
+        maybeCaption: Option.none(),
+        isGif: false,
+        maybeSize: Option.some({ width: 480, height: 480 }),
+        maybeSeconds: Option.some(8),
+      }),
     )
   })
 
@@ -732,7 +757,12 @@ const everyContent: ReadonlyArray<MessageContent> = [
     maybeCaption: Option.none(),
     maybeSize: Option.none(),
   }),
-  MessageContent.Video({ maybeCaption: Option.none(), isGif: false }),
+  MessageContent.Video({
+    maybeCaption: Option.none(),
+    isGif: false,
+    maybeSize: Option.none(),
+    maybeSeconds: Option.none(),
+  }),
   MessageContent.Audio({
     isVoiceNote: false,
     maybeSeconds: Option.none(),
@@ -806,33 +836,22 @@ describe('previewText', () => {
     ).toBe('Photo')
   })
 
+  const video = (maybeCaption: Option.Option<string>, isGif: boolean) =>
+    MessageContent.Video({
+      maybeCaption,
+      isGif,
+      maybeSize: Option.none(),
+      maybeSeconds: Option.none(),
+    })
+
   test('a video, with and without a caption', () => {
-    expect(
-      previewText(
-        MessageContent.Video({ maybeCaption: Option.none(), isGif: false }),
-      ),
-    ).toBe('Video')
-    expect(
-      previewText(
-        MessageContent.Video({
-          maybeCaption: Option.some('clip'),
-          isGif: false,
-        }),
-      ),
-    ).toBe('Video · clip')
+    expect(previewText(video(Option.none(), false))).toBe('Video')
+    expect(previewText(video(Option.some('clip'), false))).toBe('Video · clip')
   })
 
   test('a GIF, with and without a caption', () => {
-    expect(
-      previewText(
-        MessageContent.Video({ maybeCaption: Option.none(), isGif: true }),
-      ),
-    ).toBe('GIF')
-    expect(
-      previewText(
-        MessageContent.Video({ maybeCaption: Option.some('lol'), isGif: true }),
-      ),
-    ).toBe('GIF · lol')
+    expect(previewText(video(Option.none(), true))).toBe('GIF')
+    expect(previewText(video(Option.some('lol'), true))).toBe('GIF · lol')
   })
 
   test('a voice note and an audio file', () => {
@@ -937,25 +956,53 @@ describe('idOf', () => {
   })
 })
 
-describe('showsMedia', () => {
-  test('photos, stickers and audio are downloaded to be shown; nothing else is', () => {
-    expect(
-      [
-        MessageContent.Image({
-          maybeCaption: Option.none(),
-          maybeSize: Option.none(),
-        }),
-        MessageContent.Sticker(),
-        MessageContent.Audio({
-          isVoiceNote: true,
-          maybeSeconds: Option.none(),
-          waveform: [],
-        }),
-        MessageContent.Video({ maybeCaption: Option.none(), isGif: false }),
-        MessageContent.Document({ maybeFileName: Option.none() }),
-        MessageContent.Text({ text: 'hi' }),
-      ].map(showsMedia),
-    ).toEqual([true, true, true, false, false, false])
+describe('showsMedia and downloadsOnRequest', () => {
+  const video = (isGif: boolean) =>
+    MessageContent.Video({
+      maybeCaption: Option.none(),
+      isGif,
+      maybeSize: Option.none(),
+      maybeSeconds: Option.none(),
+    })
+  const contents = [
+    MessageContent.Image({
+      maybeCaption: Option.none(),
+      maybeSize: Option.none(),
+    }),
+    MessageContent.Sticker(),
+    MessageContent.Audio({
+      isVoiceNote: true,
+      maybeSeconds: Option.none(),
+      waveform: [],
+    }),
+    video(true),
+    video(false),
+    MessageContent.Document({ maybeFileName: Option.none() }),
+    MessageContent.Text({ text: 'hi' }),
+  ]
+
+  test('photos, stickers, audio, GIFs and videos are downloaded to be shown; nothing else is', () => {
+    expect(contents.map(showsMedia)).toEqual([
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+    ])
+  })
+
+  test('only a video waits for the reader to ask for it', () => {
+    expect(contents.map(downloadsOnRequest)).toEqual([
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+    ])
   })
 })
 
@@ -989,6 +1036,25 @@ describe('stored content written before the media fields', () => {
         isVoiceNote: true,
         maybeSeconds: Option.some(4),
         waveform: [],
+      }),
+    )
+  })
+
+  test('a video reads without a size or a length', () => {
+    expect(
+      Schema.decodeSync(codec)(
+        JSON.stringify({
+          _tag: 'Video',
+          maybeCaption: { _tag: 'None' },
+          isGif: true,
+        }),
+      ),
+    ).toEqual(
+      MessageContent.Video({
+        maybeCaption: Option.none(),
+        isGif: true,
+        maybeSize: Option.none(),
+        maybeSeconds: Option.none(),
       }),
     )
   })

@@ -22,10 +22,12 @@ import * as Waveform from '../../../domain/waveform'
  * The rows of the message list: the mark of the conversation's beginning,
  * the day separators and the bubbles. A bubble is mine (right, in the
  * primary colour) or theirs (left, muted); in a group, theirs carry the
- * sender's name. A photo fills its bubble at the size the sender recorded,
- * a sticker stands on its own without one, and audio is a player over the
- * note's waveform. Other media is an icon and a line of text, a deleted or
- * unsupported message is dimmed, and a system message is a centred note.
+ * sender's name. A photo, a video or a GIF fills its bubble at the size the
+ * sender recorded (a GIF loops without sound, a video waits for the reader
+ * to download it and plays with the browser's controls), a sticker stands
+ * on its own without one, and audio is a player over the note's waveform.
+ * Documents are an icon and a line of text, a deleted or unsupported
+ * message is dimmed, and a system message is a centred note.
  */
 
 export const BEGINNING_ROW_HEIGHT_PX = 40
@@ -34,15 +36,15 @@ export const DAY_ROW_HEIGHT_PX = 36
 
 export const MESSAGE_ROW_HEIGHT_PX = 52
 
-const IMAGE_BOUNDS: MediaSize.Bounds = {
+const MEDIA_BOUNDS: MediaSize.Bounds = {
   maxWidth: 260,
   maxHeight: 320,
   minWidth: 120,
   minHeight: 96,
 }
 
-/** The box of a photo whose message did not say how big it is. */
-const UNKNOWN_IMAGE_SIZE: MediaSize.MediaSize = { width: 260, height: 195 }
+/** The box of a photo or a video whose message did not say how big it is. */
+const UNKNOWN_MEDIA_SIZE: MediaSize.MediaSize = { width: 260, height: 195 }
 
 const STICKER_SIZE_PX = 128
 
@@ -53,7 +55,7 @@ const MIN_BAR_HEIGHT_PERCENT = 12
 const SEEK_STEP_SECONDS = 0.1
 
 /** What a bubble adds around its media: padding, the footer line and the gaps. */
-const IMAGE_CHROME_HEIGHT_PX = 32
+const MEDIA_CHROME_HEIGHT_PX = 32
 
 const CAPTION_HEIGHT_PX = 22
 
@@ -66,6 +68,7 @@ export type RowInputs<Message> = Readonly<{
   isGroup: boolean
   media: Record.ReadonlyRecord<string, MediaState>
   playback: Playback.Playback
+  toDownloadMediaMessage: (messageId: string) => Message
   toRetryMediaMessage: (messageId: string) => Message
   toFailedShowMediaMessage: (messageId: string, url: string) => Message
   toPlayAudioMessage: (messageId: string) => Message
@@ -254,6 +257,35 @@ const retryButton = <Message>(
     h,
   )
 
+const BUTTON_VARIANT: Record.ReadonlyRecord<Side, Button.Variant> = {
+  Mine: 'secondary',
+  Theirs: 'default',
+}
+
+/** A round button in the middle of the media's box that downloads it. */
+const downloadPrompt = <Message>(
+  message: ChatMessage,
+  label: string,
+  inputs: RowInputs<Message>,
+  h: HtmlBuilder<Message>,
+): Html =>
+  h.div(
+    [h.Class('flex size-full items-center justify-center')],
+    [
+      Button.view(
+        {
+          variant: BUTTON_VARIANT[sideOf(message)],
+          size: 'icon-lg',
+          onClick: inputs.toDownloadMediaMessage(idOf(message.key)),
+          className: 'rounded-full',
+          attributes: [h.AriaLabel(`Download the ${label}`)],
+          children: [Icon.download('size-4')],
+        },
+        h,
+      ),
+    ],
+  )
+
 const FRAME_CLASS_NAME: Record.ReadonlyRecord<Side, string> = {
   Mine: 'bg-primary-foreground/10',
   Theirs: 'bg-foreground/5',
@@ -279,6 +311,7 @@ const mediaPlaceholder = <Message>(
         ],
       ),
     Ready: () => h.empty,
+    NotDownloaded: () => downloadPrompt(message, label, inputs, h),
     AwaitingConnection: () =>
       h.div(
         [
@@ -303,13 +336,38 @@ const mediaPlaceholder = <Message>(
       ),
   })
 
-const imageBoxOf = (
+const mediaBoxOf = (
   maybeSize: Option.Option<MediaSize.MediaSize>,
 ): MediaSize.MediaSize =>
   MediaSize.fit(
-    Option.getOrElse(maybeSize, () => UNKNOWN_IMAGE_SIZE),
-    IMAGE_BOUNDS,
+    Option.getOrElse(maybeSize, () => UNKNOWN_MEDIA_SIZE),
+    MEDIA_BOUNDS,
   )
+
+/** The box a photo, a video or a GIF is drawn in, of the size its message records, so the row does not grow when the media arrives. */
+const mediaFrame = <Message>(
+  message: ChatMessage,
+  maybeSize: Option.Option<MediaSize.MediaSize>,
+  state: MediaState,
+  children: ReadonlyArray<Html>,
+  h: HtmlBuilder<Message>,
+): Html => {
+  const box = mediaBoxOf(maybeSize)
+
+  return h.div(
+    [
+      h.Class(
+        `relative max-w-full overflow-hidden rounded-xl ${FRAME_CLASS_NAME[sideOf(message)]}`,
+      ),
+      h.Style({
+        width: `${box.width}px`,
+        'aspect-ratio': `${box.width} / ${box.height}`,
+      }),
+      h.AriaBusy(isLoading(state)),
+    ],
+    children,
+  )
+}
 
 const shownImage = <Message>(
   message: ChatMessage,
@@ -344,21 +402,13 @@ const imageView = <Message>(
   inputs: RowInputs<Message>,
   h: HtmlBuilder<Message>,
 ): Html => {
-  const box = imageBoxOf(maybeSize)
   const state = mediaStateOf(message, inputs)
   const alt = Option.getOrElse(maybeCaption, () => 'Photo')
 
-  return h.div(
-    [
-      h.Class(
-        `relative max-w-full overflow-hidden rounded-xl ${FRAME_CLASS_NAME[sideOf(message)]}`,
-      ),
-      h.Style({
-        width: `${box.width}px`,
-        'aspect-ratio': `${box.width} / ${box.height}`,
-      }),
-      h.AriaBusy(isLoading(state)),
-    ],
+  return mediaFrame(
+    message,
+    maybeSize,
+    state,
     [
       MediaState.matchOrElse<Html>(
         state,
@@ -374,6 +424,116 @@ const imageView = <Message>(
           ),
       ),
     ],
+    h,
+  )
+}
+
+// VIDEO
+
+const videoKindLabel = (isGif: boolean): string => (isGif ? 'GIF' : 'video')
+
+/** A GIF loops without sound as soon as it shows, the way the sender saw it; a video waits for the browser's controls. */
+const shownVideo = <Message>(
+  message: ChatMessage,
+  url: string,
+  isGif: boolean,
+  label: string,
+  inputs: RowInputs<Message>,
+  h: HtmlBuilder<Message>,
+): Html => {
+  const onError = h.OnError(
+    inputs.toFailedShowMediaMessage(idOf(message.key), url),
+  )
+
+  return isGif
+    ? h.video([
+        h.Src(url),
+        h.Autoplay(true),
+        h.Loop(true),
+        h.Muted(true),
+        h.Playsinline(true),
+        h.AriaLabel(label),
+        h.Class('size-full object-cover'),
+        onError,
+      ])
+    : h.video([
+        h.Src(url),
+        h.Controls(true),
+        h.Preload('metadata'),
+        h.Playsinline(true),
+        h.AriaLabel(label),
+        h.Class('size-full object-contain'),
+        onError,
+      ])
+}
+
+/** On the box until the media shows: "GIF", or the video's length. */
+const videoBadge = <Message>(
+  isGif: boolean,
+  maybeSeconds: Option.Option<number>,
+  h: HtmlBuilder<Message>,
+): Html =>
+  h.span(
+    [
+      h.Class(
+        'pointer-events-none absolute bottom-1.5 left-1.5 flex items-center gap-1 rounded-full bg-background/80 px-1.5 text-[0.625rem] font-medium text-foreground tabular-nums',
+      ),
+    ],
+    isGif
+      ? ['GIF']
+      : [
+          Icon.video('size-3'),
+          Option.match(maybeSeconds, {
+            onNone: () => h.span([h.Class('sr-only')], ['Video']),
+            onSome: seconds => h.span([], [Playback.formatSeconds(seconds)]),
+          }),
+        ],
+  )
+
+/** Whether the box still waits for the media: the badge says what is coming. */
+const showsVideoBadge = (state: MediaState): boolean =>
+  MediaState.matchOrElse<boolean>(
+    state,
+    { Loading: () => true, NotDownloaded: () => true },
+    () => false,
+  )
+
+const videoView = <Message>(
+  message: ChatMessage,
+  maybeCaption: Option.Option<string>,
+  isGif: boolean,
+  maybeSize: Option.Option<MediaSize.MediaSize>,
+  maybeSeconds: Option.Option<number>,
+  inputs: RowInputs<Message>,
+  h: HtmlBuilder<Message>,
+): Html => {
+  const state = mediaStateOf(message, inputs)
+  const kind = videoKindLabel(isGif)
+  const label = Option.getOrElse(maybeCaption, () => (isGif ? 'GIF' : 'Video'))
+
+  return mediaFrame(
+    message,
+    maybeSize,
+    state,
+    [
+      MediaState.matchOrElse<Html>(
+        state,
+        {
+          Ready: ({ url }) => shownVideo(message, url, isGif, label, inputs, h),
+        },
+        () =>
+          mediaPlaceholder(
+            message,
+            state,
+            Icon.video('size-6'),
+            kind,
+            inputs,
+            h,
+          ),
+      ),
+      showsVideoBadge(state) ? videoBadge(isGif, maybeSeconds, h) : h.empty,
+    ],
+    h,
   )
 }
 
@@ -505,11 +665,6 @@ const playedFractionOf = ({
     },
   )
 
-const BUTTON_VARIANT: Record.ReadonlyRecord<Side, Button.Variant> = {
-  Mine: 'secondary',
-  Theirs: 'default',
-}
-
 const audioKindLabel = (isVoiceNote: boolean): string =>
   isVoiceNote ? 'voice message' : 'audio'
 
@@ -535,6 +690,18 @@ const playButton = <Message>(
           isDisabled: true,
           className,
           children: [Spinner.view({ label: `Loading the ${kind}` }, h)],
+        },
+        h,
+      ),
+    NotDownloaded: () =>
+      Button.view(
+        {
+          variant,
+          size: 'icon-lg',
+          onClick: inputs.toDownloadMediaMessage(messageId),
+          className,
+          attributes: [h.AriaLabel(`Download the ${kind}`)],
+          children: [Icon.download('size-4')],
         },
         h,
       ),
@@ -708,6 +875,7 @@ const durationLabel = (track: Track): string =>
 const audioStatus = (track: Track, state: MediaState): string =>
   MediaState.match<string>(state, {
     Loading: () => durationLabel(track),
+    NotDownloaded: () => durationLabel(track),
     Ready: () =>
       track.isActive
         ? Playback.formatSeconds(track.positionSeconds)
@@ -824,10 +992,11 @@ const textBubble = <Message>(
     h,
   )
 
-const imageBubble = <Message>(
+/** A photo, a video or a GIF fills its bubble, with the caption under it. */
+const mediaBubble = <Message>(
   message: ChatMessage,
+  media: Html,
   maybeCaption: Option.Option<string>,
-  maybeSize: Option.Option<MediaSize.MediaSize>,
   inputs: RowInputs<Message>,
   h: HtmlBuilder<Message>,
 ): Html =>
@@ -836,7 +1005,7 @@ const imageBubble = <Message>(
     'p-1',
     [
       h.div([h.Class('px-1.5')], [authorLine(message, inputs, h)]),
-      imageView(message, maybeCaption, maybeSize, inputs, h),
+      media,
       captionLine(maybeCaption, h),
       h.div([h.Class('px-1.5')], [footerLine(message, 'Bubble', h)]),
     ],
@@ -916,7 +1085,29 @@ const messageView = <Message>(
     {
       System: () => systemNote(message, h),
       Image: ({ maybeCaption, maybeSize }) =>
-        imageBubble(message, maybeCaption, maybeSize, inputs, h),
+        mediaBubble(
+          message,
+          imageView(message, maybeCaption, maybeSize, inputs, h),
+          maybeCaption,
+          inputs,
+          h,
+        ),
+      Video: ({ maybeCaption, isGif, maybeSize, maybeSeconds }) =>
+        mediaBubble(
+          message,
+          videoView(
+            message,
+            maybeCaption,
+            isGif,
+            maybeSize,
+            maybeSeconds,
+            inputs,
+            h,
+          ),
+          maybeCaption,
+          inputs,
+          h,
+        ),
       Sticker: () => stickerRow(message, inputs, h),
       Audio: ({ isVoiceNote, maybeSeconds, waveform }) =>
         audioBubble(message, isVoiceNote, maybeSeconds, waveform, inputs, h),
@@ -936,14 +1127,22 @@ export const view = <Message>(
     Message: ({ message }) => [messageView(message, inputs, h)],
   })
 
+const mediaHeightPx = (
+  maybeCaption: Option.Option<string>,
+  maybeSize: Option.Option<MediaSize.MediaSize>,
+): number =>
+  mediaBoxOf(maybeSize).height +
+  MEDIA_CHROME_HEIGHT_PX +
+  (Option.isSome(maybeCaption) ? CAPTION_HEIGHT_PX : 0)
+
 const messageHeightPx = (message: ChatMessage): number =>
   MessageContent.matchOrElse<number>(
     message.content,
     {
       Image: ({ maybeCaption, maybeSize }) =>
-        imageBoxOf(maybeSize).height +
-        IMAGE_CHROME_HEIGHT_PX +
-        (Option.isSome(maybeCaption) ? CAPTION_HEIGHT_PX : 0),
+        mediaHeightPx(maybeCaption, maybeSize),
+      Video: ({ maybeCaption, maybeSize }) =>
+        mediaHeightPx(maybeCaption, maybeSize),
       Sticker: () => STICKER_SIZE_PX + STICKER_CHROME_HEIGHT_PX,
       Audio: () => AUDIO_ROW_HEIGHT_PX,
     },

@@ -54,7 +54,15 @@ export const MessageContent = defineTaggedUnion({
       Option.none(),
     ),
   },
-  Video: { maybeCaption: Schema.Option(Schema.String), isGif: Schema.Boolean },
+  Video: {
+    maybeCaption: Schema.Option(Schema.String),
+    isGif: Schema.Boolean,
+    maybeSize: withStoredDefault(
+      Schema.Option(MediaSize.MediaSize),
+      Option.none(),
+    ),
+    maybeSeconds: withStoredDefault(Schema.Option(Schema.Int), Option.none()),
+  },
   Audio: {
     isVoiceNote: Schema.Boolean,
     maybeSeconds: Schema.Option(Schema.Int),
@@ -89,11 +97,24 @@ export const sameKey = (a: MessageKey, b: MessageKey): boolean =>
 export const idOf = (key: MessageKey): string =>
   `${key.fromMe ? 'me' : 'them'}-${key.id}`
 
-/** Whether the thread downloads the media of the content to show it: photos, stickers and audio. */
+/** Whether the thread downloads the media of the content to show it: photos, stickers, audio, videos and GIFs. */
 export const showsMedia = (content: MessageContent): boolean =>
   MessageContent.matchOrElse<boolean>(
     content,
-    { Image: () => true, Sticker: () => true, Audio: () => true },
+    {
+      Image: () => true,
+      Sticker: () => true,
+      Audio: () => true,
+      Video: () => true,
+    },
+    () => false,
+  )
+
+/** Whether the thread waits for the reader to ask before downloading the media: a video, which can be large. A GIF plays as it arrives. */
+export const downloadsOnRequest = (content: MessageContent): boolean =>
+  MessageContent.matchOrElse<boolean>(
+    content,
+    { Video: ({ isGif }) => !isGif },
     () => false,
   )
 
@@ -172,6 +193,8 @@ const videoContent: Extractor = message =>
       MessageContent.Video({
         maybeCaption: Option.fromNullishOr(video.caption),
         isGif: video.gifPlayback ?? false,
+        maybeSize: MediaSize.fromDimensions(video.width, video.height),
+        maybeSeconds: Option.fromNullishOr(video.seconds),
       }),
     ),
   )
@@ -179,8 +202,13 @@ const videoContent: Extractor = message =>
 const videoNoteContent: Extractor = message =>
   pipe(
     Option.fromNullishOr(message.ptvMessage),
-    Option.map(() =>
-      MessageContent.Video({ maybeCaption: Option.none(), isGif: false }),
+    Option.map(video =>
+      MessageContent.Video({
+        maybeCaption: Option.none(),
+        isGif: false,
+        maybeSize: MediaSize.fromDimensions(video.width, video.height),
+        maybeSeconds: Option.fromNullishOr(video.seconds),
+      }),
     ),
   )
 

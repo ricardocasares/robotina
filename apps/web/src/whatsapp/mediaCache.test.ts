@@ -72,6 +72,23 @@ describe('MediaCache', () => {
     expect(replaced).toMatch(/^blob:/)
   })
 
+  test('find answers with the URL of media it holds and nothing for media it does not, and never downloads', async () => {
+    const { before, held, after, count } = await withCache(
+      (cache, download, downloads) =>
+        Effect.gen(function* () {
+          const before = yield* cache.find(KEY)
+          const held = yield* cache.resolve(KEY, download)
+          const after = yield* cache.find(KEY)
+
+          return { before, held, after, count: yield* Ref.get(downloads) }
+        }),
+    )
+
+    expect(before).toEqual(Option.none())
+    expect(after).toEqual(Option.some(held))
+    expect(count).toBe(1)
+  })
+
   test('clear forgets every message’s media, so the next resolve downloads it again', async () => {
     const { before, after, count } = await withCache(
       (cache, download, downloads) =>

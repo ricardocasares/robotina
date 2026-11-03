@@ -47,10 +47,11 @@ import {
 } from '../../../domain/thread'
 import { ChatStore } from '../../../whatsapp/chatStore'
 import { Database } from '../../../whatsapp/database'
-import { MediaCache } from '../../../whatsapp/mediaCache'
+import { type Download, MediaCache } from '../../../whatsapp/mediaCache'
 import { Session } from '../../../whatsapp/session'
 import {
   DownloadMedia,
+  FindMedia,
   LoadMessages,
   Message,
   type Model,
@@ -1464,6 +1465,28 @@ describe('media', () => {
       content: () => MessageContent.Sticker(),
     })
 
+  const clip = (id: string, offsetSeconds: number, isGif: boolean) =>
+    messageIn(CHAT, id, offsetSeconds, {
+      content: MessageContent.Video({
+        maybeCaption: Option.none(),
+        isGif,
+        maybeSize: Option.some({ width: 1280, height: 720 }),
+        maybeSeconds: Option.some(9),
+      }),
+    })
+
+  const video = (id: string, offsetSeconds: number): ChatMessage =>
+    clip(id, offsetSeconds, false)
+
+  const gif = (id: string, offsetSeconds: number): ChatMessage =>
+    clip(id, offsetSeconds, true)
+
+  const find = (message: ChatMessage) =>
+    FindMedia({
+      messageId: `${message.key.fromMe ? 'me' : 'them'}-${message.key.id}`,
+      key: message.key,
+    })
+
   const download = (
     message: ChatMessage,
     maybeBrokenUrl = Option.none<string>(),
@@ -1560,6 +1583,102 @@ describe('media', () => {
       ),
       scrolledOnce,
     )
+  })
+
+  test('a page downloads its GIFs, and only looks for its videos among the media the browser holds', () => {
+    story(
+      update,
+      given(boot(CHAT).model),
+      message(completedLoad([video('v', 10), gif('g', 0)], Option.none())),
+      model(current => {
+        expect(current.media).toEqual({
+          'them-v': MediaState.Loading(),
+          'them-g': MediaState.Loading(),
+        })
+      }),
+      Command.expectHas(find(video('v', 10)), download(gif('g', 0))),
+      Command.resolveAll(
+        [
+          FindMedia,
+          Message.CompletedFindMedia({
+            messageId: 'them-v',
+            maybeUrl: Option.none(),
+          }),
+        ],
+        [
+          DownloadMedia,
+          Message.SucceededDownloadMedia({
+            messageId: 'them-g',
+            url: 'blob:g',
+          }),
+        ],
+      ),
+      model(current => {
+        expect(current.media).toEqual({
+          'them-v': MediaState.NotDownloaded(),
+          'them-g': MediaState.Ready({ url: 'blob:g' }),
+        })
+      }),
+      Command.resolve(
+        RequestHistory,
+        Message.CompletedRequestHistory({ chatJid: CHAT, before: -1 }),
+      ),
+      scrolledOnce,
+    )
+  })
+
+  test('a video the browser holds is ready at once', () => {
+    story(
+      update,
+      given(withMedia([video('v', 0)], { 'them-v': MediaState.Loading() })),
+      message(
+        Message.CompletedFindMedia({
+          messageId: 'them-v',
+          maybeUrl: Option.some('blob:v'),
+        }),
+      ),
+      model(current => {
+        expect(current.media).toEqual({
+          'them-v': MediaState.Ready({ url: 'blob:v' }),
+        })
+      }),
+    )
+  })
+
+  test('Download fetches a video not downloaded yet, and does nothing for media in any other state', () => {
+    story(
+      update,
+      given(
+        withMedia([video('v', 0)], { 'them-v': MediaState.NotDownloaded() }),
+      ),
+      message(Message.ClickedDownloadMedia({ messageId: 'them-v' })),
+      model(current => {
+        expect(current.media).toEqual({ 'them-v': MediaState.Loading() })
+      }),
+      Command.expectExact(download(video('v', 0))),
+      Command.resolve(
+        DownloadMedia,
+        Message.SucceededDownloadMedia({ messageId: 'them-v', url: 'blob:v' }),
+      ),
+      message(Message.ClickedDownloadMedia({ messageId: 'them-v' })),
+      Command.expectNone(),
+      model(current => {
+        expect(current.media).toEqual({
+          'them-v': MediaState.Ready({ url: 'blob:v' }),
+        })
+      }),
+    )
+  })
+
+  test('a video waiting to be asked for is not downloaded when the connection comes up', () => {
+    const informConnected_ = informConnected(
+      withMedia([video('v', 0)], { 'them-v': MediaState.NotDownloaded() }),
+    )
+
+    expect(informConnected_.model.media).toEqual({
+      'them-v': MediaState.NotDownloaded(),
+    })
+    expect(callsOf(informConnected_.commands)).toEqual([])
   })
 
   test('a live photo is downloaded as it arrives', () => {
@@ -2060,6 +2179,19 @@ describe('DownloadMedia', () => {
     )
   })
 
+  test('does not download a video the browser cannot play', async () => {
+    const clip = storedOf({
+      videoMessage: { mimetype: 'video/x-unplayable', mediaKey: MEDIA_KEY },
+    })
+
+    expect(await run([clip], Option.some(clientDownloading(unused)))).toEqual(
+      Message.FailedDownloadMedia({
+        messageId: 'them-P',
+        reason: 'Cannot be played in this browser',
+      }),
+    )
+  })
+
   test('says the phone no longer has media the CDN dropped and the phone could not upload again', async () => {
     const expired = clientDownloading(() =>
       Effect.fail(
@@ -2109,5 +2241,45 @@ describe('DownloadMedia', () => {
     )
 
     expect(result).toMatchObject({ _tag: 'SucceededDownloadMedia' })
+  })
+})
+
+describe('FindMedia', () => {
+  const key: MessageKey = { remoteJid: CHAT, fromMe: false, id: 'V' }
+
+  const VIDEO: Download = {
+    bytes: new Uint8Array([1, 2]),
+    mimetype: 'video/mp4',
+  }
+
+  const findIn = (cache: MediaCache['Service']) =>
+    FindMedia({ messageId: 'them-V', key }).effect.pipe(
+      Effect.provideService(MediaCache, cache),
+    )
+
+  test('answers with the URL of media the browser holds, and with nothing for media it does not, without downloading', async () => {
+    const { before, held, after } = await Effect.runPromise(
+      Effect.gen(function* () {
+        const cache = yield* MediaCache
+        const before = yield* findIn(cache)
+        const held = yield* cache.resolve(key, Effect.succeed(VIDEO))
+        const after = yield* findIn(cache)
+
+        return { before, held, after }
+      }).pipe(Effect.provide(MediaCache.layer)),
+    )
+
+    expect(before).toEqual(
+      Message.CompletedFindMedia({
+        messageId: 'them-V',
+        maybeUrl: Option.none(),
+      }),
+    )
+    expect(after).toEqual(
+      Message.CompletedFindMedia({
+        messageId: 'them-V',
+        maybeUrl: Option.some(held),
+      }),
+    )
   })
 })

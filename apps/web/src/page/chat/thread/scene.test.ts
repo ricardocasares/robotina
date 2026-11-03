@@ -449,7 +449,7 @@ describe('the messages', () => {
     )
   })
 
-  test('show video and documents as a line of text, and dim what is gone or unsupported', () => {
+  test('show documents as a line of text, and dim what is gone or unsupported', () => {
     scene(
       { update, view: sceneView() },
       given(
@@ -457,12 +457,6 @@ describe('the messages', () => {
           theirs('c', 4 * MINUTE, {
             content: MessageContent.Document({
               maybeFileName: Option.some('plan.pdf'),
-            }),
-          }),
-          theirs('e', 8 * MINUTE, {
-            content: MessageContent.Video({
-              maybeCaption: Option.none(),
-              isGif: true,
             }),
           }),
           theirs('f', 10 * MINUTE, { content: MessageContent.Deleted() }),
@@ -474,7 +468,6 @@ describe('the messages', () => {
       measured(),
       scrolledOnce,
       expect(text('Document · plan.pdf')).toExist(),
-      expect(text('GIF')).toExist(),
       expect(text('This message was deleted')).toHaveClass('italic'),
       expect(text('Unsupported message')).toHaveClass('italic'),
     )
@@ -791,6 +784,24 @@ describe('media', () => {
     }),
   })
 
+  const video = theirs('v', 3 * MINUTE, {
+    content: MessageContent.Video({
+      maybeCaption: Option.some('The match'),
+      isGif: false,
+      maybeSize: Option.some({ width: 1280, height: 720 }),
+      maybeSeconds: Option.some(42),
+    }),
+  })
+
+  const gif = theirs('g', 4 * MINUTE, {
+    content: MessageContent.Video({
+      maybeCaption: Option.none(),
+      isGif: true,
+      maybeSize: Option.some({ width: 480, height: 270 }),
+      maybeSeconds: Option.some(3),
+    }),
+  })
+
   const openWithMedia = (
     messages: ReadonlyArray<ChatMessage>,
     media: Readonly<Record<string, MediaState>>,
@@ -905,6 +916,56 @@ describe('media', () => {
       expect(text('0:00')).toExist(),
       click(role('button', { name: 'Pause the voice message' })),
       Command.resolve(PauseAudio, Message.CompletedPauseAudio()),
+    )
+  })
+
+  test('a video not downloaded yet shows its length, and Download brings it with the browser’s controls', () => {
+    scene(
+      { update, view: sceneView() },
+      given(openWithMedia([video], { 'them-v': MediaState.NotDownloaded() })),
+      measured(),
+      scrolledOnce,
+      expect(text('0:42')).toExist(),
+      expect(selector('div[aria-busy]')).toHaveStyle('width', '260px'),
+      expect(selector('video')).not.toExist(),
+      click(role('button', { name: 'Download the video' })),
+      expect(text('Loading video')).toExist(),
+      Command.resolve(
+        DownloadMedia,
+        Message.SucceededDownloadMedia({ messageId: 'them-v', url: 'blob:v' }),
+      ),
+      expect(selector('video[aria-label="The match"]')).toHaveAttr(
+        'src',
+        'blob:v',
+      ),
+      expect(selector('video')).toHaveHandler('error'),
+      expect(text('0:42')).not.toExist(),
+      expect(text('The match')).toExist(),
+    )
+  })
+
+  test('a GIF on its way is a placeholder marked GIF', () => {
+    scene(
+      { update, view: sceneView() },
+      given(openWithMedia([gif], { 'them-g': MediaState.Loading() })),
+      measured(),
+      scrolledOnce,
+      expect(text('Loading GIF')).toExist(),
+      expect(text('GIF')).toExist(),
+      expect(selector('video')).not.toExist(),
+    )
+  })
+
+  test('a downloaded GIF plays from its URL', () => {
+    scene(
+      { update, view: sceneView() },
+      given(
+        openWithMedia([gif], { 'them-g': MediaState.Ready({ url: 'blob:g' }) }),
+      ),
+      measured(),
+      scrolledOnce,
+      expect(selector('video[aria-label="GIF"]')).toHaveAttr('src', 'blob:g'),
+      expect(text('GIF')).not.toExist(),
     )
   })
 

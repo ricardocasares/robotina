@@ -520,7 +520,12 @@ export const MessageContent = defineTaggedUnion({
     maybeCaption: Schema.Option(Schema.String),
     maybeSize: Schema.Option(MediaSize), // width and height from the message; None in rows stored before the field
   },
-  Video: { maybeCaption: Schema.Option(Schema.String), isGif: Schema.Boolean },
+  Video: {
+    maybeCaption: Schema.Option(Schema.String),
+    isGif: Schema.Boolean,
+    maybeSize: Schema.Option(MediaSize), // as for Image; None in rows stored before the field
+    maybeSeconds: Schema.Option(Schema.Int), // the length; None in rows stored before the field
+  },
   Audio: {
     isVoiceNote: Schema.Boolean,
     maybeSeconds: Schema.Option(Schema.Int),
@@ -549,7 +554,8 @@ export const isBubble: (content: MessageContent) => boolean // Reaction, Alterna
 export const previewText: (content: MessageContent) => string // 'Photo', 'Photo · caption', 'Video', 'GIF', 'Voice message', 'Audio', 'Document · name', 'Sticker', 'This message was deleted', the text itself, …
 export const sameKey: (a: MessageKey, b: MessageKey) => boolean
 export const idOf: (key: MessageKey) => string // 'me-<id>' | 'them-<id>': the thread files rows and media under it
-export const showsMedia: (content: MessageContent) => boolean // Image, Sticker, Audio: the thread downloads their media to show it
+export const showsMedia: (content: MessageContent) => boolean // Image, Sticker, Audio, Video: the thread downloads their media to show it
+export const downloadsOnRequest: (content: MessageContent) => boolean // a Video that is not a GIF: the thread waits for the reader to ask before downloading it
 ```
 
 ```ts
@@ -665,10 +671,15 @@ export const levels: (
 export const MediaState = defineTaggedUnion({
   Loading: {},
   Ready: { url: Schema.String }, // an object URL from the MediaCache
+  NotDownloaded: {}, // a video not held here; downloaded when the reader asks
   AwaitingConnection: {}, // not held here and the session is down; downloaded once it connects
   Failed: { reason: Schema.String },
 })
-export const maybeUrl, isLoading, isFailed, isAwaitingConnection
+export const maybeUrl,
+  isLoading,
+  isFailed,
+  isNotDownloaded,
+  isAwaitingConnection
 ```
 
 ```ts
@@ -1185,8 +1196,10 @@ export const Message = defineMessageUnion({
   FailedSendText: { reason },
   SucceededDownloadMedia: { messageId, url },
   FailedDownloadMedia: { messageId, reason },
+  CompletedFindMedia: { messageId, maybeUrl }, // a video the browser holds, or None
+  ClickedDownloadMedia: { messageId },
   ClickedRetryMedia: { messageId },
-  FailedShowMedia: { messageId, url }, // an <img> or the <audio> could not load the URL
+  FailedShowMedia: { messageId, url }, // an <img>, a <video> or the <audio> could not load the URL
   ClickedPlayAudio: { messageId },
   ClickedPauseAudio: { messageId },
   UpdatedAudioPosition: { messageId, positionSeconds },
@@ -1257,20 +1270,25 @@ PAGE_SIZE })`) and `AskingPhone`, with `WaitForHistoryAnswer` (30 s)
   `Thread.rows` (`Day` rows centred, `Message` rows as bubbles: mine on the
   right in `bg-primary`, theirs on the left in `bg-muted`, the sender's
   `senderName` above a group message, the clock and the status ticks for
-  mine; photos, stickers and audio as below, video and documents as an icon
-  and `previewText`; `System` rows centred and muted), a top row that says
+  mine; photos, videos, GIFs, stickers and audio as below, documents as an
+  icon and `previewText`; `System` rows centred and muted), a top row that says
   "Loading…", "Asking your phone for older messages…" or the failure, and
   the composer.
 
 #### Media
 
-Photos, stickers and audio show their media; video and documents stay a
-line of text.
+Photos, videos, GIFs, stickers and audio show their media; documents stay
+a line of text.
 
 - **Downloading.** Every message that enters the thread (a page, a live
   message) and `showsMedia` gets `MediaState.Loading` and a
   `DownloadMedia { messageId, key, maybeBrokenUrl }`, newest first since the
-  list opens at the end. The Command asks the `MediaCache` (an app-lifetime
+  list opens at the end. A video (`downloadsOnRequest`), which can weigh
+  tens of megabytes, gets `FindMedia { messageId, key }` instead: the
+  `MediaCache` answers with a URL it holds or reads back from the Cache API,
+  and downloads nothing → `CompletedFindMedia { maybeUrl }`, `Ready` or
+  `NotDownloaded`. `ClickedDownloadMedia` on a `NotDownloaded` video is
+  `DownloadMedia`; `informConnected` leaves those videos alone. The Command asks the `MediaCache` (an app-lifetime
   `resources` Layer) for an object URL: one it holds, else the bytes from the
   Cache API (`robotina-media`, one entry per message, the mimetype as its
   `Content-Type`), else `Database.get` → `messages.get(key)` → the media's
@@ -1278,16 +1296,17 @@ line of text.
   phone to upload media the CDN dropped), stored and then held. At most three
   downloads run at once; the 200 most recently used URLs are held and the
   rest revoked. Before downloading it refuses what the browser cannot show:
-  a sticker that is not an image (an animated Lottie sticker) and audio
-  whose mimetype `canPlayType` rejects. → `SucceededDownloadMedia` (Ready)
+  a sticker that is not an image (an animated Lottie sticker), and audio or
+  video whose mimetype `canPlayType` rejects ('Cannot be played in this
+  browser'). → `SucceededDownloadMedia` (Ready)
   or `FailedDownloadMedia`: `Not connected` becomes `AwaitingConnection`,
   which `informConnected` downloads again; anything else is `Failed` with a
   short reason ('No longer on your phone', 'Your phone did not answer',
   'Could not download', 'Cannot be shown here', 'Not available') and a
   `Try again` button. A result for media that is no longer `Loading` changes
   nothing.
-- **A URL that does not load.** An `<img>` error, or the audio element's,
-  is `FailedShowMedia { messageId, url }`: the media downloads again with
+- **A URL that does not load.** An `<img>` or `<video>` error, or the audio
+  element's, is `FailedShowMedia { messageId, url }`: the media downloads again with
   that URL as `maybeBrokenUrl`. A URL the cache still holds means the bytes
   are broken: the cache drops them and the media fails with 'Cannot be shown
   here'. Any other URL (revoked to make room, or made by the page before a
@@ -1298,6 +1317,13 @@ line of text.
   the image covers the box and links to itself in a new tab. The caption
   sits under it. While loading, a `Skeleton` with the photo icon; waiting
   and failed states say so in the box.
+- **Videos and GIFs** fill their bubble in the same box as a photo, with the
+  caption under it. A GIF (`isGif`, an MP4 the sender's phone plays as a
+  GIF) is a `<video>` that plays on its own, looping and muted, and covers
+  the box. A video shows the browser's controls (`preload="metadata"`, so
+  its first frame), contained in the box. Until the media shows, a pill in
+  the corner says "GIF" or the video's length, and a `NotDownloaded` video
+  has a round Download button in the middle of the box.
 - **Stickers** stand on the page without a bubble, 128 px square, with the
   clock and ticks on a small pill under them.
 - **Audio** is a player in the bubble: a round play/pause button (a spinner
@@ -1587,9 +1613,13 @@ task, one dev server port per task.
 - Opening a chat zeroes its unread count in this browser only; no read
   receipt reaches the phone or the sender yet (`client.readMessages` and the
   `MarkRead` app-state change are the next step).
-- Video and documents are still shown as their kind and caption. The
-  inline thumbnails (`jpegThumbnail`) are not used yet, so media that
-  cannot be downloaded is an empty box with the reason.
+- Documents are still shown as their kind and caption. The inline
+  thumbnails (`jpegThumbnail`) are not used yet, so a video not downloaded
+  yet is an empty box with its length, and media that cannot be downloaded
+  is an empty box with the reason.
+- A video plays inside its row, so it stops when the row scrolls out of the
+  virtual window. A video note (`ptvMessage`) shows as a plain video, not a
+  round one.
 - A photo sent in HD shows its standard copy; the HD copy that follows it is
   hidden (`AlternateVersion`) rather than shown in its place, and an HD copy
   whose photo never reached the browser shows nothing.

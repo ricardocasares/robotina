@@ -49,6 +49,7 @@ import { ChatJid } from '../../../domain/chatJid'
 import {
   ChatMessage,
   DeliveryStatus,
+  downloadsOnRequest,
   fromStored,
   idOf,
   showsMedia,
@@ -59,6 +60,7 @@ import {
   isAwaitingConnection,
   isFailed,
   isLoading,
+  isNotDownloaded,
   maybeUrl,
 } from '../../../domain/mediaState'
 import { dayLabel } from '../../../domain/messageTime'
@@ -81,10 +83,12 @@ import * as Row from './row'
  * loads older ones as the reader scrolls up (from the local store first,
  * then from the phone), and the composer.
  *
- * Photos, stickers and audio are downloaded as their messages enter the
- * thread (newest first, through the `MediaCache`) and shown from object
- * URLs. Audio plays through one `<audio>` element outside the list, so a
- * note keeps playing while its row scrolls out of the virtual window.
+ * Photos, stickers, audio and GIFs are downloaded as their messages enter
+ * the thread (newest first, through the `MediaCache`) and shown from object
+ * URLs; a video shows at once only if the browser holds it, and otherwise
+ * waits for the reader to download it. Audio plays through one `<audio>`
+ * element outside the list, so a note keeps playing while its row scrolls
+ * out of the virtual window.
  *
  * The chat area hands the client's events over through `receiveMessages`,
  * `applyStatus` and `receiveHistoryChunk`, which take the Model and return
@@ -171,6 +175,11 @@ export const Message = defineMessageUnion({
   FailedSendText: { text: Schema.String, reason: Schema.String },
   SucceededDownloadMedia: { messageId: Schema.String, url: Schema.String },
   FailedDownloadMedia: { messageId: Schema.String, reason: Schema.String },
+  CompletedFindMedia: {
+    messageId: Schema.String,
+    maybeUrl: Schema.Option(Schema.String),
+  },
+  ClickedDownloadMedia: { messageId: Schema.String },
   ClickedRetryMedia: { messageId: Schema.String },
   FailedShowMedia: { messageId: Schema.String, url: Schema.String },
   ClickedPlayAudio: { messageId: Schema.String },
@@ -388,7 +397,7 @@ const MEDIA_NOT_DOWNLOADED = 'Could not download'
 
 const MEDIA_NOT_SHOWN = 'Cannot be shown here'
 
-const AUDIO_NOT_PLAYABLE = 'Cannot be played in this browser'
+const NOT_PLAYABLE = 'Cannot be played in this browser'
 
 type MediaFailure =
   | ManagedResource.ResourceNotAvailable
@@ -444,27 +453,29 @@ const mediaOfStored = (stored: StoredMessage): Option.Option<StoredMedia> =>
     })),
   )
 
-const canPlayAudio = (mimetype: string): Effect.Effect<boolean> =>
+const ensurePlayable = (
+  tagName: 'audio' | 'video',
+  mimetype: string,
+): Effect.Effect<void, UnsupportedMedia> =>
   Effect.sync(
-    () => document.createElement('audio').canPlayType(mimetype) !== '',
+    () => document.createElement(tagName).canPlayType(mimetype) !== '',
+  ).pipe(
+    Effect.flatMap(isPlayable =>
+      isPlayable
+        ? Effect.void
+        : Effect.fail(new UnsupportedMedia({ reason: NOT_PLAYABLE })),
+    ),
   )
 
-/** Whether the browser can show the media: an image for a photo or a sticker (an animated Lottie sticker is not), audio it can play. */
+/** Whether the browser can show the media: an image for a photo or a sticker (an animated Lottie sticker is not), audio or video it can play. */
 const ensureShowable = ({
   kind,
   mimetype,
 }: StoredMedia): Effect.Effect<void, UnsupportedMedia> =>
   Match.value(kind).pipe(
     Match.withReturnType<Effect.Effect<void, UnsupportedMedia>>(),
-    Match.when('audio', () =>
-      canPlayAudio(mimetype).pipe(
-        Effect.flatMap(isPlayable =>
-          isPlayable
-            ? Effect.void
-            : Effect.fail(new UnsupportedMedia({ reason: AUDIO_NOT_PLAYABLE })),
-        ),
-      ),
-    ),
+    Match.when('audio', () => ensurePlayable('audio', mimetype)),
+    Match.when('video', () => ensurePlayable('video', mimetype)),
     Match.orElse(() =>
       String.startsWith('image/')(mimetype)
         ? Effect.void
@@ -539,6 +550,18 @@ export const DownloadMedia = Command.define('DownloadMedia', {
     ),
 })
 
+/** The object URL of a message's media when the browser already holds it; it downloads nothing. */
+export const FindMedia = Command.define('FindMedia', {
+  args: { messageId: Schema.String, key: MessageKey },
+  messages: [Message.CompletedFindMedia],
+  execute: ({ messageId, key }) =>
+    MediaCache.use(cache => cache.find(key)).pipe(
+      Effect.map(maybeUrl =>
+        Message.CompletedFindMedia({ messageId, maybeUrl }),
+      ),
+    ),
+})
+
 const findAudioPlayer: Effect.Effect<Option.Option<HTMLMediaElement>> =
   Effect.sync(() =>
     Option.liftPredicate(
@@ -600,7 +623,7 @@ const isAbort = (cause: unknown): boolean =>
 const describePlayFailure = (cause: unknown): string =>
   cause instanceof DOMException && cause.name === 'NotAllowedError'
     ? 'The browser did not let the audio play'
-    : AUDIO_NOT_PLAYABLE
+    : NOT_PLAYABLE
 
 type AudioSource = Readonly<{
   messageId: string
@@ -710,7 +733,7 @@ export const PlayAudio = Mount.defineStream('PlayAudio', {
           emit(
             Message.FailedAudioPlayback({
               messageId: source.messageId,
-              reason: AUDIO_NOT_PLAYABLE,
+              reason: NOT_PLAYABLE,
             }),
           )
           return yield* Effect.never
@@ -929,9 +952,20 @@ const downloadMedia = (
     maybeBrokenUrl,
   })
 
-/** Downloads the media of the thread's messages whose state `isWanted` accepts, newest first, since the list opens at the end. */
+/** A video waits for the reader unless the browser holds it already; any other media is downloaded. */
+const firstMediaCommand = (message: ChatMessage) =>
+  downloadsOnRequest(message.content)
+    ? FindMedia({ messageId: idOf(message.key), key: message.key })
+    : downloadMedia(message)
+
+/** Asks for the media of the thread's messages whose state `isWanted` accepts, newest first, since the list opens at the end. */
 const requestMedia =
-  (isWanted: (maybeState: Option.Option<MediaState>) => boolean): UpdateStep =>
+  (
+    isWanted: (maybeState: Option.Option<MediaState>) => boolean,
+    commandOf: (
+      message: ChatMessage,
+    ) => Command.Command<Message, never, Requirements>,
+  ): UpdateStep =>
   model => {
     const wanted = pipe(
       model.thread.messages,
@@ -950,16 +984,20 @@ const requestMedia =
             Record.set(next, idOf(message.key), MediaState.Loading()),
           ),
       }),
-      commands: Array.map(wanted, message => downloadMedia(message)),
+      commands: Array.map(wanted, commandOf),
     }
   }
 
 /** Media of messages the thread has not asked for yet. */
-const requestNewMedia: UpdateStep = requestMedia(Option.isNone)
+const requestNewMedia: UpdateStep = requestMedia(
+  Option.isNone,
+  firstMediaCommand,
+)
 
 /** Media that waited for the connection. */
 const requestAwaitingMedia: UpdateStep = requestMedia(
   Option.exists(isAwaitingConnection),
+  message => downloadMedia(message),
 )
 
 const maybeMessageOf = (
@@ -1007,12 +1045,18 @@ const reloadMedia =
       }),
     })
 
-const retryMedia =
+/** Downloads the media when it stands where the reader's click finds it; a click on media that moved on since changes nothing. */
+const downloadMediaWhen =
+  (isClickable: (state: MediaState) => boolean) =>
   (messageId: string): UpdateStep =>
   model =>
-    Option.exists(maybeMediaOf(model, messageId), isFailed)
+    Option.exists(maybeMediaOf(model, messageId), isClickable)
       ? reloadMedia(messageId, Option.none())(model)
       : { model }
+
+const retryMedia = downloadMediaWhen(isFailed)
+
+const downloadRequestedMedia = downloadMediaWhen(isNotDownloaded)
 
 /** The page could not show the media from the URL it holds: the cache replaces a URL that died, and reports one that shows broken bytes. */
 const recoverMedia =
@@ -1204,6 +1248,18 @@ export const update = (model: Model, message: Message) =>
           ? MediaState.AwaitingConnection()
           : MediaState.Failed({ reason }),
       )(model),
+
+    CompletedFindMedia: ({ messageId, maybeUrl: maybeFoundUrl }) =>
+      settleMedia(
+        messageId,
+        Option.match(maybeFoundUrl, {
+          onNone: () => MediaState.NotDownloaded(),
+          onSome: url => MediaState.Ready({ url }),
+        }),
+      )(model),
+
+    ClickedDownloadMedia: ({ messageId }) =>
+      downloadRequestedMedia(messageId)(model),
 
     ClickedRetryMedia: ({ messageId }) => retryMedia(messageId)(model),
 
@@ -1545,6 +1601,8 @@ const messageList = (
     isGroup: inputs.chat.kind === 'Group',
     media: model.media,
     playback: model.playback,
+    toDownloadMediaMessage: messageId =>
+      Message.ClickedDownloadMedia({ messageId }),
     toRetryMediaMessage: messageId => Message.ClickedRetryMedia({ messageId }),
     toFailedShowMediaMessage: (messageId, url) =>
       Message.FailedShowMedia({ messageId, url }),

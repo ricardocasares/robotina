@@ -46,6 +46,8 @@ export type MediaCacheService = Readonly<{
     download: Effect.Effect<Download, E, R>,
     options?: ResolveOptions,
   ) => Effect.Effect<string, E | BrokenMedia, R>
+  /** The object URL of the message's media when the browser holds it (held, or in the Cache API); `None` rather than downloading it. */
+  find: (key: MessageKey) => Effect.Effect<Option.Option<string>>
   /** Forgets the media of every message: the held URLs are revoked and the Cache API's entries deleted. */
   clear: Effect.Effect<void>
 }>
@@ -284,6 +286,28 @@ export class MediaCache extends Context.Service<
         })
       }
 
+      const find = (key: MessageKey): Effect.Effect<Option.Option<string>> => {
+        const entry = entryUrl(key)
+
+        return lookup(entry).pipe(
+          Effect.flatMap(
+            Option.match({
+              onSome: url => Effect.succeedSome(url),
+              onNone: () =>
+                readEntry(entry).pipe(
+                  Effect.flatMap(
+                    Option.match({
+                      onNone: () => Effect.succeedNone,
+                      onSome: blob =>
+                        hold(entry, blob).pipe(Effect.map(Option.some)),
+                    }),
+                  ),
+                ),
+            }),
+          ),
+        )
+      }
+
       const clear = Ref.getAndSet(heldRef, []).pipe(
         Effect.flatMap(entries =>
           revokeAll(Array.map(entries, ({ url }) => url)),
@@ -295,7 +319,7 @@ export class MediaCache extends Context.Service<
         ),
       )
 
-      return MediaCache.of({ resolve, clear })
+      return MediaCache.of({ resolve, find, clear })
     }),
   )
 }
