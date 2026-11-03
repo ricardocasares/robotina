@@ -33,6 +33,11 @@ export const Thread = Schema.Struct({
   aliases: Schema.Array(ChatJid),
   messages: Schema.Array(ChatMessage),
   older: OlderMessages,
+  /**
+   * The phone said it holds nothing older than what it has sent, so once the
+   * store runs dry there is nobody left to ask: asked anyway, it stays silent.
+   */
+  isPhoneExhausted: Schema.Boolean,
 })
 export type Thread = typeof Thread.Type
 
@@ -44,6 +49,7 @@ export const init = (
   aliases,
   messages: [],
   older: OlderMessages.Unknown(),
+  isPhoneExhausted: false,
 })
 
 /** Every address the chat's messages are stored under, the chat's own first. */
@@ -104,6 +110,10 @@ export const dry = (thread: Thread): Thread =>
 /** Nothing older exists in the store and none can be asked for. */
 export const exhaust = (thread: Thread): Thread =>
   withOlder(thread, OlderMessages.Exhausted())
+
+/** The phone sent the last of the chat's messages it holds. */
+export const exhaustPhone = (thread: Thread): Thread =>
+  modifyFields(thread, { isPhoneExhausted: () => true })
 
 /** The same message: the id and the side that sent it. Within a chat that is what a key is. */
 const isSameMessage = (a: ChatMessage, b: ChatMessage): boolean =>

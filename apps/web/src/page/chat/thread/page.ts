@@ -433,7 +433,25 @@ const isAwaitingPhone = (thread: Thread.Thread, chatJid: ChatJid): boolean =>
     () => false,
   )
 
-/** A store with nothing older goes to the phone, from the oldest message the phone knows; a thread without one has nothing to ask from. */
+/** Asks the phone for the messages before `oldest`. */
+const askPhoneFrom = (model: Model, oldest: ChatMessage): UpdateReturn => ({
+  model: modifyFields(model, {
+    thread: thread => Thread.askPhone(thread, oldest.timestamp),
+  }),
+  commands: [
+    RequestHistory({
+      chatJid: model.thread.chatJid,
+      oldestKey: oldest.key,
+      before: oldest.timestamp,
+    }),
+  ],
+})
+
+/**
+ * A store with nothing older goes to the phone, from the oldest message the
+ * phone knows; a thread without one has nothing to ask from, and neither has
+ * one whose phone already sent the last it holds.
+ */
 const askPhoneWhenStoreIsDry: UpdateStep = model =>
   Thread.OlderMessages.matchOrElse<UpdateReturn>(
     model.thread.older,
@@ -443,18 +461,10 @@ const askPhoneWhenStoreIsDry: UpdateStep = model =>
           onNone: () => ({
             model: modifyFields(model, { thread: Thread.exhaust }),
           }),
-          onSome: oldest => ({
-            model: modifyFields(model, {
-              thread: thread => Thread.askPhone(thread, oldest.timestamp),
-            }),
-            commands: [
-              RequestHistory({
-                chatJid: model.thread.chatJid,
-                oldestKey: oldest.key,
-                before: oldest.timestamp,
-              }),
-            ],
-          }),
+          onSome: oldest =>
+            model.thread.isPhoneExhausted
+              ? { model: modifyFields(model, { thread: Thread.exhaust }) }
+              : askPhoneFrom(model, oldest),
         }),
     },
     () => ({ model }),
@@ -624,32 +634,45 @@ export const applyStatus = (
   }),
 })
 
-/** A history chunk arrived; the phone's answer to the thread's own request (on demand, naming this chat) makes it read the store again. */
+/**
+ * A history chunk arrived. One that says the phone holds nothing older of
+ * this chat is remembered, so the thread stops asking once the store runs
+ * dry; the phone's answer to the thread's own request (on demand, naming
+ * this chat) makes it read the store again.
+ */
 export const receiveHistoryChunk = (
   model: Model,
   chatJids: ReadonlyArray<ChatJid>,
+  completeChatJids: ReadonlyArray<ChatJid>,
   isOnDemand: boolean,
-): UpdateReturn =>
-  Thread.OlderMessages.matchOrElse<UpdateReturn>(
-    model.thread.older,
+): UpdateReturn => {
+  const next = Array.some(completeChatJids, jid =>
+    Thread.belongs(model.thread, jid),
+  )
+    ? modifyFields(model, { thread: Thread.exhaustPhone })
+    : model
+
+  return Thread.OlderMessages.matchOrElse<UpdateReturn>(
+    next.thread.older,
     {
       AskingPhone: ({ before }) =>
         isOnDemand &&
-        Array.some(chatJids, jid => Thread.belongs(model.thread, jid))
+        Array.some(chatJids, jid => Thread.belongs(next.thread, jid))
           ? {
-              model,
+              model: next,
               commands: [
                 LoadMessages({
-                  chatJid: model.thread.chatJid,
-                  chatJids: Thread.jidsOf(model.thread),
+                  chatJid: next.thread.chatJid,
+                  chatJids: Thread.jidsOf(next.thread),
                   maybeBefore: Option.some(before),
                 }),
               ],
             }
-          : { model },
+          : { model: next },
     },
-    () => ({ model }),
+    () => ({ model: next }),
   )
+}
 
 // VIEW
 

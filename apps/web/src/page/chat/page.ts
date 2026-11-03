@@ -88,6 +88,7 @@ export const Message = defineMessageUnion({
   ChangedMessageStatus: { key: MessageKey, status: DeliveryStatus },
   ReceivedHistoryChunk: {
     chatJids: Schema.Array(ChatJid),
+    completeChatJids: Schema.Array(ChatJid),
     isOnDemand: Schema.Boolean,
     maybeProgress: Schema.Option(Schema.Int),
   },
@@ -229,11 +230,17 @@ const foldThreadStatus = (
 
 const foldThreadHistoryChunk = (
   chatJids: ReadonlyArray<ChatJid>,
+  completeChatJids: ReadonlyArray<ChatJid>,
   isOnDemand: boolean,
 ): UpdateStep =>
   Update.foldChildStep({
     update: (thread: ThreadPage.Model) =>
-      ThreadPage.receiveHistoryChunk(thread, chatJids, isOnDemand),
+      ThreadPage.receiveHistoryChunk(
+        thread,
+        chatJids,
+        completeChatJids,
+        isOnDemand,
+      ),
     ...threadFold,
   })
 
@@ -439,10 +446,15 @@ export const update = (model: Model, message: Message) =>
     ChangedMessageStatus: ({ key, status }) =>
       foldThreadStatus(key, status)(model),
 
-    ReceivedHistoryChunk: ({ chatJids, isOnDemand, maybeProgress }) =>
+    ReceivedHistoryChunk: ({
+      chatJids,
+      completeChatJids,
+      isOnDemand,
+      maybeProgress,
+    }) =>
       Update.combine(model, [
         recordSyncProgress(isOnDemand, maybeProgress),
-        foldThreadHistoryChunk(chatJids, isOnDemand),
+        foldThreadHistoryChunk(chatJids, completeChatJids, isOnDemand),
       ]),
 
     Ticked: ({ nowSeconds }) => ({
@@ -484,8 +496,18 @@ const toMessage = (event: ChatEvent): Message =>
     ReceivedMessages: ({ messages }) => Message.ReceivedMessages({ messages }),
     ChangedMessageStatus: ({ key, status }) =>
       Message.ChangedMessageStatus({ key, status }),
-    ReceivedHistoryChunk: ({ chatJids, isOnDemand, maybeProgress }) =>
-      Message.ReceivedHistoryChunk({ chatJids, isOnDemand, maybeProgress }),
+    ReceivedHistoryChunk: ({
+      chatJids,
+      completeChatJids,
+      isOnDemand,
+      maybeProgress,
+    }) =>
+      Message.ReceivedHistoryChunk({
+        chatJids,
+        completeChatJids,
+        isOnDemand,
+        maybeProgress,
+      }),
   })
 
 const chatEvents: Stream.Stream<Message, never, SessionService> = Stream.unwrap(

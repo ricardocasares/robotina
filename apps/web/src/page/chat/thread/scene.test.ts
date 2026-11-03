@@ -173,7 +173,13 @@ const withThread = (
   older: OlderMessages,
 ): Model =>
   modifyFields(init(chatJid), {
-    thread: () => ({ chatJid, aliases: [], messages, older }),
+    thread: () => ({
+      chatJid,
+      aliases: [],
+      messages,
+      older,
+      isPhoneExhausted: false,
+    }),
   })
 
 const open = (

@@ -52,7 +52,13 @@ const mine = (id: string, offsetSeconds: number): ChatMessage =>
 const withMessages = (
   messages: ReadonlyArray<ChatMessage>,
   older: OlderMessages = OlderMessages.Unknown(),
-): Thread.Thread => ({ chatJid: CHAT, aliases: [], messages, older })
+): Thread.Thread => ({
+  chatJid: CHAT,
+  aliases: [],
+  messages,
+  older,
+  isPhoneExhausted: false,
+})
 
 const ids = (thread: Thread.Thread): ReadonlyArray<string> =>
   Array.map(thread.messages, ({ key }) => key.id)
@@ -69,6 +75,7 @@ describe('init', () => {
       aliases: [],
       messages: [],
       older: OlderMessages.Unknown(),
+      isPhoneExhausted: false,
     })
   })
 })
@@ -170,6 +177,15 @@ describe('the older-messages transitions', () => {
     expect(Thread.exhaust(thread)).toEqual({
       ...thread,
       older: OlderMessages.Exhausted(),
+    })
+  })
+
+  test('exhaustPhone remembers the phone sent its last and leaves the rest', () => {
+    const thread = withMessages([message('a', 0)], OlderMessages.Available())
+
+    expect(Thread.exhaustPhone(thread)).toEqual({
+      ...thread,
+      isPhoneExhausted: true,
     })
   })
 })

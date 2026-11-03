@@ -1,7 +1,7 @@
 import { Array, Match, Option, Schema } from 'effect'
 import { defineTaggedUnion } from 'foldkit/schema'
 
-import { Me, MessageKey } from '@robotina/whatsapp'
+import { Me, MessageKey, Proto } from '@robotina/whatsapp'
 import type { WhatsAppEvent } from '@robotina/whatsapp'
 
 import { ChatJid, decode } from '../domain/chatJid'
@@ -44,6 +44,8 @@ export const ChatEvent = defineTaggedUnion({
   ChangedMessageStatus: { key: MessageKey, status: DeliveryStatus },
   ReceivedHistoryChunk: {
     chatJids: Schema.Array(ChatJid),
+    /** The chats the phone holds nothing older of than what it has sent. */
+    completeChatJids: Schema.Array(ChatJid),
     isOnDemand: Schema.Boolean,
     maybeProgress: Schema.Option(Schema.Int),
   },
@@ -76,6 +78,18 @@ export const toChatEvent = (event: WhatsAppEvent): Option.Option<ChatEvent> =>
               Array.map(chunk.messages, message =>
                 decode(message.key.remoteJid),
               ),
+            ),
+          ),
+          completeChatJids: Array.getSomes(
+            Array.map(
+              Array.filter(
+                chunk.chats,
+                chat =>
+                  chat.endOfHistoryTransferType ===
+                  Proto.EndOfHistoryTransferType
+                    .COMPLETE_AND_NO_MORE_MESSAGE_REMAIN_ON_PRIMARY,
+              ),
+              chat => decode(chat.id),
             ),
           ),
           isOnDemand: peerDataRequestSessionId !== undefined,
