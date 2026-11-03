@@ -61,7 +61,7 @@ import {
   WebMessageInfoStatus,
   WebMessageInfoStubType,
 } from './proto/Message'
-import type { ContextInfo } from './proto/Message'
+import type { ContextInfo, MessageAssociation } from './proto/Message'
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -257,14 +257,15 @@ const wrappedMessage = (message: Message): Message | undefined =>
   message.documentWithCaptionMessage?.message ??
   message.viewOnceMessageV2?.message ??
   message.viewOnceMessageV2Extension?.message ??
-  message.editedMessage?.message
+  message.editedMessage?.message ??
+  message.associatedChildMessage?.message
 
 /**
  * Peels `deviceSentMessage` and the future-proof wrappers (`ephemeralMessage`,
  * `viewOnceMessage`, `viewOnceMessageV2`, `viewOnceMessageV2Extension`,
- * `documentWithCaptionMessage`, `editedMessage`) off a message, at most 5
- * levels deep like Baileys' `normalizeMessageContent`. A message without a
- * wrapper is returned as is.
+ * `documentWithCaptionMessage`, `editedMessage`, `associatedChildMessage`)
+ * off a message, at most 5 levels deep like Baileys'
+ * `normalizeMessageContent`. A message without a wrapper is returned as is.
  */
 export const unwrapMessage = (message: Message): Message => {
   let current = message
@@ -288,6 +289,7 @@ const CONTENT_FIELDS = [
   'viewOnceMessageV2',
   'editedMessage',
   'viewOnceMessageV2Extension',
+  'associatedChildMessage',
 ] as const satisfies ReadonlyArray<keyof Message>
 
 type ContentField = (typeof CONTENT_FIELDS)[number]
@@ -306,6 +308,27 @@ export const contentType = (message: Message): Option.Option<keyof Message> =>
       .filter(isContentField)
       .find(field => message[field] !== undefined),
   )
+
+/**
+ * The association a message declares with another one (an HD copy of a
+ * photo, an item of an album, ...): the `messageAssociation` in the context
+ * info of the message or of a message its wrappers carry, outermost first.
+ */
+export const messageAssociation = (
+  message: Message,
+): Option.Option<MessageAssociation> => {
+  let current: Message | undefined = message
+  for (
+    let depth = 0;
+    depth <= MAX_UNWRAP_DEPTH && current !== undefined;
+    depth++
+  ) {
+    const association = current.messageContextInfo?.messageAssociation
+    if (association !== undefined) return Option.some(association)
+    current = wrappedMessage(current)
+  }
+  return Option.none()
+}
 
 /** What a quote keeps of the quoted message: its text, without its own context. */
 const quotedContent = (message: Message): Message | undefined => {

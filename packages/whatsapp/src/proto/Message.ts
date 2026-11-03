@@ -139,6 +139,37 @@ export const VideoAttribution = {
 export type VideoAttribution =
   (typeof VideoAttribution)[keyof typeof VideoAttribution]
 
+/**
+ * `MessageAssociation.AssociationType`: how a message relates to the one it
+ * names as its parent. `HD_IMAGE_DUAL_UPLOAD` and `HD_VIDEO_DUAL_UPLOAD` are
+ * the HD copy a phone sends right after a photo or video; `MEDIA_ALBUM` is
+ * one item of an album.
+ */
+export const MessageAssociationType = {
+  UNKNOWN: 0,
+  MEDIA_ALBUM: 1,
+  BOT_PLUGIN: 2,
+  EVENT_COVER_IMAGE: 3,
+  STATUS_POLL: 4,
+  HD_VIDEO_DUAL_UPLOAD: 5,
+  STATUS_EXTERNAL_RESHARE: 6,
+  MEDIA_POLL: 7,
+  STATUS_ADD_YOURS: 8,
+  STATUS_NOTIFICATION: 9,
+  HD_IMAGE_DUAL_UPLOAD: 10,
+  STICKER_ANNOTATION: 11,
+  MOTION_PHOTO: 12,
+  STATUS_LINK_ACTION: 13,
+  VIEW_ALL_REPLIES: 14,
+  STATUS_ADD_YOURS_AI_IMAGINE: 15,
+  STATUS_QUESTION: 16,
+  STATUS_ADD_YOURS_DIWALI: 17,
+  STATUS_REACTION: 18,
+  HEVC_VIDEO_DUAL_UPLOAD: 19,
+} as const
+export type MessageAssociationType =
+  (typeof MessageAssociationType)[keyof typeof MessageAssociationType]
+
 export const WebMessageInfoStatus = {
   ERROR: 0,
   PENDING: 1,
@@ -222,11 +253,20 @@ export const DeviceListMetadata = Protobuf.message('DeviceListMetadata', {
 })
 export type DeviceListMetadata = Protobuf.Type<typeof DeviceListMetadata>
 
+/** `MessageAssociation`: the message another one belongs to, and how. */
+export const MessageAssociation = Protobuf.message('MessageAssociation', {
+  associationType: Protobuf.enum_(1, MessageAssociationType),
+  parentMessageKey: Protobuf.message_(2, MessageKey),
+  messageIndex: Protobuf.int32(3),
+})
+export type MessageAssociation = Protobuf.Type<typeof MessageAssociation>
+
 export const MessageContextInfo = Protobuf.message('MessageContextInfo', {
   deviceListMetadata: Protobuf.message_(1, DeviceListMetadata),
   deviceListMetadataVersion: Protobuf.int32(2),
   messageSecret: Protobuf.bytes(3),
   paddingBytes: Protobuf.bytes(4),
+  messageAssociation: Protobuf.message_(10, MessageAssociation),
 })
 export type MessageContextInfo = Protobuf.Type<typeof MessageContextInfo>
 
@@ -703,6 +743,7 @@ const messageFields = {
   editedMessage: Protobuf.message_(58, FutureProofMessage),
   viewOnceMessageV2Extension: Protobuf.message_(59, FutureProofMessage),
   ptvMessage: Protobuf.message_(66, VideoMessage),
+  associatedChildMessage: Protobuf.message_(91, FutureProofMessage),
 }
 
 export interface Message extends Protobuf.FieldsType<typeof messageFields> {}

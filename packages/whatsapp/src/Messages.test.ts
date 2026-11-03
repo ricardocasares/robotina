@@ -29,6 +29,7 @@ import {
   encryptForPeer,
   encryptKeysQuery,
   generateMessageId,
+  messageAssociation,
   messageStanza,
   pad,
   parsePreKeyBundles,
@@ -58,6 +59,7 @@ import { SignalError, SignalRepository } from './SignalRepository'
 import { ADVSignedDeviceIdentity } from './proto/Adv'
 import {
   Message,
+  MessageAssociationType,
   PeerDataOperationRequestType,
   ProtocolMessageType,
   WebMessageInfo,
@@ -478,6 +480,7 @@ describe('unwrapMessage, contentType and stanzaTypeOf', () => {
         { viewOnceMessageV2Extension: { message: text } },
         { documentWithCaptionMessage: { message: text } },
         { editedMessage: { message: text } },
+        { associatedChildMessage: { message: text } },
       ] satisfies ReadonlyArray<Message>) {
         assert.deepStrictEqual(unwrapMessage(wrapped), text)
       }
@@ -531,6 +534,45 @@ describe('unwrapMessage, contentType and stanzaTypeOf', () => {
       )
       assert.deepStrictEqual(contentType({}), Option.none())
     }),
+  )
+
+  it.effect(
+    'finds the association a message declares, on it or on the message it wraps',
+    () =>
+      Effect.sync(() => {
+        const hdCopy = {
+          associationType: MessageAssociationType.HD_IMAGE_DUAL_UPLOAD,
+          parentMessageKey: { remoteJid: BOB, fromMe: false, id: 'PARENT' },
+        }
+        const image: Message = {
+          imageMessage: { mimetype: 'image/jpeg' },
+          messageContextInfo: { messageAssociation: hdCopy },
+        }
+
+        assert.deepStrictEqual(
+          messageAssociation({ associatedChildMessage: { message: image } }),
+          Option.some(hdCopy),
+        )
+        assert.deepStrictEqual(
+          messageAssociation({
+            messageContextInfo: { messageAssociation: hdCopy },
+            associatedChildMessage: { message: { conversation: 'x' } },
+          }),
+          Option.some(hdCopy),
+        )
+        assert.deepStrictEqual(
+          messageAssociation({
+            deviceSentMessage: {
+              message: { associatedChildMessage: { message: image } },
+            },
+          }),
+          Option.some(hdCopy),
+        )
+        assert.deepStrictEqual(
+          messageAssociation({ imageMessage: {}, messageContextInfo: {} }),
+          Option.none(),
+        )
+      }),
   )
 
   it.effect('names the stanza type', () =>

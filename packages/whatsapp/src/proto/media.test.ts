@@ -15,6 +15,7 @@ import {
   MediaRetryNotification,
   MediaRetryResultType,
   Message,
+  MessageAssociationType,
   PeerDataOperationRequestType,
   ProtocolMessageType,
   ServerErrorReceipt,
@@ -739,6 +740,49 @@ describe('WebMessageInfo receipts', () => {
       '5511999990002:3@s.whatsapp.net',
       '5511999990002:4@s.whatsapp.net',
     ])
+  })
+})
+
+describe('associated messages', () => {
+  const hdImageChild: Message = {
+    associatedChildMessage: {
+      message: {
+        imageMessage: {
+          mimetype: 'image/jpeg',
+          fileSha256: seq(32, 211),
+          fileLength: 2400000n,
+          height: 3000,
+          width: 4000,
+          mediaKey: seq(32, 221),
+          fileEncSha256: seq(32, 231),
+          directPath: '/v/t62.7118-24/hd-1',
+          mediaKeyTimestamp: 1700000500n,
+        },
+        messageContextInfo: {
+          messageAssociation: {
+            associationType: MessageAssociationType.HD_IMAGE_DUAL_UPLOAD,
+            parentMessageKey: {
+              remoteJid: '5511999990002@s.whatsapp.net',
+              fromMe: false,
+              id: '3EB0HDPARENT0001',
+            },
+            messageIndex: 1,
+          },
+        },
+      },
+    },
+  }
+
+  it('encodes the HD copy of a photo like protobufjs', () => {
+    matchesProtobufjs(Message, hdImageChild, fixtures.hdImageChild)
+  })
+
+  it('names the association types like WhatsApp', () => {
+    assert.strictEqual(MessageAssociationType.MEDIA_ALBUM, 1)
+    assert.strictEqual(MessageAssociationType.HD_VIDEO_DUAL_UPLOAD, 5)
+    assert.strictEqual(MessageAssociationType.HD_IMAGE_DUAL_UPLOAD, 10)
+    assert.strictEqual(MessageAssociationType.MOTION_PHOTO, 12)
+    assert.strictEqual(MessageAssociationType.HEVC_VIDEO_DUAL_UPLOAD, 19)
   })
 })
 
