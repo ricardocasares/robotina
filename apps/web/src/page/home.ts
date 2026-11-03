@@ -18,7 +18,7 @@ export const view = (h: HtmlBuilder<Message>): Html =>
             Card.header(
               {
                 children: [
-                  mark('mb-2 size-8 text-brand', h),
+                  mark('mb-2 size-8 text-brand'),
                   h.h1(
                     [h.Class(Typography.h4)],
                     ['Robotina runs its models in your browser'],

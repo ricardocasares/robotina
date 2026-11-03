@@ -347,7 +347,7 @@ const brand = (h: HtmlBuilder<Message>): Html =>
   h.div(
     [h.Class('flex h-12 shrink-0 items-center gap-2 px-3.5')],
     [
-      mark('size-5 shrink-0 text-brand', h),
+      mark('size-5 shrink-0 text-brand'),
       h.span(
         [
           h.Class(

@@ -28,7 +28,7 @@ const notice = (
             Empty.header(
               {
                 children: [
-                  Empty.media({ children: [mark('size-10 text-brand', h)] }, h),
+                  Empty.media({ children: [mark('size-10 text-brand')] }, h),
                   h.h1([h.Class(Typography.h4)], [title]),
                   ...Array.map(descriptions, description =>
                     Empty.description(

@@ -632,7 +632,7 @@ const leftPanel = (model: Model, h: HtmlBuilder<Message>): Html =>
       h.div(
         [h.Class('flex flex-col gap-3')],
         [
-          mark('size-9 text-brand', h),
+          mark('size-9 text-brand'),
           h.h1([h.Class(Typography.h4)], ['Link Robotina to your WhatsApp']),
           h.p(
             [h.Class(Typography.muted)],

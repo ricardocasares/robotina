@@ -14,7 +14,7 @@ export const view = (h: HtmlBuilder<Message>): Html =>
       ),
     ],
     [
-      mark('size-12 text-brand', h),
+      mark('size-12 text-brand'),
       h.h1([h.Class(Typography.h1)], ['The Robotina design system']),
       h.p(
         [h.Class(Typography.lead)],
