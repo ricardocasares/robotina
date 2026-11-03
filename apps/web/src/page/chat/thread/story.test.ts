@@ -1,12 +1,34 @@
-import { Array, Context, Effect, Layer, Option, Ref, Schema } from 'effect'
+import {
+  Array,
+  Context,
+  Effect,
+  Layer,
+  Option,
+  Ref,
+  Schema,
+  Stream,
+  SubscriptionRef,
+  pipe,
+} from 'effect'
 import { Command as FoldkitCommand } from 'foldkit'
 import { Command, given, message, model, story } from 'foldkit/story'
 import { modifyFields } from 'foldkit/struct'
 import { describe, expect, test } from 'vitest'
 
 import { VirtualList } from '@robotina/ui'
-import { AuthStore, MessageStore } from '@robotina/whatsapp'
-import type { MessageKey, StoredMessage } from '@robotina/whatsapp'
+import {
+  AuthStore,
+  ConnectionState,
+  MediaError,
+  MessageStore,
+  Proto,
+  SendError,
+} from '@robotina/whatsapp'
+import type {
+  MessageKey,
+  StoredMessage,
+  WhatsAppClient,
+} from '@robotina/whatsapp'
 
 import { decode } from '../../../domain/chatJid'
 import type { ChatJid } from '../../../domain/chatJid'
@@ -15,6 +37,8 @@ import {
   MessageContent,
   fromStored,
 } from '../../../domain/chatMessage'
+import { MediaState } from '../../../domain/mediaState'
+import { Playback } from '../../../domain/playback'
 import { Link } from '../../../domain/session'
 import {
   OlderMessages,
@@ -23,12 +47,17 @@ import {
 } from '../../../domain/thread'
 import { ChatStore } from '../../../whatsapp/chatStore'
 import { Database } from '../../../whatsapp/database'
+import { MediaCache } from '../../../whatsapp/mediaCache'
 import { Session } from '../../../whatsapp/session'
 import {
+  DownloadMedia,
   LoadMessages,
   Message,
   type Model,
+  PauseAudio,
   RequestHistory,
+  ResumeAudio,
+  SeekAudio,
   SendState,
   SendText,
   WaitForHistoryAnswer,
@@ -1409,5 +1438,676 @@ describe('asking the phone while the connection is down', () => {
 
     expect(next).toEqual(available)
     expect(commands).toEqual([])
+  })
+})
+
+describe('media', () => {
+  const photo = (id: string, offsetSeconds: number): ChatMessage =>
+    messageIn(CHAT, id, offsetSeconds, {
+      content: MessageContent.Image({
+        maybeCaption: Option.none(),
+        maybeSize: Option.none(),
+      }),
+    })
+
+  const note = (id: string, offsetSeconds: number): ChatMessage =>
+    messageIn(CHAT, id, offsetSeconds, {
+      content: MessageContent.Audio({
+        isVoiceNote: true,
+        maybeSeconds: Option.some(12),
+        waveform: [],
+      }),
+    })
+
+  const sticker = (id: string, offsetSeconds: number): ChatMessage =>
+    modifyFields(mine(id, offsetSeconds), {
+      content: () => MessageContent.Sticker(),
+    })
+
+  const download = (
+    message: ChatMessage,
+    maybeBrokenUrl = Option.none<string>(),
+  ) =>
+    DownloadMedia({
+      messageId: `${message.key.fromMe ? 'me' : 'them'}-${message.key.id}`,
+      key: message.key,
+      maybeBrokenUrl,
+    })
+
+  const callsOf = (
+    commands: ReadonlyArray<Readonly<{ name: string; args?: unknown }>> = [],
+  ) =>
+    pipe(
+      commands,
+      Array.filter(({ name }) => name === 'DownloadMedia'),
+      Array.map(({ name, args }) => ({ name, args })),
+    )
+
+  const callOf = (
+    message: ChatMessage,
+    maybeBrokenUrl = Option.none<string>(),
+  ) => {
+    const { name, args } = download(message, maybeBrokenUrl)
+    return { name, args }
+  }
+
+  const withMedia = (
+    messages: ReadonlyArray<ChatMessage>,
+    media: Readonly<Record<string, MediaState>>,
+    playback: Playback = Playback.Idle(),
+  ): Model =>
+    modifyFields(withThread(messages, OlderMessages.Available()), {
+      media: () => media,
+      playback: () => playback,
+    })
+
+  const READY_NOTE = { 'them-n': MediaState.Ready({ url: 'blob:note' }) }
+
+  test('a page downloads the media of its photos, stickers and audio, newest first, and nothing for text', () => {
+    const page = [
+      note('n', 30),
+      theirs('t', 20),
+      sticker('s', 10),
+      photo('p', 0),
+    ]
+
+    story(
+      update,
+      given(boot(CHAT).model),
+      message(completedLoad(page, Option.none())),
+      model(current => {
+        expect(current.media).toEqual({
+          'them-n': MediaState.Loading(),
+          'me-s': MediaState.Loading(),
+          'them-p': MediaState.Loading(),
+        })
+      }),
+      Command.expectHas(
+        download(note('n', 30)),
+        download(sticker('s', 10)),
+        download(photo('p', 0)),
+      ),
+      Command.resolveAll(
+        [
+          DownloadMedia,
+          Message.SucceededDownloadMedia({
+            messageId: 'them-n',
+            url: 'blob:n',
+          }),
+        ],
+        [
+          DownloadMedia,
+          Message.SucceededDownloadMedia({ messageId: 'me-s', url: 'blob:s' }),
+        ],
+        [
+          DownloadMedia,
+          Message.FailedDownloadMedia({
+            messageId: 'them-p',
+            reason: 'No longer on your phone',
+          }),
+        ],
+      ),
+      model(current => {
+        expect(current.media).toEqual({
+          'them-n': MediaState.Ready({ url: 'blob:n' }),
+          'me-s': MediaState.Ready({ url: 'blob:s' }),
+          'them-p': MediaState.Failed({ reason: 'No longer on your phone' }),
+        })
+      }),
+      Command.resolve(
+        RequestHistory,
+        Message.CompletedRequestHistory({ chatJid: CHAT, before: -1 }),
+      ),
+      scrolledOnce,
+    )
+  })
+
+  test('a live photo is downloaded as it arrives', () => {
+    const live = photo('live', 100)
+    const receiveMessages_ = receiveMessages(
+      withLoadedPage(OlderMessages.Available()),
+      [live],
+    )
+
+    expect(receiveMessages_.model.media).toEqual({
+      'them-live': MediaState.Loading(),
+    })
+    expect(callsOf(receiveMessages_.commands)).toEqual([callOf(live)])
+  })
+
+  test('media already asked for is not asked for again', () => {
+    const current = withMedia([photo('p', 0)], {
+      'them-p': MediaState.Ready({ url: 'blob:p' }),
+    })
+    const receiveMessages_ = receiveMessages(current, [photo('q', 10)])
+
+    expect(receiveMessages_.model.media).toEqual({
+      'them-p': MediaState.Ready({ url: 'blob:p' }),
+      'them-q': MediaState.Loading(),
+    })
+    expect(callsOf(receiveMessages_.commands)).toEqual([callOf(photo('q', 10))])
+  })
+
+  test('media that could not be downloaded for want of a connection waits for it, and is downloaded once connected', () => {
+    story(
+      update,
+      given(withMedia([photo('p', 0)], { 'them-p': MediaState.Loading() })),
+      message(
+        Message.FailedDownloadMedia({
+          messageId: 'them-p',
+          reason: NOT_CONNECTED,
+        }),
+      ),
+      model(current => {
+        expect(current.media).toEqual({
+          'them-p': MediaState.AwaitingConnection(),
+        })
+      }),
+    )
+
+    const informConnected_ = informConnected(
+      withMedia([photo('p', 0)], { 'them-p': MediaState.AwaitingConnection() }),
+    )
+
+    expect(informConnected_.model.media).toEqual({
+      'them-p': MediaState.Loading(),
+    })
+    expect(callsOf(informConnected_.commands)).toEqual([callOf(photo('p', 0))])
+  })
+
+  test('a result for media the thread is not loading changes nothing', () => {
+    const current = withMedia([photo('p', 0)], {
+      'them-p': MediaState.Ready({ url: 'blob:p' }),
+    })
+
+    story(
+      update,
+      given(current),
+      message(
+        Message.SucceededDownloadMedia({
+          messageId: 'them-p',
+          url: 'blob:late',
+        }),
+      ),
+      message(
+        Message.FailedDownloadMedia({ messageId: 'them-p', reason: 'x' }),
+      ),
+      message(
+        Message.SucceededDownloadMedia({
+          messageId: 'them-unknown',
+          url: 'blob:u',
+        }),
+      ),
+      model(after => {
+        expect(after.media).toEqual(current.media)
+      }),
+    )
+  })
+
+  test('Try again downloads failed media once more, and does nothing for media that did not fail', () => {
+    story(
+      update,
+      given(
+        withMedia([photo('p', 0)], {
+          'them-p': MediaState.Failed({ reason: 'x' }),
+        }),
+      ),
+      message(Message.ClickedRetryMedia({ messageId: 'them-p' })),
+      model(current => {
+        expect(current.media).toEqual({ 'them-p': MediaState.Loading() })
+      }),
+      Command.expectExact(download(photo('p', 0))),
+      Command.resolve(
+        DownloadMedia,
+        Message.SucceededDownloadMedia({ messageId: 'them-p', url: 'blob:p' }),
+      ),
+      message(Message.ClickedRetryMedia({ messageId: 'them-p' })),
+      Command.expectNone(),
+    )
+  })
+
+  test('media the page could not show from its URL is downloaded again, naming that URL; an error about an older URL changes nothing', () => {
+    story(
+      update,
+      given(
+        withMedia([photo('p', 0)], {
+          'them-p': MediaState.Ready({ url: 'blob:p' }),
+        }),
+      ),
+      message(
+        Message.FailedShowMedia({ messageId: 'them-p', url: 'blob:older' }),
+      ),
+      Command.expectNone(),
+      message(Message.FailedShowMedia({ messageId: 'them-p', url: 'blob:p' })),
+      model(current => {
+        expect(current.media).toEqual({ 'them-p': MediaState.Loading() })
+      }),
+      Command.expectExact(download(photo('p', 0), Option.some('blob:p'))),
+      Command.resolve(
+        DownloadMedia,
+        Message.FailedDownloadMedia({
+          messageId: 'them-p',
+          reason: 'Cannot be shown here',
+        }),
+      ),
+      model(current => {
+        expect(current.media).toEqual({
+          'them-p': MediaState.Failed({ reason: 'Cannot be shown here' }),
+        })
+      }),
+    )
+  })
+
+  describe('playing audio', () => {
+    test('Play starts a ready note from the beginning, and the element moves it from there', () => {
+      story(
+        update,
+        given(withMedia([note('n', 0)], READY_NOTE)),
+        message(Message.ClickedPlayAudio({ messageId: 'them-n' })),
+        model(current => {
+          expect(current.playback).toEqual(
+            Playback.Starting({ messageId: 'them-n', startSeconds: 0 }),
+          )
+        }),
+        Command.expectNone(),
+        message(Message.StartedAudioPlayback({ messageId: 'them-n' })),
+        message(
+          Message.ProgressedAudioPlayback({
+            messageId: 'them-n',
+            positionSeconds: 2,
+            maybeDurationSeconds: Option.some(12.4),
+          }),
+        ),
+        model(current => {
+          expect(current.playback).toEqual(
+            Playback.Playing({
+              messageId: 'them-n',
+              positionSeconds: 2,
+              maybeDurationSeconds: Option.some(12.4),
+            }),
+          )
+        }),
+        message(Message.ClickedPauseAudio({ messageId: 'them-n' })),
+        Command.expectExact(PauseAudio()),
+        Command.resolve(PauseAudio, Message.CompletedPauseAudio()),
+        message(
+          Message.PausedAudioPlayback({
+            messageId: 'them-n',
+            positionSeconds: 2.5,
+          }),
+        ),
+        model(current => {
+          expect(current.playback).toEqual(
+            Playback.Paused({
+              messageId: 'them-n',
+              positionSeconds: 2.5,
+              maybeDurationSeconds: Option.some(12.4),
+            }),
+          )
+        }),
+        message(Message.ClickedPlayAudio({ messageId: 'them-n' })),
+        Command.expectExact(ResumeAudio()),
+        Command.resolve(ResumeAudio, Message.CompletedResumeAudio()),
+        message(Message.EndedAudioPlayback({ messageId: 'them-n' })),
+        model(current => {
+          expect(current.playback).toEqual(
+            Playback.Paused({
+              messageId: 'them-n',
+              positionSeconds: 0,
+              maybeDurationSeconds: Option.some(12.4),
+            }),
+          )
+        }),
+      )
+    })
+
+    test('Play on another note replaces the one before it', () => {
+      story(
+        update,
+        given(
+          withMedia(
+            [note('n', 0), note('m', 10)],
+            { ...READY_NOTE, 'them-m': MediaState.Ready({ url: 'blob:m' }) },
+            Playback.Playing({
+              messageId: 'them-n',
+              positionSeconds: 4,
+              maybeDurationSeconds: Option.none(),
+            }),
+          ),
+        ),
+        message(Message.ClickedPlayAudio({ messageId: 'them-m' })),
+        model(current => {
+          expect(current.playback).toEqual(
+            Playback.Starting({ messageId: 'them-m', startSeconds: 0 }),
+          )
+        }),
+        Command.expectNone(),
+      )
+    })
+
+    test('a note that is not ready does not play', () => {
+      story(
+        update,
+        given(withMedia([note('n', 0)], { 'them-n': MediaState.Loading() })),
+        message(Message.ClickedPlayAudio({ messageId: 'them-n' })),
+        message(
+          Message.UpdatedAudioPosition({
+            messageId: 'them-n',
+            positionSeconds: 3,
+          }),
+        ),
+        model(current => {
+          expect(current.playback).toEqual(Playback.Idle())
+        }),
+        Command.expectNone(),
+      )
+    })
+
+    test('moving the position seeks the note that is on, and starts another from there', () => {
+      story(
+        update,
+        given(
+          withMedia(
+            [note('n', 0)],
+            READY_NOTE,
+            Playback.Paused({
+              messageId: 'them-n',
+              positionSeconds: 1,
+              maybeDurationSeconds: Option.some(12),
+            }),
+          ),
+        ),
+        message(
+          Message.UpdatedAudioPosition({
+            messageId: 'them-n',
+            positionSeconds: 6,
+          }),
+        ),
+        model(current => {
+          expect(current.playback).toEqual(
+            Playback.Paused({
+              messageId: 'them-n',
+              positionSeconds: 6,
+              maybeDurationSeconds: Option.some(12),
+            }),
+          )
+        }),
+        Command.expectExact(SeekAudio({ positionSeconds: 6 })),
+        Command.resolve(SeekAudio, Message.CompletedSeekAudio()),
+      )
+
+      story(
+        update,
+        given(withMedia([note('n', 0)], READY_NOTE)),
+        message(
+          Message.UpdatedAudioPosition({
+            messageId: 'them-n',
+            positionSeconds: 6,
+          }),
+        ),
+        model(current => {
+          expect(current.playback).toEqual(
+            Playback.Starting({ messageId: 'them-n', startSeconds: 6 }),
+          )
+        }),
+        Command.expectNone(),
+      )
+    })
+
+    test('a play the browser refuses leaves the player idle', () => {
+      story(
+        update,
+        given(
+          withMedia(
+            [note('n', 0)],
+            READY_NOTE,
+            Playback.Starting({ messageId: 'them-n', startSeconds: 0 }),
+          ),
+        ),
+        message(
+          Message.FailedAudioPlayback({
+            messageId: 'them-n',
+            reason: 'refused',
+          }),
+        ),
+        model(current => {
+          expect(current.playback).toEqual(Playback.Idle())
+          expect(current.media).toEqual(READY_NOTE)
+        }),
+      )
+    })
+
+    test('a note the element cannot play stops and is downloaded again', () => {
+      story(
+        update,
+        given(
+          withMedia(
+            [note('n', 0)],
+            READY_NOTE,
+            Playback.Starting({ messageId: 'them-n', startSeconds: 0 }),
+          ),
+        ),
+        message(
+          Message.FailedShowMedia({ messageId: 'them-n', url: 'blob:note' }),
+        ),
+        model(current => {
+          expect(current.playback).toEqual(Playback.Idle())
+          expect(current.media).toEqual({ 'them-n': MediaState.Loading() })
+        }),
+        Command.expectExact(download(note('n', 0), Option.some('blob:note'))),
+        Command.resolve(
+          DownloadMedia,
+          Message.SucceededDownloadMedia({
+            messageId: 'them-n',
+            url: 'blob:fresh',
+          }),
+        ),
+      )
+    })
+  })
+})
+
+describe('DownloadMedia', () => {
+  const makeDatabase = Effect.gen(function* () {
+    const context = yield* Layer.build(
+      Layer.mergeAll(
+        AuthStore.layerMemory,
+        MessageStore.layerMemory,
+        ChatStore.layerMemory,
+      ),
+    )
+
+    return {
+      auth: Context.get(context, AuthStore),
+      messages: Context.get(context, MessageStore),
+      chats: Context.get(context, ChatStore),
+      link: Link.Unlinked(),
+    }
+  })
+
+  const key: MessageKey = { remoteJid: CHAT, fromMe: false, id: 'P' }
+
+  const storedOf = (message: Proto.Message): StoredMessage => ({
+    key,
+    timestamp: BASE_SECONDS,
+    status: 0,
+    message: Proto.Message.encode(message),
+  })
+
+  const MEDIA_KEY = new Uint8Array(32).fill(7)
+
+  const PHOTO = storedOf({
+    imageMessage: {
+      mimetype: 'image/png',
+      mediaKey: MEDIA_KEY,
+      directPath: '/v/photo',
+    },
+  })
+
+  const unused = () => Effect.die('unused')
+
+  const clientDownloading = (
+    downloadMedia: WhatsAppClient['Service']['downloadMedia'],
+  ): WhatsAppClient['Service'] => ({
+    events: Stream.empty,
+    state: Effect.runSync(
+      SubscriptionRef.make<ConnectionState>(
+        ConnectionState.Closed({ code: 0, reason: '' }),
+      ),
+    ),
+    me: Effect.die('unused'),
+    closed: Effect.die('unused'),
+    sendText: unused,
+    sendMessage: unused,
+    sendMedia: unused,
+    downloadMedia,
+    requestMediaReupload: unused,
+    requestHistory: unused,
+    readMessages: unused,
+    modifyChat: unused,
+    syncAppState: unused,
+    sendReceipt: unused,
+    requestPairingCode: unused,
+    logout: Effect.die('unused'),
+    groupMetadata: unused,
+  })
+
+  const run = (
+    stored: ReadonlyArray<StoredMessage>,
+    maybeClient: Option.Option<WhatsAppClient['Service']>,
+    maybeBrokenUrl: Option.Option<string> = Option.none(),
+  ) =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        const database = yield* makeDatabase
+        yield* database.messages.upsert(stored)
+
+        return yield* DownloadMedia({
+          messageId: 'them-P',
+          key,
+          maybeBrokenUrl,
+        }).effect.pipe(
+          Effect.provideService(
+            Database._tag,
+            Ref.makeUnsafe(Option.some(database)),
+          ),
+          Effect.provideService(
+            Session._tag,
+            Ref.makeUnsafe(
+              Option.map(maybeClient, client => ({
+                client,
+                snapshot: { _tag: 'Closed' as const },
+              })),
+            ),
+          ),
+          Effect.provide(MediaCache.layer),
+        )
+      }).pipe(Effect.scoped),
+    )
+
+  test('downloads the media through the session and answers with a URL to show it from', async () => {
+    const result = await run(
+      [PHOTO],
+      Option.some(
+        clientDownloading(() => Effect.succeed(new Uint8Array([1, 2, 3]))),
+      ),
+    )
+
+    expect(result).toMatchObject({
+      _tag: 'SucceededDownloadMedia',
+      messageId: 'them-P',
+      url: expect.stringMatching(/^blob:/),
+    })
+  })
+
+  test('says it is not connected when the media is not held and there is no session', async () => {
+    expect(await run([PHOTO], Option.none())).toEqual(
+      Message.FailedDownloadMedia({
+        messageId: 'them-P',
+        reason: NOT_CONNECTED,
+      }),
+    )
+  })
+
+  test('says the media is not available when the message is not stored, or carries no key to decrypt it with', async () => {
+    const client = Option.some(clientDownloading(unused))
+    const withoutKey = storedOf({ imageMessage: { mimetype: 'image/png' } })
+
+    expect(await run([], client)).toEqual(
+      Message.FailedDownloadMedia({
+        messageId: 'them-P',
+        reason: 'Not available',
+      }),
+    )
+    expect(await run([withoutKey], client)).toEqual(
+      Message.FailedDownloadMedia({
+        messageId: 'them-P',
+        reason: 'Not available',
+      }),
+    )
+  })
+
+  test('does not download an animated sticker the browser cannot show', async () => {
+    const lottie = storedOf({
+      stickerMessage: { mimetype: 'application/was', mediaKey: MEDIA_KEY },
+    })
+
+    expect(await run([lottie], Option.some(clientDownloading(unused)))).toEqual(
+      Message.FailedDownloadMedia({
+        messageId: 'them-P',
+        reason: 'Cannot be shown here',
+      }),
+    )
+  })
+
+  test('says the phone no longer has media the CDN dropped and the phone could not upload again', async () => {
+    const expired = clientDownloading(() =>
+      Effect.fail(
+        new SendError({
+          reason: 'Media',
+          detail: 'expired',
+          cause: new MediaError({ reason: 'Expired', message: 'gone' }),
+        }),
+      ),
+    )
+
+    expect(await run([PHOTO], Option.some(expired))).toEqual(
+      Message.FailedDownloadMedia({
+        messageId: 'them-P',
+        reason: 'No longer on your phone',
+      }),
+    )
+  })
+
+  test('says the phone did not answer when a re-upload request goes unanswered, and that it could not download otherwise', async () => {
+    const unanswered = clientDownloading(() =>
+      Effect.fail(new SendError({ reason: 'Connection', detail: 'no answer' })),
+    )
+    const failed = clientDownloading(() =>
+      Effect.fail(new SendError({ reason: 'Media', detail: 'mac' })),
+    )
+
+    expect(await run([PHOTO], Option.some(unanswered))).toEqual(
+      Message.FailedDownloadMedia({
+        messageId: 'them-P',
+        reason: 'Your phone did not answer',
+      }),
+    )
+    expect(await run([PHOTO], Option.some(failed))).toEqual(
+      Message.FailedDownloadMedia({
+        messageId: 'them-P',
+        reason: 'Could not download',
+      }),
+    )
+  })
+
+  test('a broken URL the cache did not make is replaced by a fresh one', async () => {
+    const result = await run(
+      [PHOTO],
+      Option.some(clientDownloading(() => Effect.succeed(new Uint8Array([1])))),
+      Option.some('blob:from-an-earlier-page'),
+    )
+
+    expect(result).toMatchObject({ _tag: 'SucceededDownloadMedia' })
   })
 })

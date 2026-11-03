@@ -1,3 +1,4 @@
+import { Layer } from 'effect'
 import { Runtime } from 'foldkit'
 
 import { DownloadBus } from './ai/download'
@@ -8,6 +9,7 @@ import { Model } from './model'
 import { subscriptions } from './subscription'
 import { update } from './update'
 import { view } from './view'
+import { MediaCache } from './whatsapp/mediaCache'
 
 const application = Runtime.makeApplication({
   Model,
@@ -16,7 +18,7 @@ const application = Runtime.makeApplication({
   update,
   view,
   subscriptions,
-  resources: DownloadBus.layer,
+  resources: Layer.mergeAll(DownloadBus.layer, MediaCache.layer),
   managedResources,
   container: document.getElementById('root'),
   routing: {

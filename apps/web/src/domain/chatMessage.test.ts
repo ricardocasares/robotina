@@ -9,9 +9,11 @@ import {
   type DeliveryStatus,
   MessageContent,
   fromStored,
+  idOf,
   isBubble,
   previewText,
   sameKey,
+  showsMedia,
   statusFromCode,
 } from './chatMessage'
 
@@ -262,14 +264,40 @@ describe('fromStored: media', () => {
   test('an image with a caption', () => {
     expectContent(
       storedWith({ imageMessage: { caption: ' x ', mimetype: 'image/jpeg' } }),
-      MessageContent.Image({ maybeCaption: Option.some(' x ') }),
+      MessageContent.Image({
+        maybeCaption: Option.some(' x '),
+        maybeSize: Option.none(),
+      }),
     )
   })
 
   test('an image without a caption', () => {
     expectContent(
       storedWith({ imageMessage: { mimetype: 'image/jpeg' } }),
-      MessageContent.Image({ maybeCaption: Option.none() }),
+      MessageContent.Image({
+        maybeCaption: Option.none(),
+        maybeSize: Option.none(),
+      }),
+    )
+  })
+
+  test('an image keeps the size its sender recorded', () => {
+    expectContent(
+      storedWith({ imageMessage: { width: 1600, height: 1200 } }),
+      MessageContent.Image({
+        maybeCaption: Option.none(),
+        maybeSize: Option.some({ width: 1600, height: 1200 }),
+      }),
+    )
+  })
+
+  test('an image with a zero dimension has no size', () => {
+    expectContent(
+      storedWith({ imageMessage: { width: 1600, height: 0 } }),
+      MessageContent.Image({
+        maybeCaption: Option.none(),
+        maybeSize: Option.none(),
+      }),
     )
   })
 
@@ -300,6 +328,24 @@ describe('fromStored: media', () => {
       MessageContent.Audio({
         isVoiceNote: true,
         maybeSeconds: Option.some(14),
+        waveform: [],
+      }),
+    )
+  })
+
+  test('a voice note keeps its waveform', () => {
+    expectContent(
+      storedWith({
+        audioMessage: {
+          ptt: true,
+          seconds: 3,
+          waveform: new Uint8Array([0, 50, 100]),
+        },
+      }),
+      MessageContent.Audio({
+        isVoiceNote: true,
+        maybeSeconds: Option.some(3),
+        waveform: [0, 50, 100],
       }),
     )
   })
@@ -307,7 +353,11 @@ describe('fromStored: media', () => {
   test('an audio file without length or ptt flag', () => {
     expectContent(
       storedWith({ audioMessage: { mimetype: 'audio/mpeg' } }),
-      MessageContent.Audio({ isVoiceNote: false, maybeSeconds: Option.none() }),
+      MessageContent.Audio({
+        isVoiceNote: false,
+        maybeSeconds: Option.none(),
+        waveform: [],
+      }),
     )
   })
 
@@ -494,7 +544,74 @@ describe('fromStored: wrappers', () => {
           message: { imageMessage: { caption: 'once' } },
         },
       }),
-      MessageContent.Image({ maybeCaption: Option.some('once') }),
+      MessageContent.Image({
+        maybeCaption: Option.some('once'),
+        maybeSize: Option.none(),
+      }),
+    )
+  })
+
+  test('the HD copy a phone sends after a photo is another version of it', () => {
+    const hdCopy = {
+      associationType: Proto.MessageAssociationType.HD_IMAGE_DUAL_UPLOAD,
+      parentMessageKey: messageKey('PHOTO'),
+    }
+
+    expectContent(
+      storedWith({
+        associatedChildMessage: {
+          message: {
+            imageMessage: { mimetype: 'image/jpeg', width: 4000, height: 3000 },
+            messageContextInfo: { messageAssociation: hdCopy },
+          },
+        },
+      }),
+      MessageContent.AlternateVersion(),
+    )
+    expectContent(
+      storedWith({
+        messageContextInfo: { messageAssociation: hdCopy },
+        associatedChildMessage: { message: { imageMessage: {} } },
+      }),
+      MessageContent.AlternateVersion(),
+    )
+  })
+
+  test('the video of a motion photo, and the HD copy of a video, are other versions too', () => {
+    for (const associationType of [
+      Proto.MessageAssociationType.MOTION_PHOTO,
+      Proto.MessageAssociationType.HD_VIDEO_DUAL_UPLOAD,
+      Proto.MessageAssociationType.HEVC_VIDEO_DUAL_UPLOAD,
+    ]) {
+      expectContent(
+        storedWith({
+          associatedChildMessage: {
+            message: {
+              videoMessage: {},
+              messageContextInfo: { messageAssociation: { associationType } },
+            },
+          },
+        }),
+        MessageContent.AlternateVersion(),
+      )
+    }
+  })
+
+  test('an item of an album is a photo of its own', () => {
+    expectContent(
+      storedWith({
+        imageMessage: { mimetype: 'image/jpeg' },
+        messageContextInfo: {
+          messageAssociation: {
+            associationType: Proto.MessageAssociationType.MEDIA_ALBUM,
+            parentMessageKey: messageKey('ALBUM'),
+          },
+        },
+      }),
+      MessageContent.Image({
+        maybeCaption: Option.none(),
+        maybeSize: Option.none(),
+      }),
     )
   })
 
@@ -611,12 +728,20 @@ describe('fromStored: what is not a plain message', () => {
 
 const everyContent: ReadonlyArray<MessageContent> = [
   MessageContent.Text({ text: 'hi' }),
-  MessageContent.Image({ maybeCaption: Option.none() }),
+  MessageContent.Image({
+    maybeCaption: Option.none(),
+    maybeSize: Option.none(),
+  }),
   MessageContent.Video({ maybeCaption: Option.none(), isGif: false }),
-  MessageContent.Audio({ isVoiceNote: false, maybeSeconds: Option.none() }),
+  MessageContent.Audio({
+    isVoiceNote: false,
+    maybeSeconds: Option.none(),
+    waveform: [],
+  }),
   MessageContent.Document({ maybeFileName: Option.none() }),
   MessageContent.Sticker(),
   MessageContent.Reaction({ emoji: '👍', targetKey: messageKey('T') }),
+  MessageContent.AlternateVersion(),
   MessageContent.Deleted(),
   MessageContent.System({ stubType: 27, parameters: [] }),
   MessageContent.Unsupported({ kind: 'protocolMessage' }),
@@ -624,7 +749,7 @@ const everyContent: ReadonlyArray<MessageContent> = [
 ]
 
 describe('isBubble', () => {
-  test('a reaction and uninterpreted protocol traffic are not rows of the thread', () => {
+  test('a reaction, another version of a message and uninterpreted protocol traffic are not rows of the thread', () => {
     expect(
       everyContent.map(content => [content._tag, isBubble(content)]),
     ).toEqual([
@@ -635,6 +760,7 @@ describe('isBubble', () => {
       ['Document', true],
       ['Sticker', true],
       ['Reaction', false],
+      ['AlternateVersion', false],
       ['Deleted', true],
       ['System', true],
       ['Unsupported', false],
@@ -652,18 +778,31 @@ describe('previewText', () => {
 
   test('an image', () => {
     expect(
-      previewText(MessageContent.Image({ maybeCaption: Option.none() })),
+      previewText(
+        MessageContent.Image({
+          maybeCaption: Option.none(),
+          maybeSize: Option.none(),
+        }),
+      ),
     ).toBe('Photo')
     expect(
       previewText(
-        MessageContent.Image({ maybeCaption: Option.some('sunset') }),
+        MessageContent.Image({
+          maybeCaption: Option.some('sunset'),
+          maybeSize: Option.none(),
+        }),
       ),
     ).toBe('Photo · sunset')
   })
 
   test('an empty caption reads as no caption', () => {
     expect(
-      previewText(MessageContent.Image({ maybeCaption: Option.some('') })),
+      previewText(
+        MessageContent.Image({
+          maybeCaption: Option.some(''),
+          maybeSize: Option.none(),
+        }),
+      ),
     ).toBe('Photo')
   })
 
@@ -702,6 +841,7 @@ describe('previewText', () => {
         MessageContent.Audio({
           isVoiceNote: true,
           maybeSeconds: Option.some(9),
+          waveform: [],
         }),
       ),
     ).toBe('Voice message')
@@ -710,6 +850,7 @@ describe('previewText', () => {
         MessageContent.Audio({
           isVoiceNote: false,
           maybeSeconds: Option.none(),
+          waveform: [],
         }),
       ),
     ).toBe('Audio')
@@ -786,5 +927,80 @@ describe('sameKey', () => {
 
   test('the participant does not tell messages apart', () => {
     expect(sameKey(base, messageKey('A', { participant: MEMBER }))).toBe(true)
+  })
+})
+
+describe('idOf', () => {
+  test('tells my messages from theirs with the same id', () => {
+    expect(idOf(messageKey('X'))).toBe('them-X')
+    expect(idOf(messageKey('X', { fromMe: true }))).toBe('me-X')
+  })
+})
+
+describe('showsMedia', () => {
+  test('photos, stickers and audio are downloaded to be shown; nothing else is', () => {
+    expect(
+      [
+        MessageContent.Image({
+          maybeCaption: Option.none(),
+          maybeSize: Option.none(),
+        }),
+        MessageContent.Sticker(),
+        MessageContent.Audio({
+          isVoiceNote: true,
+          maybeSeconds: Option.none(),
+          waveform: [],
+        }),
+        MessageContent.Video({ maybeCaption: Option.none(), isGif: false }),
+        MessageContent.Document({ maybeFileName: Option.none() }),
+        MessageContent.Text({ text: 'hi' }),
+      ].map(showsMedia),
+    ).toEqual([true, true, true, false, false, false])
+  })
+})
+
+describe('stored content written before the media fields', () => {
+  const codec = Schema.fromJsonString(Schema.toCodecJson(MessageContent))
+
+  test('an image reads without a size', () => {
+    expect(
+      Schema.decodeSync(codec)(
+        JSON.stringify({ _tag: 'Image', maybeCaption: { _tag: 'None' } }),
+      ),
+    ).toEqual(
+      MessageContent.Image({
+        maybeCaption: Option.none(),
+        maybeSize: Option.none(),
+      }),
+    )
+  })
+
+  test('audio reads without a waveform', () => {
+    expect(
+      Schema.decodeSync(codec)(
+        JSON.stringify({
+          _tag: 'Audio',
+          isVoiceNote: true,
+          maybeSeconds: { _tag: 'Some', value: 4 },
+        }),
+      ),
+    ).toEqual(
+      MessageContent.Audio({
+        isVoiceNote: true,
+        maybeSeconds: Option.some(4),
+        waveform: [],
+      }),
+    )
+  })
+
+  test('the fields round-trip once written', () => {
+    const image = MessageContent.Image({
+      maybeCaption: Option.some('venue'),
+      maybeSize: Option.some({ width: 4, height: 3 }),
+    })
+
+    expect(Schema.decodeSync(codec)(Schema.encodeSync(codec)(image))).toEqual(
+      image,
+    )
   })
 })

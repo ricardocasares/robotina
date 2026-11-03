@@ -68,6 +68,10 @@ app adds are:
 | `src/domain/chatMessage.ts`                 | thread     | `ChatMessage`, `MessageContent`, `DeliveryStatus`: a stored message decoded for the UI. |
 | `src/domain/thread.ts`                      | thread     | `Thread`: the loaded messages of one chat and where older ones come from.               |
 | `src/domain/messageTime.ts`                 | thread     | Clock, list and day labels for message timestamps.                                      |
+| `src/domain/mediaSize.ts`                   | thread     | `MediaSize`: an image's recorded size and the box the thread draws it in.               |
+| `src/domain/waveform.ts`                    | thread     | `Waveform`: a voice note's loudness samples and the bar heights drawn from them.        |
+| `src/domain/mediaState.ts`                  | thread     | `MediaState`: where the media of one message stands in the open thread.                 |
+| `src/domain/playback.ts`                    | thread     | `Playback`: the thread's one audio player and its transitions.                          |
 | `src/domain/ownership.ts`                   | integrator | `Ownership`: whether Robotina runs in this tab, and the tab lock's requirements.        |
 | `src/whatsapp/tabLock.ts`                   | integrator | The two Web Locks: the `TabLock` resource, `evictOtherTab`, `databaseLock`.             |
 | `src/whatsapp/database.ts`                  | integrator | The PGlite database, the `Database` resource, `DatabaseState`.                          |
@@ -75,10 +79,11 @@ app adds are:
 | `src/whatsapp/events.ts`                    | integrator | `WhatsAppEvent` → root and chat-page Messages.                                          |
 | `src/whatsapp/chatStore.ts`                 | store      | `ChatStore`: the `Directory` held in memory and persisted in SQL.                       |
 | `src/whatsapp/projector.ts`                 | store      | Folds the client's events into the `ChatStore`.                                         |
+| `src/whatsapp/mediaCache.ts`                | integrator | `MediaCache`: decrypted media in the Cache API and the object URLs it is shown from.    |
 | `src/page/chat/page.ts`                     | integrator | The chat area: link page or list + thread, the forwarded events, the clock.             |
 | `src/page/chat/link/**`                     | link       | The link page: QR code, countdown, pairing code, refresh.                               |
 | `src/page/chat/list/**`                     | list       | The chat list: search, filter chips, rows.                                              |
-| `src/page/chat/thread/**`                   | thread     | The conversation: header, messages, loading older ones, the composer.                   |
+| `src/page/chat/thread/**`                   | thread     | The conversation: header, messages and their media, loading older ones, the composer.   |
 | `src/domain/account.ts`                     | data       | `AccountDetails`: what the credentials say about the account and this device.           |
 | `src/domain/directorySummary.ts`            | data       | `DirectorySummary`: counts over the `Directory` for the WhatsApp settings page.         |
 | `src/page/settings/whatsapp/**`             | whatsapp   | The WhatsApp settings page: link, account details, unlink with confirmation.            |
@@ -342,8 +347,10 @@ Two rules make the illegal states unrepresentable:
 config excludes PGlite from dependency pre-bundling because it loads its own
 WASM and data bundle. The browser layers come from `@effect/platform-browser`
 (`BrowserSocket.layerWebSocketConstructor`, `BrowserCrypto.layerSecureRandom`)
-and `effect/http` (`FetchHttpClient.layer`, for the media CDN, which this
-slice does not call).
+and `effect/http` (`FetchHttpClient.layer`, for the media CDN). The CDN
+answers a page's `GET`s as long as the request carries no tracing headers
+(`src/whatsapp/session.ts` turns propagation off), so media downloads in the
+browser without a proxy.
 
 ### Domain types
 
@@ -509,15 +516,20 @@ export const DeliveryStatus = Schema.Literals([
 export const statusFromCode: (status: number) => DeliveryStatus // WebMessageInfo.Status; unknown codes are 'Pending'
 export const MessageContent = defineTaggedUnion({
   Text: { text: Schema.String },
-  Image: { maybeCaption: Schema.Option(Schema.String) },
+  Image: {
+    maybeCaption: Schema.Option(Schema.String),
+    maybeSize: Schema.Option(MediaSize), // width and height from the message; None in rows stored before the field
+  },
   Video: { maybeCaption: Schema.Option(Schema.String), isGif: Schema.Boolean },
   Audio: {
     isVoiceNote: Schema.Boolean,
     maybeSeconds: Schema.Option(Schema.Int),
+    waveform: Waveform, // the voice note's 64 samples (0–100); [] for audio files and rows stored before the field
   },
   Document: { maybeFileName: Schema.Option(Schema.String) },
   Sticker: {},
   Reaction: { emoji: Schema.String, targetKey: MessageKey },
+  AlternateVersion: {}, // another version of a message the thread shows: the HD copy of a photo or video (HD_*_DUAL_UPLOAD), the video of a motion photo (MOTION_PHOTO)
   Deleted: {}, // a protocolMessage REVOKE
   System: { stubType: Schema.Int, parameters: Schema.Array(Schema.String) }, // group events, missed calls, e2e notices
   Unsupported: { kind: Schema.String }, // the proto field name, or 'undecodable'
@@ -533,9 +545,11 @@ export const ChatMessage = Schema.Struct({
   content: MessageContent,
 })
 export const fromStored: (stored: StoredMessage) => Option<ChatMessage> // None when remoteJid is not a ChatJid; decoding goes through Proto.Message.decode and Messages.unwrapMessage
-export const isBubble: (content: MessageContent) => boolean // Reaction and Unsupported protocol traffic are not shown as rows; System is a centred row
+export const isBubble: (content: MessageContent) => boolean // Reaction, AlternateVersion and Unsupported protocol traffic are not shown as rows (nor as the chat list's preview); System is a centred row
 export const previewText: (content: MessageContent) => string // 'Photo', 'Photo · caption', 'Video', 'GIF', 'Voice message', 'Audio', 'Document · name', 'Sticker', 'This message was deleted', the text itself, …
 export const sameKey: (a: MessageKey, b: MessageKey) => boolean
+export const idOf: (key: MessageKey) => string // 'me-<id>' | 'them-<id>': the thread files rows and media under it
+export const showsMedia: (content: MessageContent) => boolean // Image, Sticker, Audio: the thread downloads their media to show it
 ```
 
 ```ts
@@ -620,6 +634,54 @@ export const dayLabel: (
 ) => string // 'Today', 'Yesterday', weekday within 6 days, else a long date
 export const dayKey: (seconds: number, options?: Options) => string // 'YYYY-MM-DD' in the zone, for grouping
 export const longDate: (seconds: number, options?: Options) => string // '14 March 2025': dayLabel's fallback, and the WhatsApp page's dates
+```
+
+```ts
+// src/domain/mediaSize.ts
+export const MediaSize = Schema.Struct({
+  width: Schema.Int,
+  height: Schema.Int,
+})
+export const fromDimensions: (
+  maybeWidth?: number,
+  maybeHeight?: number,
+) => Option<MediaSize> // None when either is missing or zero
+export type Bounds = Readonly<{ maxWidth; maxHeight; minWidth; minHeight }>
+export const fit: (size: MediaSize, bounds: Bounds) => MediaSize // scaled down (never up) within the maximum, then raised to the minimum; the image covers the box
+```
+
+```ts
+// src/domain/waveform.ts
+export const Waveform = Schema.Array(Schema.Int)
+export const fromBytes: (bytes?: Uint8Array) => Waveform
+export const levels: (
+  waveform: Waveform,
+  count: number,
+) => ReadonlyArray<number> // count bars in [0, 1], the loudest full height; all zeros when empty or silent
+```
+
+```ts
+// src/domain/mediaState.ts
+export const MediaState = defineTaggedUnion({
+  Loading: {},
+  Ready: { url: Schema.String }, // an object URL from the MediaCache
+  AwaitingConnection: {}, // not held here and the session is down; downloaded once it connects
+  Failed: { reason: Schema.String },
+})
+export const maybeUrl, isLoading, isFailed, isAwaitingConnection
+```
+
+```ts
+// src/domain/playback.ts
+export const Playback = defineTaggedUnion({
+  Idle: {},
+  Starting: { messageId, startSeconds }, // asked for; its element has not begun playing
+  Playing: { messageId, positionSeconds, maybeDurationSeconds },
+  Paused: { messageId, positionSeconds, maybeDurationSeconds },
+})
+export const start, playing, paused, progressed, seek, ended, stop // each event about another note leaves the player as it is
+export const maybeActiveId, isActive, positionSecondsOf
+export const formatSeconds: (seconds: number) => string // '0:07', '1:23', '1:02:03'
 ```
 
 ```ts
@@ -773,8 +835,9 @@ rest, and only acts while the database is `Ready` with a `Linked` link:
   dialog says so beforehand.
 - `Forgetting` wants no connection, so the resource is released. Entering it
   issues `ForgetAccount`: `Database.get` → `auth.clear`, `messages.clear`,
-  `chats.clear` → `CompletedForgetAccount` or `FailedForgetAccount
-{ reason }`.
+  `chats.clear`, then `MediaCache.clear` (the held URLs revoked, the
+  `robotina-media` cache deleted) → `CompletedForgetAccount` or
+  `FailedForgetAccount { reason }`.
 - `CompletedForgetAccount` sets the link `Unlinked`, tells the chat area
   (`ChatArea.informAccountForgotten`: no open thread, an empty directory,
   no sync progress) and starts the next attempt, which pairs and shows a
@@ -1101,6 +1164,8 @@ export const Model = Schema.Struct({
   list: VirtualList.Model,
   draft: Schema.String,
   send: SendState,
+  media: Schema.Record(Schema.String, MediaState), // by `idOf(key)`
+  playback: Playback,
 })
 export const Message = defineMessageUnion({
   GotListMessage: { message: VirtualList.Message },
@@ -1118,6 +1183,21 @@ export const Message = defineMessageUnion({
   ClickedSend: {},
   SucceededSendText: { message: ChatMessage },
   FailedSendText: { reason },
+  SucceededDownloadMedia: { messageId, url },
+  FailedDownloadMedia: { messageId, reason },
+  ClickedRetryMedia: { messageId },
+  FailedShowMedia: { messageId, url }, // an <img> or the <audio> could not load the URL
+  ClickedPlayAudio: { messageId },
+  ClickedPauseAudio: { messageId },
+  UpdatedAudioPosition: { messageId, positionSeconds },
+  StartedAudioPlayback: { messageId }, // the PlayAudio Mount relays the element's events
+  PausedAudioPlayback: { messageId, positionSeconds },
+  ProgressedAudioPlayback: { messageId, positionSeconds, maybeDurationSeconds },
+  EndedAudioPlayback: { messageId },
+  FailedAudioPlayback: { messageId, reason },
+  CompletedPauseAudio: {},
+  CompletedResumeAudio: {},
+  CompletedSeekAudio: {},
 })
 export const init: (chatJid: ChatJid, aliases?: ReadonlyArray<ChatJid>) => Model
 export const boot: (chatJid: ChatJid, aliases?: ReadonlyArray<ChatJid>) => Update.Return<Model, Message, Requirements> // init + LoadMessages for the first page
@@ -1177,9 +1257,67 @@ PAGE_SIZE })`) and `AskingPhone`, with `WaitForHistoryAnswer` (30 s)
   `Thread.rows` (`Day` rows centred, `Message` rows as bubbles: mine on the
   right in `bg-primary`, theirs on the left in `bg-muted`, the sender's
   `senderName` above a group message, the clock and the status ticks for
-  mine; media as an icon and `previewText`; `System` rows centred and
-  muted), a top row that says "Loading…", "Asking your phone for older
-  messages…" or the failure, and the composer.
+  mine; photos, stickers and audio as below, video and documents as an icon
+  and `previewText`; `System` rows centred and muted), a top row that says
+  "Loading…", "Asking your phone for older messages…" or the failure, and
+  the composer.
+
+#### Media
+
+Photos, stickers and audio show their media; video and documents stay a
+line of text.
+
+- **Downloading.** Every message that enters the thread (a page, a live
+  message) and `showsMedia` gets `MediaState.Loading` and a
+  `DownloadMedia { messageId, key, maybeBrokenUrl }`, newest first since the
+  list opens at the end. The Command asks the `MediaCache` (an app-lifetime
+  `resources` Layer) for an object URL: one it holds, else the bytes from the
+  Cache API (`robotina-media`, one entry per message, the mimetype as its
+  `Content-Type`), else `Database.get` → `messages.get(key)` → the media's
+  mimetype → `Session.get` → `client.downloadMedia(stored)` (which asks the
+  phone to upload media the CDN dropped), stored and then held. At most three
+  downloads run at once; the 200 most recently used URLs are held and the
+  rest revoked. Before downloading it refuses what the browser cannot show:
+  a sticker that is not an image (an animated Lottie sticker) and audio
+  whose mimetype `canPlayType` rejects. → `SucceededDownloadMedia` (Ready)
+  or `FailedDownloadMedia`: `Not connected` becomes `AwaitingConnection`,
+  which `informConnected` downloads again; anything else is `Failed` with a
+  short reason ('No longer on your phone', 'Your phone did not answer',
+  'Could not download', 'Cannot be shown here', 'Not available') and a
+  `Try again` button. A result for media that is no longer `Loading` changes
+  nothing.
+- **A URL that does not load.** An `<img>` error, or the audio element's,
+  is `FailedShowMedia { messageId, url }`: the media downloads again with
+  that URL as `maybeBrokenUrl`. A URL the cache still holds means the bytes
+  are broken: the cache drops them and the media fails with 'Cannot be shown
+  here'. Any other URL (revoked to make room, or made by the page before a
+  dev reload) is simply replaced.
+- **Photos** fill their bubble (`p-1`) in a box `MediaSize.fit` computes from
+  the message's size (at most 260 × 320, at least 120 × 96; 260 × 195 when
+  the message has none), so the row does not grow when the image arrives;
+  the image covers the box and links to itself in a new tab. The caption
+  sits under it. While loading, a `Skeleton` with the photo icon; waiting
+  and failed states say so in the box.
+- **Stickers** stand on the page without a bubble, 128 px square, with the
+  clock and ticks on a small pill under them.
+- **Audio** is a player in the bubble: a round play/pause button (a spinner
+  while loading, a retry button when failed), the waveform as 36 bars
+  (`Waveform.levels`; a plain track for audio without one) with the played
+  part in the strong colour, and a transparent range input over it that
+  seeks and gives the player a keyboard. Under it, the position while the
+  note is on and its length otherwise, or the reason it cannot play.
+- **Playing.** The thread has one `<audio>` element, outside the list so a
+  note plays on while its row scrolls out of the virtual window, keyed by
+  the active note and present while `playback` names a note whose media is
+  `Ready`. `ClickedPlayAudio` starts a note (`Starting`, from 0) in place of
+  any other, or resumes the paused one (`ResumeAudio`); `ClickedPauseAudio`
+  is `PauseAudio`; `UpdatedAudioPosition` seeks the active note
+  (`SeekAudio`) or starts another from there. The `PlayAudio` Mount
+  (`Mount.defineStream`) listens to the element, then plays it from
+  `startSeconds` (not in a render time travel installs) and relays
+  `playing`, `pause`, `timeupdate`/`durationchange`, `ended` and `error`;
+  those Messages, not the clicks, move `playback`. The end leaves the note
+  paused at 0; a play the browser refuses leaves the player `Idle`.
 
 ### Names
 
@@ -1449,8 +1587,18 @@ task, one dev server port per task.
 - Opening a chat zeroes its unread count in this browser only; no read
   receipt reaches the phone or the sender yet (`client.readMessages` and the
   `MarkRead` app-state change are the next step).
-- Media is shown as its kind and caption; nothing is downloaded, since the
-  CDN's CORS policy needs a proxy of our own.
+- Video and documents are still shown as their kind and caption. The
+  inline thumbnails (`jpegThumbnail`) are not used yet, so media that
+  cannot be downloaded is an empty box with the reason.
+- A photo sent in HD shows its standard copy; the HD copy that follows it is
+  hidden (`AlternateVersion`) rather than shown in its place, and an HD copy
+  whose photo never reached the browser shows nothing.
+- The client stores each message re-encoded from what its proto decodes, so
+  a field the proto does not define is gone by the time the message is
+  stored. A message type the proto learns later reads as "Unsupported
+  message" in every message stored before it did.
+- Media in the Cache API is never evicted by the app while the browser stays
+  linked; only unlinking removes it.
 - Polls, locations, contact cards and other message types the package's
   proto does not decode show as "Unsupported message"; the protocol traffic
   it decodes but the app does not interpret (edits, key shares) is hidden.

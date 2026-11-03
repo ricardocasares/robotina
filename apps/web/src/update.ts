@@ -43,6 +43,7 @@ import {
   DatabaseState,
   linkOfState,
 } from './whatsapp/database'
+import { MediaCache } from './whatsapp/mediaCache'
 import { Session, type SessionService } from './whatsapp/session'
 import { evictOtherTab } from './whatsapp/tabLock'
 
@@ -132,13 +133,14 @@ export const Logout = Command.define('Logout', {
     ),
 })
 
-/** Wipes what the browser keeps of the account it unlinked: the credentials first, then the stored messages and the chats. */
+/** Wipes what the browser keeps of the account it unlinked: the credentials first, then the stored messages, the chats and the media they showed. */
 export const ForgetAccount = Command.define('ForgetAccount', {
   messages: [Message.CompletedForgetAccount, Message.FailedForgetAccount],
   execute: Database.get.pipe(
     Effect.flatMap(({ auth, messages, chats }) =>
       Effect.all([auth.clear, messages.clear, chats.clear], { discard: true }),
     ),
+    Effect.andThen(MediaCache.use(({ clear }) => clear)),
     Effect.as(Message.CompletedForgetAccount()),
     Effect.catch(failure =>
       Effect.succeed(
@@ -164,10 +166,11 @@ export const EvictOtherTab = Command.define('EvictOtherTab', {
 
 // FOLDS
 
-/** What the root's Commands may reach: the engine resource, the download bus, the database and the session. */
+/** What the root's Commands may reach: the engine resource, the download bus, the media cache, the database and the session. */
 export type Requirements =
   | EngineService
   | DownloadBus
+  | MediaCache
   | DatabaseService
   | SessionService
 

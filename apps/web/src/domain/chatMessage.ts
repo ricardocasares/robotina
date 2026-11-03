@@ -1,10 +1,12 @@
-import { Match, Option, Result, Schema, String, pipe } from 'effect'
+import { Effect, Match, Option, Result, Schema, String, pipe } from 'effect'
 import { defineTaggedUnion } from 'foldkit/schema'
 
 import { MessageKey, Messages, Proto } from '@robotina/whatsapp'
 import type { StoredMessage } from '@robotina/whatsapp'
 
 import { ChatJid, decode as decodeChatJid } from './chatJid'
+import * as MediaSize from './mediaSize'
+import * as Waveform from './waveform'
 
 /**
  * A stored message decoded for the UI: who sent it, when, whether it got
@@ -35,17 +37,33 @@ export const statusFromCode = (status: number): DeliveryStatus =>
     Match.orElse(() => 'Pending'),
   )
 
+/**
+ * The chat list persists each chat's last message, content included, so a
+ * field added to a variant reads with a default from rows written before it
+ * existed.
+ */
+const withStoredDefault = <S extends Schema.Top>(schema: S, value: S['Type']) =>
+  schema.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(value)))
+
 export const MessageContent = defineTaggedUnion({
   Text: { text: Schema.String },
-  Image: { maybeCaption: Schema.Option(Schema.String) },
+  Image: {
+    maybeCaption: Schema.Option(Schema.String),
+    maybeSize: withStoredDefault(
+      Schema.Option(MediaSize.MediaSize),
+      Option.none(),
+    ),
+  },
   Video: { maybeCaption: Schema.Option(Schema.String), isGif: Schema.Boolean },
   Audio: {
     isVoiceNote: Schema.Boolean,
     maybeSeconds: Schema.Option(Schema.Int),
+    waveform: withStoredDefault(Waveform.Waveform, []),
   },
   Document: { maybeFileName: Schema.Option(Schema.String) },
   Sticker: {},
   Reaction: { emoji: Schema.String, targetKey: MessageKey },
+  AlternateVersion: {},
   Deleted: {},
   System: { stubType: Schema.Int, parameters: Schema.Array(Schema.String) },
   Unsupported: { kind: Schema.String },
@@ -67,14 +85,27 @@ export type ChatMessage = typeof ChatMessage.Type
 export const sameKey = (a: MessageKey, b: MessageKey): boolean =>
   a.id === b.id && a.remoteJid === b.remoteJid && a.fromMe === b.fromMe
 
+/** The message's id within its chat: the key's id and the side that sent it. Rows and media are filed under it. */
+export const idOf = (key: MessageKey): string =>
+  `${key.fromMe ? 'me' : 'them'}-${key.id}`
+
+/** Whether the thread downloads the media of the content to show it: photos, stickers and audio. */
+export const showsMedia = (content: MessageContent): boolean =>
+  MessageContent.matchOrElse<boolean>(
+    content,
+    { Image: () => true, Sticker: () => true, Audio: () => true },
+    () => false,
+  )
+
 const PROTOCOL_KIND = 'protocolMessage'
 
-/** Whether the content is shown as a row of the thread: reactions and the protocol traffic the app does not interpret are not. */
+/** Whether the content is shown as a row of the thread: reactions, other versions of a message already shown, and the protocol traffic the app does not interpret are not. */
 export const isBubble = (content: MessageContent): boolean =>
   MessageContent.matchOrElse<boolean>(
     content,
     {
       Reaction: () => false,
+      AlternateVersion: () => false,
       Unsupported: ({ kind }) => kind !== PROTOCOL_KIND,
     },
     () => true,
@@ -104,6 +135,7 @@ export const previewText = (content: MessageContent): string =>
     Document: ({ maybeFileName }) => withDetail('Document', maybeFileName),
     Sticker: () => 'Sticker',
     Reaction: ({ emoji }) => reactionPreview(emoji),
+    AlternateVersion: () => 'Another version of a photo or video',
     Deleted: () => 'This message was deleted',
     System: () => 'System message',
     Unsupported: () => 'Unsupported message',
@@ -128,6 +160,7 @@ const imageContent: Extractor = message =>
     Option.map(image =>
       MessageContent.Image({
         maybeCaption: Option.fromNullishOr(image.caption),
+        maybeSize: MediaSize.fromDimensions(image.width, image.height),
       }),
     ),
   )
@@ -158,6 +191,7 @@ const audioContent: Extractor = message =>
       MessageContent.Audio({
         isVoiceNote: audio.ptt ?? false,
         maybeSeconds: Option.fromNullishOr(audio.seconds),
+        waveform: Waveform.fromBytes(audio.waveform),
       }),
     ),
   )
@@ -254,11 +288,29 @@ const contentOfMessage = (
     Option.getOrElse(() => unsupportedContent(message)),
   )
 
+/** The associations that make a message another version of its parent: the HD copy of a photo or video, the video of a motion photo. */
+const ALTERNATE_VERSION_TYPES: ReadonlyArray<Proto.MessageAssociationType> = [
+  Proto.MessageAssociationType.HD_IMAGE_DUAL_UPLOAD,
+  Proto.MessageAssociationType.HD_VIDEO_DUAL_UPLOAD,
+  Proto.MessageAssociationType.HEVC_VIDEO_DUAL_UPLOAD,
+  Proto.MessageAssociationType.MOTION_PHOTO,
+]
+
+const isAlternateVersion = (message: Proto.Message): boolean =>
+  Option.exists(
+    Messages.messageAssociation(message),
+    ({ associationType }) =>
+      associationType !== undefined &&
+      ALTERNATE_VERSION_TYPES.includes(associationType),
+  )
+
 const contentOfBytes = (own: MessageKey, bytes: Uint8Array): MessageContent =>
   Result.match(Proto.Message.decode(bytes), {
     onFailure: () => MessageContent.Unsupported({ kind: 'undecodable' }),
     onSuccess: message =>
-      contentOfMessage(own, Messages.unwrapMessage(message)),
+      isAlternateVersion(message)
+        ? MessageContent.AlternateVersion()
+        : contentOfMessage(own, Messages.unwrapMessage(message)),
   })
 
 const contentOfStub = (stored: StoredMessage): MessageContent =>

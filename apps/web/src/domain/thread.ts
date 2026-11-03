@@ -5,7 +5,13 @@ import { modifyFields } from 'foldkit/struct'
 import { MessageKey } from '@robotina/whatsapp'
 
 import { ChatJid } from './chatJid'
-import { ChatMessage, DeliveryStatus, isBubble, sameKey } from './chatMessage'
+import {
+  ChatMessage,
+  DeliveryStatus,
+  idOf,
+  isBubble,
+  sameKey,
+} from './chatMessage'
 import { dayKey } from './messageTime'
 
 /**
@@ -251,8 +257,7 @@ export const rowKey = (row: ThreadRow): string =>
   ThreadRow.match(row, {
     Beginning: () => 'beginning',
     Day: ({ id }) => id,
-    Message: ({ message }) =>
-      `${message.key.fromMe ? 'me' : 'them'}-${message.key.id}`,
+    Message: ({ message }) => idOf(message.key),
   })
 
 const dayRow = (

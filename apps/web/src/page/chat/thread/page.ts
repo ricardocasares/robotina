@@ -7,11 +7,16 @@ import {
   Option,
   Order,
   Predicate,
+  Queue,
+  Record,
+  Result,
   Schema,
+  Stream,
   String,
   pipe,
 } from 'effect'
-import { Command, ManagedResource, Submodel, Update } from 'foldkit'
+import type { Scope } from 'effect'
+import { Command, ManagedResource, Mount, Submodel, Update } from 'foldkit'
 import type { Html, HtmlBuilder } from 'foldkit/html'
 import { defineMessageUnion } from 'foldkit/message'
 import { defineTaggedUnion } from 'foldkit/schema'
@@ -25,8 +30,15 @@ import {
   Textarea,
   VirtualList,
 } from '@robotina/ui'
-import { MessageKey } from '@robotina/whatsapp'
+import {
+  DEFAULT_MIMETYPES,
+  MediaError,
+  MessageKey,
+  Proto,
+  mediaContent,
+} from '@robotina/whatsapp'
 import type {
+  MediaKind,
   MessageStoreError,
   SendError,
   StoredMessage,
@@ -38,14 +50,29 @@ import {
   ChatMessage,
   DeliveryStatus,
   fromStored,
+  idOf,
+  showsMedia,
 } from '../../../domain/chatMessage'
 import * as Directory from '../../../domain/directory'
+import {
+  MediaState,
+  isAwaitingConnection,
+  isFailed,
+  isLoading,
+  maybeUrl,
+} from '../../../domain/mediaState'
 import { dayLabel } from '../../../domain/messageTime'
 import * as PhoneNumber from '../../../domain/phoneNumber'
+import * as Playback from '../../../domain/playback'
 import { type SessionState, isConnected } from '../../../domain/session'
 import * as Thread from '../../../domain/thread'
 import { chatRouter } from '../../../route'
 import { Database, type DatabaseService } from '../../../whatsapp/database'
+import {
+  type BrokenMedia,
+  type Download,
+  MediaCache,
+} from '../../../whatsapp/mediaCache'
 import { Session, type SessionService } from '../../../whatsapp/session'
 import * as Row from './row'
 
@@ -53,6 +80,11 @@ import * as Row from './row'
  * One open conversation: its header, the messages in a virtual list that
  * loads older ones as the reader scrolls up (from the local store first,
  * then from the phone), and the composer.
+ *
+ * Photos, stickers and audio are downloaded as their messages enter the
+ * thread (newest first, through the `MediaCache`) and shown from object
+ * URLs. Audio plays through one `<audio>` element outside the list, so a
+ * note keeps playing while its row scrolls out of the virtual window.
  *
  * The chat area hands the client's events over through `receiveMessages`,
  * `applyStatus` and `receiveHistoryChunk`, which take the Model and return
@@ -74,6 +106,8 @@ const FOLLOW_END_THRESHOLD_PX = 48
 
 const COMPOSER_ID = 'chat-composer'
 
+const AUDIO_PLAYER_ID = 'chat-audio-player'
+
 const listId = (chatJid: ChatJid): string => `chat-thread-${chatJid}`
 
 const isSending = (send: SendState): boolean =>
@@ -88,6 +122,8 @@ export const Model = Schema.Struct({
   list: VirtualList.Model,
   draft: Schema.String,
   send: SendState,
+  media: Schema.Record(Schema.String, MediaState), // by `idOf(key)`
+  playback: Playback.Playback,
 })
 export type Model = typeof Model.Type
 
@@ -105,6 +141,8 @@ export const init = (
   }),
   draft: '',
   send: SendState.Idle(),
+  media: {},
+  playback: Playback.Playback.Idle(),
 })
 
 // MESSAGE
@@ -131,6 +169,31 @@ export const Message = defineMessageUnion({
   ClickedSend: {},
   SucceededSendText: { message: ChatMessage },
   FailedSendText: { text: Schema.String, reason: Schema.String },
+  SucceededDownloadMedia: { messageId: Schema.String, url: Schema.String },
+  FailedDownloadMedia: { messageId: Schema.String, reason: Schema.String },
+  ClickedRetryMedia: { messageId: Schema.String },
+  FailedShowMedia: { messageId: Schema.String, url: Schema.String },
+  ClickedPlayAudio: { messageId: Schema.String },
+  ClickedPauseAudio: { messageId: Schema.String },
+  UpdatedAudioPosition: {
+    messageId: Schema.String,
+    positionSeconds: Schema.Number,
+  },
+  StartedAudioPlayback: { messageId: Schema.String },
+  PausedAudioPlayback: {
+    messageId: Schema.String,
+    positionSeconds: Schema.Number,
+  },
+  ProgressedAudioPlayback: {
+    messageId: Schema.String,
+    positionSeconds: Schema.Number,
+    maybeDurationSeconds: Schema.Option(Schema.Number),
+  },
+  EndedAudioPlayback: { messageId: Schema.String },
+  FailedAudioPlayback: { messageId: Schema.String, reason: Schema.String },
+  CompletedPauseAudio: {},
+  CompletedResumeAudio: {},
+  CompletedSeekAudio: {},
 })
 export type Message = typeof Message.Type
 
@@ -309,9 +372,366 @@ export const SendText = Command.define('SendText', {
     ),
 })
 
+class MediaNotStored extends Data.TaggedError('MediaNotStored') {}
+
+class UnsupportedMedia extends Data.TaggedError('UnsupportedMedia')<{
+  readonly reason: string
+}> {}
+
+const MEDIA_NOT_AVAILABLE = 'Not available'
+
+const MEDIA_EXPIRED = 'No longer on your phone'
+
+const PHONE_DID_NOT_SEND_MEDIA = 'Your phone did not answer'
+
+const MEDIA_NOT_DOWNLOADED = 'Could not download'
+
+const MEDIA_NOT_SHOWN = 'Cannot be shown here'
+
+const AUDIO_NOT_PLAYABLE = 'Cannot be played in this browser'
+
+type MediaFailure =
+  | ManagedResource.ResourceNotAvailable
+  | MessageStoreError
+  | SendError
+  | MediaNotStored
+  | UnsupportedMedia
+  | BrokenMedia
+
+const isExpiredMedia = (error: SendError): boolean =>
+  error.cause instanceof MediaError && error.cause.reason === 'Expired'
+
+const describeSendErrorForMedia = (error: SendError): string =>
+  Match.value(error.reason).pipe(
+    Match.withReturnType<string>(),
+    Match.when('NotConnected', () => NOT_CONNECTED),
+    Match.when('Connection', () => PHONE_DID_NOT_SEND_MEDIA),
+    Match.when('Media', () =>
+      isExpiredMedia(error) ? MEDIA_EXPIRED : MEDIA_NOT_DOWNLOADED,
+    ),
+    Match.orElse(() => MEDIA_NOT_DOWNLOADED),
+  )
+
+const describeMediaFailure = (failure: MediaFailure): string =>
+  Match.value(failure).pipe(
+    Match.tag('ResourceNotAvailable', ({ resource }) =>
+      resource === Database.key ? CHATS_NOT_OPEN : NOT_CONNECTED,
+    ),
+    Match.tag('MessageStoreError', () => MEDIA_NOT_AVAILABLE),
+    Match.tag('SendError', describeSendErrorForMedia),
+    Match.tag('MediaNotStored', () => MEDIA_NOT_AVAILABLE),
+    Match.tag('UnsupportedMedia', ({ reason }) => reason),
+    Match.tag('BrokenMedia', () => MEDIA_NOT_SHOWN),
+    Match.exhaustive,
+  )
+
+type StoredMedia = Readonly<{
+  stored: StoredMessage
+  kind: MediaKind
+  mimetype: string
+}>
+
+/** The media a stored message carries and its mimetype; `None` without a key to decrypt it with. */
+const mediaOfStored = (stored: StoredMessage): Option.Option<StoredMedia> =>
+  pipe(
+    Option.fromNullishOr(stored.message),
+    Option.flatMap(bytes => Result.getSuccess(Proto.Message.decode(bytes))),
+    Option.flatMap(mediaContent),
+    Option.map(({ kind, content }) => ({
+      stored,
+      kind,
+      mimetype: content.mimetype ?? DEFAULT_MIMETYPES[kind],
+    })),
+  )
+
+const canPlayAudio = (mimetype: string): Effect.Effect<boolean> =>
+  Effect.sync(
+    () => document.createElement('audio').canPlayType(mimetype) !== '',
+  )
+
+/** Whether the browser can show the media: an image for a photo or a sticker (an animated Lottie sticker is not), audio it can play. */
+const ensureShowable = ({
+  kind,
+  mimetype,
+}: StoredMedia): Effect.Effect<void, UnsupportedMedia> =>
+  Match.value(kind).pipe(
+    Match.withReturnType<Effect.Effect<void, UnsupportedMedia>>(),
+    Match.when('audio', () =>
+      canPlayAudio(mimetype).pipe(
+        Effect.flatMap(isPlayable =>
+          isPlayable
+            ? Effect.void
+            : Effect.fail(new UnsupportedMedia({ reason: AUDIO_NOT_PLAYABLE })),
+        ),
+      ),
+    ),
+    Match.orElse(() =>
+      String.startsWith('image/')(mimetype)
+        ? Effect.void
+        : Effect.fail(new UnsupportedMedia({ reason: MEDIA_NOT_SHOWN })),
+    ),
+  )
+
+/** Reads the message from the store and downloads its media through the session; the cache runs this only for media it does not hold. */
+const downloadOf = (
+  key: MessageKey,
+): Effect.Effect<
+  Download,
+  Exclude<MediaFailure, BrokenMedia>,
+  DatabaseService | SessionService
+> =>
+  Database.get.pipe(
+    Effect.flatMap(({ messages }) => messages.get(key)),
+    Effect.flatMap(Effect.fromOption),
+    Effect.catchTag('NoSuchElementError', () =>
+      Effect.fail(new MediaNotStored()),
+    ),
+    Effect.flatMap(stored =>
+      Option.match(mediaOfStored(stored), {
+        onNone: () =>
+          Effect.fail(new UnsupportedMedia({ reason: MEDIA_NOT_AVAILABLE })),
+        onSome: Effect.succeed,
+      }),
+    ),
+    Effect.tap(ensureShowable),
+    Effect.flatMap(media =>
+      Session.get.pipe(
+        Effect.flatMap(({ client }) => client.downloadMedia(media.stored)),
+        Effect.map(bytes => ({ bytes, mimetype: media.mimetype })),
+      ),
+    ),
+  )
+
+/**
+ * The object URL of a message's media, from the `MediaCache`: held, read
+ * back from the Cache API, or downloaded. `maybeBrokenUrl` is a URL the page
+ * could not show it from, which the cache replaces (or, when it is its own,
+ * reports as broken).
+ */
+export const DownloadMedia = Command.define('DownloadMedia', {
+  args: {
+    messageId: Schema.String,
+    key: MessageKey,
+    maybeBrokenUrl: Schema.Option(Schema.String),
+  },
+  messages: [Message.SucceededDownloadMedia, Message.FailedDownloadMedia],
+  execute: ({ messageId, key, maybeBrokenUrl }) =>
+    MediaCache.use(cache =>
+      cache.resolve(key, downloadOf(key), { maybeBrokenUrl }),
+    ).pipe(
+      Effect.map(url => Message.SucceededDownloadMedia({ messageId, url })),
+      Effect.catch(failure =>
+        Effect.succeed(
+          Message.FailedDownloadMedia({
+            messageId,
+            reason: describeMediaFailure(failure),
+          }),
+        ),
+      ),
+      Effect.catchDefect(defect =>
+        Effect.succeed(
+          Message.FailedDownloadMedia({
+            messageId,
+            reason: describeDefect(defect),
+          }),
+        ),
+      ),
+    ),
+})
+
+const findAudioPlayer: Effect.Effect<Option.Option<HTMLMediaElement>> =
+  Effect.sync(() =>
+    Option.liftPredicate(
+      document.getElementById(AUDIO_PLAYER_ID),
+      (element): element is HTMLMediaElement =>
+        element instanceof HTMLMediaElement,
+    ),
+  )
+
+/** Runs `f` on the thread's audio element; nothing happens while there is none. */
+const withAudioPlayer = (
+  f: (player: HTMLMediaElement) => Effect.Effect<void>,
+): Effect.Effect<void> =>
+  findAudioPlayer.pipe(
+    Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: f })),
+  )
+
+/** The element's `pause` event is what moves the Model. */
+export const PauseAudio = Command.define('PauseAudio', {
+  messages: [Message.CompletedPauseAudio],
+  execute: withAudioPlayer(player => Effect.sync(() => player.pause())).pipe(
+    Effect.as(Message.CompletedPauseAudio()),
+  ),
+})
+
+/** The element's `playing` event is what moves the Model; a play the browser refuses leaves the note paused. */
+export const ResumeAudio = Command.define('ResumeAudio', {
+  messages: [Message.CompletedResumeAudio],
+  execute: withAudioPlayer(player =>
+    Effect.tryPromise(() => player.play()).pipe(Effect.ignore),
+  ).pipe(Effect.as(Message.CompletedResumeAudio())),
+})
+
+export const SeekAudio = Command.define('SeekAudio', {
+  args: { positionSeconds: Schema.Number },
+  messages: [Message.CompletedSeekAudio],
+  execute: ({ positionSeconds }) =>
+    withAudioPlayer(player =>
+      Effect.sync(() => {
+        player.currentTime = positionSeconds
+      }),
+    ).pipe(Effect.as(Message.CompletedSeekAudio())),
+})
+
+type AudioMessage =
+  | typeof Message.StartedAudioPlayback.Type
+  | typeof Message.PausedAudioPlayback.Type
+  | typeof Message.ProgressedAudioPlayback.Type
+  | typeof Message.EndedAudioPlayback.Type
+  | typeof Message.FailedAudioPlayback.Type
+  | typeof Message.FailedShowMedia.Type
+
+const maybeDurationOf = (player: HTMLMediaElement): Option.Option<number> =>
+  Option.liftPredicate(player.duration, Number.isFinite)
+
+const isAbort = (cause: unknown): boolean =>
+  cause instanceof DOMException && cause.name === 'AbortError'
+
+const describePlayFailure = (cause: unknown): string =>
+  cause instanceof DOMException && cause.name === 'NotAllowedError'
+    ? 'The browser did not let the audio play'
+    : AUDIO_NOT_PLAYABLE
+
+type AudioSource = Readonly<{
+  messageId: string
+  url: string
+  startSeconds: number
+}>
+
+/** The element's events as Messages; listening starts before playing, so the first `playing` is never missed. */
+const listenToPlayer = (
+  player: HTMLMediaElement,
+  { messageId, url }: AudioSource,
+  emit: (message: AudioMessage) => void,
+): Effect.Effect<void, never, Scope.Scope> => {
+  const progressed = () =>
+    emit(
+      Message.ProgressedAudioPlayback({
+        messageId,
+        positionSeconds: player.currentTime,
+        maybeDurationSeconds: maybeDurationOf(player),
+      }),
+    )
+  const listeners: ReadonlyArray<readonly [string, () => void]> = [
+    ['playing', () => emit(Message.StartedAudioPlayback({ messageId }))],
+    [
+      'pause',
+      () =>
+        emit(
+          Message.PausedAudioPlayback({
+            messageId,
+            positionSeconds: player.currentTime,
+          }),
+        ),
+    ],
+    ['timeupdate', progressed],
+    ['durationchange', progressed],
+    ['ended', () => emit(Message.EndedAudioPlayback({ messageId }))],
+    ['error', () => emit(Message.FailedShowMedia({ messageId, url }))],
+  ]
+
+  return Effect.acquireRelease(
+    Effect.sync(() =>
+      Array.forEach(listeners, ([type, listener]) =>
+        player.addEventListener(type, listener),
+      ),
+    ),
+    () =>
+      Effect.sync(() => {
+        Array.forEach(listeners, ([type, listener]) =>
+          player.removeEventListener(type, listener),
+        )
+        player.pause()
+      }),
+  )
+}
+
+const startPlayer = (
+  player: HTMLMediaElement,
+  { messageId, startSeconds }: AudioSource,
+  emit: (message: AudioMessage) => void,
+): Effect.Effect<void> =>
+  Effect.sync(() => {
+    player.currentTime = startSeconds
+  }).pipe(
+    Effect.andThen(Effect.tryPromise(() => player.play())),
+    Effect.catch(({ cause }) =>
+      isAbort(cause)
+        ? Effect.void
+        : Effect.sync(() =>
+            emit(
+              Message.FailedAudioPlayback({
+                messageId,
+                reason: describePlayFailure(cause),
+              }),
+            ),
+          ),
+    ),
+  )
+
+/**
+ * Plays a note from `startSeconds` as soon as its element enters the page
+ * (the person just asked for it) and reports what the element does from then
+ * on. A render that time travel installs does not play. Leaving the page
+ * pauses it.
+ */
+export const PlayAudio = Mount.defineStream('PlayAudio', {
+  args: {
+    messageId: Schema.String,
+    url: Schema.String,
+    startSeconds: Schema.Number,
+  },
+  messages: [
+    Message.StartedAudioPlayback,
+    Message.PausedAudioPlayback,
+    Message.ProgressedAudioPlayback,
+    Message.EndedAudioPlayback,
+    Message.FailedAudioPlayback,
+    Message.FailedShowMedia,
+  ],
+  execute: ({ element, viewStateChanges, ...source }) =>
+    Stream.callback<AudioMessage>(queue =>
+      Effect.gen(function* () {
+        const emit = (message: AudioMessage) => {
+          Queue.offerUnsafe(queue, message)
+        }
+
+        if (!(element instanceof HTMLMediaElement)) {
+          emit(
+            Message.FailedAudioPlayback({
+              messageId: source.messageId,
+              reason: AUDIO_NOT_PLAYABLE,
+            }),
+          )
+          return yield* Effect.never
+        }
+
+        yield* listenToPlayer(element, source, emit)
+
+        const maybeViewState = yield* Stream.runHead(viewStateChanges)
+
+        if (Option.contains(maybeViewState, 'Live')) {
+          yield* startPlayer(element, source, emit)
+        }
+
+        return yield* Effect.never
+      }),
+    ),
+})
+
 // UPDATE
 
-type Requirements = DatabaseService | SessionService
+type Requirements = DatabaseService | SessionService | MediaCache
 
 type UpdateReturn = Update.Return<Model, Message, Requirements>
 
@@ -499,6 +919,167 @@ const askPhoneWhenStoreIsDry: UpdateStep = model =>
     () => ({ model }),
   )
 
+const downloadMedia = (
+  message: ChatMessage,
+  maybeBrokenUrl: Option.Option<string> = Option.none(),
+) =>
+  DownloadMedia({
+    messageId: idOf(message.key),
+    key: message.key,
+    maybeBrokenUrl,
+  })
+
+/** Downloads the media of the thread's messages whose state `isWanted` accepts, newest first, since the list opens at the end. */
+const requestMedia =
+  (isWanted: (maybeState: Option.Option<MediaState>) => boolean): UpdateStep =>
+  model => {
+    const wanted = pipe(
+      model.thread.messages,
+      Array.filter(
+        message =>
+          showsMedia(message.content) &&
+          isWanted(Record.get(model.media, idOf(message.key))),
+      ),
+      Array.reverse,
+    )
+
+    return {
+      model: modifyFields(model, {
+        media: media =>
+          Array.reduce(wanted, media, (next, message) =>
+            Record.set(next, idOf(message.key), MediaState.Loading()),
+          ),
+      }),
+      commands: Array.map(wanted, message => downloadMedia(message)),
+    }
+  }
+
+/** Media of messages the thread has not asked for yet. */
+const requestNewMedia: UpdateStep = requestMedia(Option.isNone)
+
+/** Media that waited for the connection. */
+const requestAwaitingMedia: UpdateStep = requestMedia(
+  Option.exists(isAwaitingConnection),
+)
+
+const maybeMessageOf = (
+  model: Model,
+  messageId: string,
+): Option.Option<ChatMessage> =>
+  Array.findFirst(
+    model.thread.messages,
+    message => idOf(message.key) === messageId,
+  )
+
+const maybeMediaOf = (
+  model: Model,
+  messageId: string,
+): Option.Option<MediaState> => Record.get(model.media, messageId)
+
+const setMedia =
+  (messageId: string, state: MediaState): UpdateStep =>
+  model => ({
+    model: modifyFields(model, {
+      media: media => Record.set(media, messageId, state),
+    }),
+  })
+
+/** A download's result counts only while the media is still loading: a thread that let it go, or loaded it since, keeps what it has. */
+const settleMedia =
+  (messageId: string, state: MediaState): UpdateStep =>
+  model =>
+    Option.exists(maybeMediaOf(model, messageId), isLoading)
+      ? setMedia(messageId, state)(model)
+      : { model }
+
+/** Downloads the media again, telling the cache the URL that could not be shown, if there was one. */
+const reloadMedia =
+  (messageId: string, maybeBrokenUrl: Option.Option<string>): UpdateStep =>
+  model =>
+    Option.match(maybeMessageOf(model, messageId), {
+      onNone: () => ({ model }),
+      onSome: message => ({
+        model: modifyFields(model, {
+          media: media => Record.set(media, messageId, MediaState.Loading()),
+          playback: playback => Playback.stop(playback, messageId),
+        }),
+        commands: [downloadMedia(message, maybeBrokenUrl)],
+      }),
+    })
+
+const retryMedia =
+  (messageId: string): UpdateStep =>
+  model =>
+    Option.exists(maybeMediaOf(model, messageId), isFailed)
+      ? reloadMedia(messageId, Option.none())(model)
+      : { model }
+
+/** The page could not show the media from the URL it holds: the cache replaces a URL that died, and reports one that shows broken bytes. */
+const recoverMedia =
+  (messageId: string, url: string): UpdateStep =>
+  model =>
+    Option.exists(maybeMediaOf(model, messageId), state =>
+      Option.contains(maybeUrl(state), url),
+    )
+      ? reloadMedia(messageId, Option.some(url))(model)
+      : { model }
+
+const isMediaReady = (model: Model, messageId: string): boolean =>
+  Option.isSome(Option.flatMap(maybeMediaOf(model, messageId), maybeUrl))
+
+const setPlayback =
+  (next: (playback: Playback.Playback) => Playback.Playback): UpdateStep =>
+  model => ({ model: modifyFields(model, { playback: next }) })
+
+/** Play resumes a paused note, leaves one already on its way alone, and starts any other from the beginning in place of the note before it. */
+const playAudio =
+  (messageId: string): UpdateStep =>
+  model =>
+    Playback.Playback.matchOrElse<UpdateReturn>(
+      model.playback,
+      {
+        Paused: paused =>
+          paused.messageId === messageId
+            ? { model, commands: [ResumeAudio()] }
+            : setPlayback(() => Playback.start(messageId, 0))(model),
+        Playing: playing =>
+          playing.messageId === messageId
+            ? { model }
+            : setPlayback(() => Playback.start(messageId, 0))(model),
+        Starting: starting =>
+          starting.messageId === messageId
+            ? { model }
+            : setPlayback(() => Playback.start(messageId, 0))(model),
+      },
+      () => setPlayback(() => Playback.start(messageId, 0))(model),
+    )
+
+const pauseAudio =
+  (messageId: string): UpdateStep =>
+  model =>
+    Playback.isActive(model.playback, messageId)
+      ? { model, commands: [PauseAudio()] }
+      : { model }
+
+/** Moving the position of the note that is on seeks it; moving another's starts it from there. */
+const moveAudio =
+  (messageId: string, positionSeconds: number): UpdateStep =>
+  model =>
+    Playback.isActive(model.playback, messageId)
+      ? {
+          model: modifyFields(model, {
+            playback: playback =>
+              Playback.seek(playback, messageId, positionSeconds),
+          }),
+          commands: [SeekAudio({ positionSeconds })],
+        }
+      : setPlayback(() => Playback.start(messageId, positionSeconds))(model)
+
+const whenMediaReady =
+  (messageId: string, step: UpdateStep): UpdateStep =>
+  model =>
+    isMediaReady(model, messageId) ? step(model) : { model }
+
 const applyPage = (
   model: Model,
   page: ReadonlyArray<ChatMessage>,
@@ -507,6 +1088,7 @@ const applyPage = (
     setThread(Thread.prependPage(model.thread, page)),
     askPhoneWhenStoreIsDry,
     informRowsChangedFrom(rowKeysOf(model.thread)),
+    requestNewMedia,
   ])
 
 /** The request could not reach the phone because the connection was down: the store stays dry and `informConnected` asks again. */
@@ -611,6 +1193,64 @@ export const update = (model: Model, message: Message) =>
         send: () => SendState.Failed({ reason }),
       }),
     }),
+
+    SucceededDownloadMedia: ({ messageId, url }) =>
+      settleMedia(messageId, MediaState.Ready({ url }))(model),
+
+    FailedDownloadMedia: ({ messageId, reason }) =>
+      settleMedia(
+        messageId,
+        reason === NOT_CONNECTED
+          ? MediaState.AwaitingConnection()
+          : MediaState.Failed({ reason }),
+      )(model),
+
+    ClickedRetryMedia: ({ messageId }) => retryMedia(messageId)(model),
+
+    FailedShowMedia: ({ messageId, url }) =>
+      recoverMedia(messageId, url)(model),
+
+    ClickedPlayAudio: ({ messageId }) =>
+      whenMediaReady(messageId, playAudio(messageId))(model),
+
+    ClickedPauseAudio: ({ messageId }) => pauseAudio(messageId)(model),
+
+    UpdatedAudioPosition: ({ messageId, positionSeconds }) =>
+      whenMediaReady(messageId, moveAudio(messageId, positionSeconds))(model),
+
+    StartedAudioPlayback: ({ messageId }) =>
+      setPlayback(playback => Playback.playing(playback, messageId))(model),
+
+    PausedAudioPlayback: ({ messageId, positionSeconds }) =>
+      setPlayback(playback =>
+        Playback.paused(playback, messageId, positionSeconds),
+      )(model),
+
+    ProgressedAudioPlayback: ({
+      messageId,
+      positionSeconds,
+      maybeDurationSeconds,
+    }) =>
+      setPlayback(playback =>
+        Playback.progressed(
+          playback,
+          messageId,
+          positionSeconds,
+          maybeDurationSeconds,
+        ),
+      )(model),
+
+    EndedAudioPlayback: ({ messageId }) =>
+      setPlayback(playback => Playback.ended(playback, messageId))(model),
+
+    FailedAudioPlayback: ({ messageId }) =>
+      setPlayback(playback => Playback.stop(playback, messageId))(model),
+
+    CompletedPauseAudio: () => ({ model }),
+
+    CompletedResumeAudio: () => ({ model }),
+
+    CompletedSeekAudio: () => ({ model }),
   })
 
 /** A fresh thread for `chatJid` (and the aliases its messages are stored under, and whether the phone holds anything older) with its first page on the way. */
@@ -625,11 +1265,12 @@ export const informHistoryComplete = (model: Model): UpdateReturn => ({
   model: modifyFields(model, { thread: Thread.completeHistory }),
 })
 
-/** The connection is up: a thread whose store ran dry while it was down asks the phone now. */
+/** The connection is up: a thread whose store ran dry while it was down asks the phone now, and media that waited for it is downloaded. */
 export const informConnected = (model: Model): UpdateReturn =>
   Update.combine(model, [
     askPhoneWhenStoreIsDry,
     informRowsChangedFrom(rowKeysOf(model.thread)),
+    requestAwaitingMedia,
   ])
 
 /** A thread that was opened before the store was ready gets its first page now; one that already read it is left alone. */
@@ -653,6 +1294,7 @@ export const receiveMessages = (
           }),
         }),
         informRowsChanged,
+        requestNewMedia,
       ])
     : { model }
 
@@ -898,9 +1540,18 @@ const messageList = (
   rows: ReadonlyArray<Thread.ThreadRow>,
   h: HtmlBuilder<Message>,
 ): Html => {
-  const rowInputs: Row.RowInputs = {
+  const rowInputs: Row.RowInputs<Message> = {
     directory: inputs.directory,
     isGroup: inputs.chat.kind === 'Group',
+    media: model.media,
+    playback: model.playback,
+    toRetryMediaMessage: messageId => Message.ClickedRetryMedia({ messageId }),
+    toFailedShowMediaMessage: (messageId, url) =>
+      Message.FailedShowMedia({ messageId, url }),
+    toPlayAudioMessage: messageId => Message.ClickedPlayAudio({ messageId }),
+    toPauseAudioMessage: messageId => Message.ClickedPauseAudio({ messageId }),
+    toAudioPositionMessage: (messageId, positionSeconds) =>
+      Message.UpdatedAudioPosition({ messageId, positionSeconds }),
   }
 
   return h.submodel({
@@ -921,6 +1572,46 @@ const messageList = (
     toParentMessage: message => Message.GotListMessage({ message }),
   })
 }
+
+type ActiveAudio = Readonly<{
+  messageId: string
+  url: string
+  startSeconds: number
+}>
+
+/** The note the player holds, when its media is ready to play. */
+const maybeActiveAudioOf = (model: Model): Option.Option<ActiveAudio> =>
+  Option.flatMap(Playback.maybeActiveId(model.playback), messageId =>
+    Option.map(
+      Option.flatMap(maybeMediaOf(model, messageId), maybeUrl),
+      url => ({
+        messageId,
+        url,
+        startSeconds: Playback.positionSecondsOf(model.playback),
+      }),
+    ),
+  )
+
+/**
+ * The thread's one audio element, outside the list so a note plays on while
+ * its row scrolls away. It has no controls of its own: the rows draw the
+ * player and the element's events drive the Model.
+ *
+ * NOTE: keyed by the note, so playing another one replaces the element and
+ * `PlayAudio` runs for it; the arguments of a Mount are read once, when its
+ * element enters the page.
+ */
+const audioPlayer = (model: Model, h: HtmlBuilder<Message>): Html =>
+  Option.match(maybeActiveAudioOf(model), {
+    onNone: () => h.empty,
+    onSome: ({ messageId, url, startSeconds }) =>
+      h.keyed('audio')(messageId, [
+        h.Id(AUDIO_PLAYER_ID),
+        h.Src(url),
+        h.Preload('auto'),
+        h.OnMount(PlayAudio({ messageId, url, startSeconds })),
+      ]),
+  })
 
 const canSend = (model: Model, session: SessionState): boolean =>
   isConnected(session) &&
@@ -1005,6 +1696,7 @@ export const view = Submodel.defineView<Model, Message, ViewInputs>(
           ? messageList(model, inputs, rows, h)
           : emptyBody(model.thread, h),
         composer(model, inputs, h),
+        audioPlayer(model, h),
       ],
     )
   },

@@ -1,23 +1,30 @@
-import { Match, Option } from 'effect'
+import { Array, Match, Option, Record } from 'effect'
 import type { Html, HtmlBuilder } from 'foldkit/html'
 
-import { Icon, Separator } from '@robotina/ui'
+import { Button, Icon, Separator, Skeleton, Spinner } from '@robotina/ui'
 
 import {
   type ChatMessage,
   MessageContent,
+  idOf,
   previewText,
 } from '../../../domain/chatMessage'
 import type { DeliveryStatus } from '../../../domain/chatMessage'
 import { type Directory, senderName } from '../../../domain/directory'
+import * as MediaSize from '../../../domain/mediaSize'
+import { MediaState, isLoading, maybeUrl } from '../../../domain/mediaState'
 import { clock } from '../../../domain/messageTime'
+import * as Playback from '../../../domain/playback'
 import { ThreadRow } from '../../../domain/thread'
+import * as Waveform from '../../../domain/waveform'
 
 /**
  * The rows of the message list: the mark of the conversation's beginning,
  * the day separators and the bubbles. A bubble is mine (right, in the
  * primary colour) or theirs (left, muted); in a group, theirs carry the
- * sender's name. Media is an icon and a line of text, a deleted or
+ * sender's name. A photo fills its bubble at the size the sender recorded,
+ * a sticker stands on its own without one, and audio is a player over the
+ * note's waveform. Other media is an icon and a line of text, a deleted or
  * unsupported message is dimmed, and a system message is a centred note.
  */
 
@@ -27,10 +34,53 @@ export const DAY_ROW_HEIGHT_PX = 36
 
 export const MESSAGE_ROW_HEIGHT_PX = 52
 
-export type RowInputs = Readonly<{
+const IMAGE_BOUNDS: MediaSize.Bounds = {
+  maxWidth: 260,
+  maxHeight: 320,
+  minWidth: 120,
+  minHeight: 96,
+}
+
+/** The box of a photo whose message did not say how big it is. */
+const UNKNOWN_IMAGE_SIZE: MediaSize.MediaSize = { width: 260, height: 195 }
+
+const STICKER_SIZE_PX = 128
+
+const WAVEFORM_BAR_COUNT = 36
+
+const MIN_BAR_HEIGHT_PERCENT = 12
+
+const SEEK_STEP_SECONDS = 0.1
+
+/** What a bubble adds around its media: padding, the footer line and the gaps. */
+const IMAGE_CHROME_HEIGHT_PX = 32
+
+const CAPTION_HEIGHT_PX = 22
+
+const STICKER_CHROME_HEIGHT_PX = 30
+
+const AUDIO_ROW_HEIGHT_PX = 76
+
+export type RowInputs<Message> = Readonly<{
   directory: Directory
   isGroup: boolean
+  media: Record.ReadonlyRecord<string, MediaState>
+  playback: Playback.Playback
+  toRetryMediaMessage: (messageId: string) => Message
+  toFailedShowMediaMessage: (messageId: string, url: string) => Message
+  toPlayAudioMessage: (messageId: string) => Message
+  toPauseAudioMessage: (messageId: string) => Message
+  toAudioPositionMessage: (
+    messageId: string,
+    positionSeconds: number,
+  ) => Message
 }>
+
+/** Which side of the thread a message sits on, and so which colours it is drawn in. */
+type Side = 'Mine' | 'Theirs'
+
+const sideOf = (message: ChatMessage): Side =>
+  message.isFromMe ? 'Mine' : 'Theirs'
 
 const MESSAGE_STATUS_LABEL = 'Delivery status'
 
@@ -66,34 +116,44 @@ const statusLabel = (status: DeliveryStatus): string =>
     Match.exhaustive,
   )
 
-const statusIcon = (status: DeliveryStatus): Html =>
-  Match.value(status).pipe(
+/** The ticks sit on the primary colour inside my bubbles, and on the page under a sticker. */
+type TickSurface = 'Bubble' | 'Page'
+
+const PENDING_TICK_CLASS_NAME: Record.ReadonlyRecord<TickSurface, string> = {
+  Bubble: 'text-primary-foreground/60',
+  Page: 'text-muted-foreground',
+}
+
+const READ_TICK_CLASS_NAME: Record.ReadonlyRecord<TickSurface, string> = {
+  Bubble: 'text-brand dark:text-brand-foreground',
+  Page: 'text-brand',
+}
+
+const statusIcon = (status: DeliveryStatus, surface: TickSurface): Html => {
+  const pending = `size-3.5 ${PENDING_TICK_CLASS_NAME[surface]}`
+  const read = `size-3.5 ${READ_TICK_CLASS_NAME[surface]}`
+
+  return Match.value(status).pipe(
     Match.withReturnType<Html>(),
     Match.when('Error', () => Icon.circleX('size-3.5 text-destructive')),
-    Match.when('Pending', () =>
-      Icon.clock('size-3.5 text-primary-foreground/60'),
-    ),
-    Match.when('Sent', () => Icon.check('size-3.5 text-primary-foreground/60')),
-    Match.when('Delivered', () =>
-      Icon.checkCheck('size-3.5 text-primary-foreground/60'),
-    ),
-    Match.when('Read', () =>
-      Icon.checkCheck('size-3.5 text-brand dark:text-brand-foreground'),
-    ),
-    Match.when('Played', () =>
-      Icon.checkCheck('size-3.5 text-brand dark:text-brand-foreground'),
-    ),
+    Match.when('Pending', () => Icon.clock(pending)),
+    Match.when('Sent', () => Icon.check(pending)),
+    Match.when('Delivered', () => Icon.checkCheck(pending)),
+    Match.when('Read', () => Icon.checkCheck(read)),
+    Match.when('Played', () => Icon.checkCheck(read)),
     Match.exhaustive,
   )
+}
 
 const statusTicks = <Message>(
   status: DeliveryStatus,
+  surface: TickSurface,
   h: HtmlBuilder<Message>,
 ): Html =>
   h.span(
     [h.Class('inline-flex items-center')],
     [
-      statusIcon(status),
+      statusIcon(status, surface),
       h.span(
         [h.Class('sr-only')],
         [`${MESSAGE_STATUS_LABEL}: ${statusLabel(status)}`],
@@ -120,27 +180,12 @@ const dimmedLine = <Message>(
     [previewText(content)],
   )
 
-const contentView = <Message>(
-  content: MessageContent,
-  h: HtmlBuilder<Message>,
-): Html =>
-  MessageContent.match<Html>(content, {
-    Text: ({ text }) =>
-      h.p([h.Class('text-xs/relaxed break-words whitespace-pre-wrap')], [text]),
-    Image: () => mediaLine(Icon.image('size-3.5 shrink-0'), content, h),
-    Video: () => mediaLine(Icon.video('size-3.5 shrink-0'), content, h),
-    Audio: () => mediaLine(Icon.mic('size-3.5 shrink-0'), content, h),
-    Document: () => mediaLine(Icon.fileText('size-3.5 shrink-0'), content, h),
-    Sticker: () => mediaLine(Icon.sticker('size-3.5 shrink-0'), content, h),
-    Reaction: () => h.empty,
-    Deleted: () => dimmedLine(content, h),
-    System: () => h.empty,
-    Unsupported: () => dimmedLine(content, h),
-  })
+const textLine = <Message>(text: string, h: HtmlBuilder<Message>): Html =>
+  h.p([h.Class('text-xs/relaxed break-words whitespace-pre-wrap')], [text])
 
 const authorLine = <Message>(
   message: ChatMessage,
-  inputs: RowInputs,
+  inputs: RowInputs<Message>,
   h: HtmlBuilder<Message>,
 ): Html => {
   if (message.isFromMe) {
@@ -163,6 +208,7 @@ const authorLine = <Message>(
 
 const footerLine = <Message>(
   message: ChatMessage,
+  surface: TickSurface,
   h: HtmlBuilder<Message>,
 ): Html =>
   h.span(
@@ -173,36 +219,675 @@ const footerLine = <Message>(
     ],
     [
       h.span([h.Class('opacity-70')], [clock(message.timestamp)]),
-      message.isFromMe ? statusTicks(message.status, h) : h.empty,
+      message.isFromMe ? statusTicks(message.status, surface, h) : h.empty,
     ],
   )
 
-const bubbleView = <Message>(
+// MEDIA
+
+/** Media the thread has not asked for yet is about to be: it reads as loading. */
+const mediaStateOf = <Message>(
   message: ChatMessage,
-  inputs: RowInputs,
+  inputs: RowInputs<Message>,
+): MediaState =>
+  Option.getOrElse(Record.get(inputs.media, idOf(message.key)), () =>
+    MediaState.Loading(),
+  )
+
+const RETRY_LABEL = 'Try again'
+
+const WAITING_LABEL = 'Waiting for the connection'
+
+const retryButton = <Message>(
+  message: ChatMessage,
+  inputs: RowInputs<Message>,
+  h: HtmlBuilder<Message>,
+): Html =>
+  Button.view(
+    {
+      variant: 'outline',
+      size: 'xs',
+      onClick: inputs.toRetryMediaMessage(idOf(message.key)),
+      className: 'bg-background text-foreground',
+      children: [RETRY_LABEL],
+    },
+    h,
+  )
+
+const FRAME_CLASS_NAME: Record.ReadonlyRecord<Side, string> = {
+  Mine: 'bg-primary-foreground/10',
+  Theirs: 'bg-foreground/5',
+}
+
+/** A box of the media's size that stands in for it until it shows, and says why when it cannot. */
+const mediaPlaceholder = <Message>(
+  message: ChatMessage,
+  state: MediaState,
+  icon: Html,
+  label: string,
+  inputs: RowInputs<Message>,
+  h: HtmlBuilder<Message>,
+): Html =>
+  MediaState.match<Html>(state, {
+    Loading: () =>
+      h.div(
+        [h.Class('relative flex size-full items-center justify-center')],
+        [
+          Skeleton.view({ className: 'absolute inset-0 rounded-none' }, h),
+          h.span([h.Class('relative opacity-50')], [icon]),
+          h.span([h.Class('sr-only')], [`Loading ${label}`]),
+        ],
+      ),
+    Ready: () => h.empty,
+    AwaitingConnection: () =>
+      h.div(
+        [
+          h.Class(
+            'flex size-full flex-col items-center justify-center gap-1 p-2 text-center text-[0.625rem] opacity-70',
+          ),
+        ],
+        [icon, h.span([], [WAITING_LABEL])],
+      ),
+    Failed: ({ reason }) =>
+      h.div(
+        [
+          h.Class(
+            'flex size-full flex-col items-center justify-center gap-1.5 p-2 text-center text-[0.625rem]',
+          ),
+        ],
+        [
+          h.span([h.Class('opacity-70')], [icon]),
+          h.span([h.Class('opacity-80')], [reason]),
+          retryButton(message, inputs, h),
+        ],
+      ),
+  })
+
+const imageBoxOf = (
+  maybeSize: Option.Option<MediaSize.MediaSize>,
+): MediaSize.MediaSize =>
+  MediaSize.fit(
+    Option.getOrElse(maybeSize, () => UNKNOWN_IMAGE_SIZE),
+    IMAGE_BOUNDS,
+  )
+
+const shownImage = <Message>(
+  message: ChatMessage,
+  url: string,
+  alt: string,
+  inputs: RowInputs<Message>,
+  h: HtmlBuilder<Message>,
+): Html =>
+  h.a(
+    [
+      h.Href(url),
+      h.Target('_blank'),
+      h.Rel('noopener'),
+      h.Title('Open the photo in a new tab'),
+      h.Class('block size-full'),
+    ],
+    [
+      h.img([
+        h.Src(url),
+        h.Alt(alt),
+        h.Decoding('async'),
+        h.Class('size-full object-cover'),
+        h.OnError(inputs.toFailedShowMediaMessage(idOf(message.key), url)),
+      ]),
+    ],
+  )
+
+const imageView = <Message>(
+  message: ChatMessage,
+  maybeCaption: Option.Option<string>,
+  maybeSize: Option.Option<MediaSize.MediaSize>,
+  inputs: RowInputs<Message>,
+  h: HtmlBuilder<Message>,
+): Html => {
+  const box = imageBoxOf(maybeSize)
+  const state = mediaStateOf(message, inputs)
+  const alt = Option.getOrElse(maybeCaption, () => 'Photo')
+
+  return h.div(
+    [
+      h.Class(
+        `relative max-w-full overflow-hidden rounded-xl ${FRAME_CLASS_NAME[sideOf(message)]}`,
+      ),
+      h.Style({
+        width: `${box.width}px`,
+        'aspect-ratio': `${box.width} / ${box.height}`,
+      }),
+      h.AriaBusy(isLoading(state)),
+    ],
+    [
+      MediaState.matchOrElse<Html>(
+        state,
+        { Ready: ({ url }) => shownImage(message, url, alt, inputs, h) },
+        () =>
+          mediaPlaceholder(
+            message,
+            state,
+            Icon.image('size-6'),
+            'photo',
+            inputs,
+            h,
+          ),
+      ),
+    ],
+  )
+}
+
+const captionLine = <Message>(
+  maybeCaption: Option.Option<string>,
+  h: HtmlBuilder<Message>,
+): Html =>
+  Option.match(maybeCaption, {
+    onNone: () => h.empty,
+    onSome: caption => h.div([h.Class('px-1.5 pt-1')], [textLine(caption, h)]),
+  })
+
+const stickerView = <Message>(
+  message: ChatMessage,
+  inputs: RowInputs<Message>,
+  h: HtmlBuilder<Message>,
+): Html => {
+  const state = mediaStateOf(message, inputs)
+
+  return h.div(
+    [
+      h.Class('flex items-center justify-center overflow-hidden rounded-2xl'),
+      h.Style({
+        width: `${STICKER_SIZE_PX}px`,
+        height: `${STICKER_SIZE_PX}px`,
+      }),
+    ],
+    [
+      MediaState.matchOrElse<Html>(
+        state,
+        {
+          Ready: ({ url }) =>
+            h.img([
+              h.Src(url),
+              h.Alt('Sticker'),
+              h.Decoding('async'),
+              h.Class('size-full object-contain'),
+              h.OnError(
+                inputs.toFailedShowMediaMessage(idOf(message.key), url),
+              ),
+            ]),
+        },
+        () =>
+          h.div(
+            [h.Class('size-full bg-muted text-foreground')],
+            [
+              mediaPlaceholder(
+                message,
+                state,
+                Icon.sticker('size-6'),
+                'sticker',
+                inputs,
+                h,
+              ),
+            ],
+          ),
+      ),
+    ],
+  )
+}
+
+// AUDIO
+
+type Track = Readonly<{
+  positionSeconds: number
+  maybeDurationSeconds: Option.Option<number>
+  isActive: boolean
+  isPlaying: boolean
+}>
+
+/** Where the note stands: the player's position and duration while it is the active note, the message's duration otherwise. */
+const trackOf = (
+  messageId: string,
+  maybeSeconds: Option.Option<number>,
+  playback: Playback.Playback,
+): Track => {
+  if (!Playback.isActive(playback, messageId)) {
+    return {
+      positionSeconds: 0,
+      maybeDurationSeconds: maybeSeconds,
+      isActive: false,
+      isPlaying: false,
+    }
+  }
+
+  return Playback.Playback.match<Track>(playback, {
+    Idle: () => ({
+      positionSeconds: 0,
+      maybeDurationSeconds: maybeSeconds,
+      isActive: false,
+      isPlaying: false,
+    }),
+    Starting: ({ startSeconds }) => ({
+      positionSeconds: startSeconds,
+      maybeDurationSeconds: maybeSeconds,
+      isActive: true,
+      isPlaying: true,
+    }),
+    Playing: ({ positionSeconds, maybeDurationSeconds }) => ({
+      positionSeconds,
+      maybeDurationSeconds: Option.orElse(
+        maybeDurationSeconds,
+        () => maybeSeconds,
+      ),
+      isActive: true,
+      isPlaying: true,
+    }),
+    Paused: ({ positionSeconds, maybeDurationSeconds }) => ({
+      positionSeconds,
+      maybeDurationSeconds: Option.orElse(
+        maybeDurationSeconds,
+        () => maybeSeconds,
+      ),
+      isActive: true,
+      isPlaying: false,
+    }),
+  })
+}
+
+const playedFractionOf = ({
+  positionSeconds,
+  maybeDurationSeconds,
+}: Track): number =>
+  Option.match(
+    Option.filter(maybeDurationSeconds, duration => duration > 0),
+    {
+      onNone: () => 0,
+      onSome: duration => Math.min(1, positionSeconds / duration),
+    },
+  )
+
+const BUTTON_VARIANT: Record.ReadonlyRecord<Side, Button.Variant> = {
+  Mine: 'secondary',
+  Theirs: 'default',
+}
+
+const audioKindLabel = (isVoiceNote: boolean): string =>
+  isVoiceNote ? 'voice message' : 'audio'
+
+const playButton = <Message>(
+  message: ChatMessage,
+  track: Track,
+  isVoiceNote: boolean,
+  state: MediaState,
+  inputs: RowInputs<Message>,
+  h: HtmlBuilder<Message>,
+): Html => {
+  const messageId = idOf(message.key)
+  const kind = audioKindLabel(isVoiceNote)
+  const variant = BUTTON_VARIANT[sideOf(message)]
+  const className = 'rounded-full'
+
+  return MediaState.match<Html>(state, {
+    Loading: () =>
+      Button.view(
+        {
+          variant,
+          size: 'icon-lg',
+          isDisabled: true,
+          className,
+          children: [Spinner.view({ label: `Loading the ${kind}` }, h)],
+        },
+        h,
+      ),
+    AwaitingConnection: () =>
+      Button.view(
+        {
+          variant,
+          size: 'icon-lg',
+          isDisabled: true,
+          className,
+          attributes: [h.AriaLabel(`Play the ${kind}`)],
+          children: [Icon.play('size-4 fill-current')],
+        },
+        h,
+      ),
+    Failed: () =>
+      Button.view(
+        {
+          variant,
+          size: 'icon-lg',
+          onClick: inputs.toRetryMediaMessage(messageId),
+          className,
+          attributes: [h.AriaLabel(`${RETRY_LABEL} to load the ${kind}`)],
+          children: [Icon.refreshCw('size-4')],
+        },
+        h,
+      ),
+    Ready: () =>
+      track.isPlaying
+        ? Button.view(
+            {
+              variant,
+              size: 'icon-lg',
+              onClick: inputs.toPauseAudioMessage(messageId),
+              className,
+              attributes: [h.AriaLabel(`Pause the ${kind}`)],
+              children: [Icon.pause('size-4 fill-current')],
+            },
+            h,
+          )
+        : Button.view(
+            {
+              variant,
+              size: 'icon-lg',
+              onClick: inputs.toPlayAudioMessage(messageId),
+              className,
+              attributes: [h.AriaLabel(`Play the ${kind}`)],
+              children: [Icon.play('size-4 fill-current')],
+            },
+            h,
+          ),
+  })
+}
+
+const PLAYED_BAR_CLASS_NAME: Record.ReadonlyRecord<Side, string> = {
+  Mine: 'bg-primary-foreground',
+  Theirs: 'bg-brand',
+}
+
+const UNPLAYED_BAR_CLASS_NAME: Record.ReadonlyRecord<Side, string> = {
+  Mine: 'bg-primary-foreground/40',
+  Theirs: 'bg-foreground/25',
+}
+
+const waveformBars = <Message>(
+  waveform: Waveform.Waveform,
+  playedFraction: number,
+  side: Side,
   h: HtmlBuilder<Message>,
 ): Html =>
   h.div(
     [
-      h.Class(
-        message.isFromMe
-          ? 'flex w-full justify-end'
-          : 'flex w-full justify-start',
-      ),
+      h.AriaHidden(true),
+      h.Class('flex h-full items-center justify-between gap-px'),
     ],
+    Array.map(Waveform.levels(waveform, WAVEFORM_BAR_COUNT), (level, index) =>
+      h.span([
+        h.Class(
+          `w-0.75 shrink-0 rounded-full ${
+            index / WAVEFORM_BAR_COUNT < playedFraction
+              ? PLAYED_BAR_CLASS_NAME[side]
+              : UNPLAYED_BAR_CLASS_NAME[side]
+          }`,
+        ),
+        h.Style({
+          height: `${Math.max(MIN_BAR_HEIGHT_PERCENT, Math.round(level * 100))}%`,
+        }),
+      ]),
+    ),
+  )
+
+/** A note without a waveform (audio rather than a voice message) is a plain track. */
+const progressTrack = <Message>(
+  playedFraction: number,
+  side: Side,
+  h: HtmlBuilder<Message>,
+): Html =>
+  h.div(
+    [h.AriaHidden(true), h.Class('flex h-full items-center')],
     [
       h.div(
         [
           h.Class(
-            message.isFromMe
-              ? 'flex max-w-[85%] flex-col rounded-2xl rounded-br-sm bg-primary px-3 py-1.5 text-primary-foreground sm:max-w-[75%]'
-              : 'flex max-w-[85%] flex-col rounded-2xl rounded-bl-sm bg-muted px-3 py-1.5 text-foreground sm:max-w-[75%]',
+            `relative h-1 w-full overflow-hidden rounded-full ${UNPLAYED_BAR_CLASS_NAME[side]}`,
           ),
         ],
         [
+          h.div([
+            h.Class(`absolute inset-y-0 left-0 ${PLAYED_BAR_CLASS_NAME[side]}`),
+            h.Style({ width: `${Math.round(playedFraction * 100)}%` }),
+          ]),
+        ],
+      ),
+    ],
+  )
+
+/** The waveform, with a transparent range input over it that seeks the note and gives it a keyboard. */
+const audioTrack = <Message>(
+  message: ChatMessage,
+  waveform: Waveform.Waveform,
+  isVoiceNote: boolean,
+  track: Track,
+  isReady: boolean,
+  inputs: RowInputs<Message>,
+  h: HtmlBuilder<Message>,
+): Html => {
+  const side = sideOf(message)
+  const playedFraction = playedFractionOf(track)
+  const durationSeconds = Option.getOrElse(track.maybeDurationSeconds, () => 0)
+  const messageId = idOf(message.key)
+
+  return h.div(
+    [
+      h.Class(
+        'relative h-8 min-w-0 flex-1 rounded-md has-focus-visible:ring-2 has-focus-visible:ring-ring/50',
+      ),
+    ],
+    [
+      Array.isReadonlyArrayNonEmpty(waveform)
+        ? waveformBars(waveform, playedFraction, side, h)
+        : progressTrack(playedFraction, side, h),
+      h.input([
+        h.Type('range'),
+        h.Min('0'),
+        h.Max(globalThis.String(durationSeconds)),
+        h.Step(globalThis.String(SEEK_STEP_SECONDS)),
+        h.Value(globalThis.String(track.positionSeconds)),
+        h.Disabled(!isReady || durationSeconds <= 0),
+        h.AriaLabel(`Position in the ${audioKindLabel(isVoiceNote)}`),
+        h.AriaValuetext(
+          `${Playback.formatSeconds(track.positionSeconds)} of ${Playback.formatSeconds(durationSeconds)}`,
+        ),
+        h.OnInput(value =>
+          inputs.toAudioPositionMessage(messageId, globalThis.Number(value)),
+        ),
+        h.Class(
+          'absolute inset-0 size-full cursor-pointer appearance-none opacity-0 disabled:cursor-default',
+        ),
+      ]),
+    ],
+  )
+}
+
+const durationLabel = (track: Track): string =>
+  Option.match(track.maybeDurationSeconds, {
+    onNone: () => '',
+    onSome: Playback.formatSeconds,
+  })
+
+/** Under the player, on the left: where the note stands, or why it cannot play. */
+const audioStatus = (track: Track, state: MediaState): string =>
+  MediaState.match<string>(state, {
+    Loading: () => durationLabel(track),
+    Ready: () =>
+      track.isActive
+        ? Playback.formatSeconds(track.positionSeconds)
+        : durationLabel(track),
+    AwaitingConnection: () => WAITING_LABEL,
+    Failed: ({ reason }) => reason,
+  })
+
+const audioView = <Message>(
+  message: ChatMessage,
+  isVoiceNote: boolean,
+  maybeSeconds: Option.Option<number>,
+  waveform: Waveform.Waveform,
+  inputs: RowInputs<Message>,
+  h: HtmlBuilder<Message>,
+): Html => {
+  const state = mediaStateOf(message, inputs)
+  const track = trackOf(idOf(message.key), maybeSeconds, inputs.playback)
+  const isReady = Option.isSome(maybeUrl(state))
+
+  return h.div(
+    [h.Class('flex w-56 max-w-full flex-col gap-0.5 pt-0.5 sm:w-64')],
+    [
+      h.div(
+        [h.Class('flex items-center gap-2')],
+        [
+          playButton(message, track, isVoiceNote, state, inputs, h),
+          audioTrack(message, waveform, isVoiceNote, track, isReady, inputs, h),
+        ],
+      ),
+      h.div(
+        [
+          h.Class(
+            'flex items-center justify-between gap-2 text-[0.625rem] tabular-nums',
+          ),
+        ],
+        [
+          h.span(
+            [h.Class('flex min-w-0 items-center gap-1 opacity-70')],
+            [
+              isVoiceNote ? Icon.mic('size-3 shrink-0') : h.empty,
+              h.span([h.Class('truncate')], [audioStatus(track, state)]),
+            ],
+          ),
+          footerLine(message, 'Bubble', h),
+        ],
+      ),
+    ],
+  )
+}
+
+// BUBBLES
+
+const BUBBLE_CLASS_NAME: Record.ReadonlyRecord<Side, string> = {
+  Mine: 'flex max-w-[85%] flex-col rounded-2xl rounded-br-sm bg-primary text-primary-foreground sm:max-w-[75%]',
+  Theirs:
+    'flex max-w-[85%] flex-col rounded-2xl rounded-bl-sm bg-muted text-foreground sm:max-w-[75%]',
+}
+
+const ALIGNMENT_CLASS_NAME: Record.ReadonlyRecord<Side, string> = {
+  Mine: 'flex w-full justify-end',
+  Theirs: 'flex w-full justify-start',
+}
+
+const bubble = <Message>(
+  message: ChatMessage,
+  paddingClassName: string,
+  children: ReadonlyArray<Html>,
+  h: HtmlBuilder<Message>,
+): Html =>
+  h.div(
+    [h.Class(ALIGNMENT_CLASS_NAME[sideOf(message)])],
+    [
+      h.div(
+        [h.Class(`${BUBBLE_CLASS_NAME[sideOf(message)]} ${paddingClassName}`)],
+        children,
+      ),
+    ],
+  )
+
+const TEXT_PADDING_CLASS_NAME = 'px-3 py-1.5'
+
+const otherContentView = <Message>(
+  content: MessageContent,
+  h: HtmlBuilder<Message>,
+): Html =>
+  MessageContent.match<Html>(content, {
+    Text: ({ text }) => textLine(text, h),
+    Image: () => mediaLine(Icon.image('size-3.5 shrink-0'), content, h),
+    Video: () => mediaLine(Icon.video('size-3.5 shrink-0'), content, h),
+    Audio: () => mediaLine(Icon.mic('size-3.5 shrink-0'), content, h),
+    Document: () => mediaLine(Icon.fileText('size-3.5 shrink-0'), content, h),
+    Sticker: () => mediaLine(Icon.sticker('size-3.5 shrink-0'), content, h),
+    Reaction: () => h.empty,
+    AlternateVersion: () => h.empty,
+    Deleted: () => dimmedLine(content, h),
+    System: () => h.empty,
+    Unsupported: () => dimmedLine(content, h),
+  })
+
+const textBubble = <Message>(
+  message: ChatMessage,
+  inputs: RowInputs<Message>,
+  h: HtmlBuilder<Message>,
+): Html =>
+  bubble(
+    message,
+    TEXT_PADDING_CLASS_NAME,
+    [
+      authorLine(message, inputs, h),
+      otherContentView(message.content, h),
+      footerLine(message, 'Bubble', h),
+    ],
+    h,
+  )
+
+const imageBubble = <Message>(
+  message: ChatMessage,
+  maybeCaption: Option.Option<string>,
+  maybeSize: Option.Option<MediaSize.MediaSize>,
+  inputs: RowInputs<Message>,
+  h: HtmlBuilder<Message>,
+): Html =>
+  bubble(
+    message,
+    'p-1',
+    [
+      h.div([h.Class('px-1.5')], [authorLine(message, inputs, h)]),
+      imageView(message, maybeCaption, maybeSize, inputs, h),
+      captionLine(maybeCaption, h),
+      h.div([h.Class('px-1.5')], [footerLine(message, 'Bubble', h)]),
+    ],
+    h,
+  )
+
+const audioBubble = <Message>(
+  message: ChatMessage,
+  isVoiceNote: boolean,
+  maybeSeconds: Option.Option<number>,
+  waveform: Waveform.Waveform,
+  inputs: RowInputs<Message>,
+  h: HtmlBuilder<Message>,
+): Html =>
+  bubble(
+    message,
+    'px-2 py-1.5',
+    [
+      authorLine(message, inputs, h),
+      audioView(message, isVoiceNote, maybeSeconds, waveform, inputs, h),
+    ],
+    h,
+  )
+
+const STICKER_COLUMN_CLASS_NAME: Record.ReadonlyRecord<Side, string> = {
+  Mine: 'flex flex-col items-end gap-0.5',
+  Theirs: 'flex flex-col items-start gap-0.5',
+}
+
+/** A sticker stands on the page without a bubble; its clock sits under it on a small pill. */
+const stickerRow = <Message>(
+  message: ChatMessage,
+  inputs: RowInputs<Message>,
+  h: HtmlBuilder<Message>,
+): Html =>
+  h.div(
+    [h.Class(ALIGNMENT_CLASS_NAME[sideOf(message)])],
+    [
+      h.div(
+        [h.Class(STICKER_COLUMN_CLASS_NAME[sideOf(message)])],
+        [
           authorLine(message, inputs, h),
-          contentView(message.content, h),
-          footerLine(message, h),
+          stickerView(message, inputs, h),
+          h.div(
+            [
+              h.Class(
+                'rounded-full bg-background/80 px-1.5 text-muted-foreground',
+              ),
+            ],
+            [footerLine(message, 'Page', h)],
+          ),
         ],
       ),
     ],
@@ -223,19 +908,26 @@ const systemNote = <Message>(
 
 const messageView = <Message>(
   message: ChatMessage,
-  inputs: RowInputs,
+  inputs: RowInputs<Message>,
   h: HtmlBuilder<Message>,
 ): Html =>
   MessageContent.matchOrElse<Html>(
     message.content,
-    { System: () => systemNote(message, h) },
-    () => bubbleView(message, inputs, h),
+    {
+      System: () => systemNote(message, h),
+      Image: ({ maybeCaption, maybeSize }) =>
+        imageBubble(message, maybeCaption, maybeSize, inputs, h),
+      Sticker: () => stickerRow(message, inputs, h),
+      Audio: ({ isVoiceNote, maybeSeconds, waveform }) =>
+        audioBubble(message, isVoiceNote, maybeSeconds, waveform, inputs, h),
+    },
+    () => textBubble(message, inputs, h),
   )
 
 /** The children of one row of the list. */
 export const view = <Message>(
   row: ThreadRow,
-  inputs: RowInputs,
+  inputs: RowInputs<Message>,
   h: HtmlBuilder<Message>,
 ): ReadonlyArray<Html> =>
   ThreadRow.match<ReadonlyArray<Html>>(row, {
@@ -244,10 +936,24 @@ export const view = <Message>(
     Message: ({ message }) => [messageView(message, inputs, h)],
   })
 
+const messageHeightPx = (message: ChatMessage): number =>
+  MessageContent.matchOrElse<number>(
+    message.content,
+    {
+      Image: ({ maybeCaption, maybeSize }) =>
+        imageBoxOf(maybeSize).height +
+        IMAGE_CHROME_HEIGHT_PX +
+        (Option.isSome(maybeCaption) ? CAPTION_HEIGHT_PX : 0),
+      Sticker: () => STICKER_SIZE_PX + STICKER_CHROME_HEIGHT_PX,
+      Audio: () => AUDIO_ROW_HEIGHT_PX,
+    },
+    () => MESSAGE_ROW_HEIGHT_PX,
+  )
+
 /** What a row is likely to measure, before the list has measured it. */
 export const estimatedHeightPx = (row: ThreadRow): number =>
   ThreadRow.match(row, {
     Beginning: () => BEGINNING_ROW_HEIGHT_PX,
     Day: () => DAY_ROW_HEIGHT_PX,
-    Message: () => MESSAGE_ROW_HEIGHT_PX,
+    Message: ({ message }) => messageHeightPx(message),
   })

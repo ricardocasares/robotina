@@ -39,6 +39,7 @@ import {
   DatabaseState,
 } from '../../whatsapp/database'
 import { ChatEvent, toChatEvent } from '../../whatsapp/events'
+import type { MediaCache } from '../../whatsapp/mediaCache'
 import { Session, type SessionService } from '../../whatsapp/session'
 import * as LinkPage from './link/page'
 import * as ListPage from './list/page'
@@ -140,7 +141,7 @@ export const MarkChatRead = Command.define('MarkChatRead', {
 
 // UPDATE
 
-type Requirements = DatabaseService | SessionService
+type Requirements = DatabaseService | SessionService | MediaCache
 
 type UpdateReturn = Update.ReturnWithOutMessage<
   Model,

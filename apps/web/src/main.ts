@@ -16,6 +16,7 @@ import * as ChatArea from './page/chat/page'
 import { AppRoute, urlToAppRoute } from './route'
 import { enterRoute } from './update'
 import { type DatabaseService, DatabaseState } from './whatsapp/database'
+import type { MediaCache } from './whatsapp/mediaCache'
 import type { SessionService } from './whatsapp/session'
 import type { TabLockService } from './whatsapp/tabLock'
 
@@ -41,7 +42,7 @@ export const init: Runtime.RoutingApplicationInit<
   Model,
   Message,
   Flags,
-  DownloadBus,
+  DownloadBus | MediaCache,
   EngineService | TabLockService | DatabaseService | SessionService
 > = (flags: Flags, url: Url) => {
   const themeInit = Theme.init(flags.theme)

@@ -202,7 +202,10 @@ const design = chatOf({
     DESIGN,
     ANA,
     30 * MINUTE,
-    MessageContent.Image({ maybeCaption: Option.some('Mocks') }),
+    MessageContent.Image({
+      maybeCaption: Option.some('Mocks'),
+      maybeSize: Option.none(),
+    }),
   ),
 })
 

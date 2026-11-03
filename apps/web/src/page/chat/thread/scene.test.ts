@@ -32,14 +32,18 @@ import { type ChatMessage, MessageContent } from '../../../domain/chatMessage'
 import type { DeliveryStatus } from '../../../domain/chatMessage'
 import type { Contact } from '../../../domain/contact'
 import * as Directory from '../../../domain/directory'
+import { MediaState } from '../../../domain/mediaState'
 import { clock } from '../../../domain/messageTime'
 import * as PhoneNumber from '../../../domain/phoneNumber'
 import { SessionState } from '../../../domain/session'
 import { OlderMessages } from '../../../domain/thread'
 import {
+  DownloadMedia,
   LoadMessages,
   Message,
   type Model,
+  PauseAudio,
+  PlayAudio,
   RequestHistory,
   SendText,
   WaitForHistoryAnswer,
@@ -445,28 +449,16 @@ describe('the messages', () => {
     )
   })
 
-  test('show media as a line of text, and dim what is gone or unsupported', () => {
+  test('show video and documents as a line of text, and dim what is gone or unsupported', () => {
     scene(
       { update, view: sceneView() },
       given(
         open([
-          theirs('a', 0, {
-            content: MessageContent.Image({
-              maybeCaption: Option.some('The venue'),
-            }),
-          }),
-          theirs('b', 2 * MINUTE, {
-            content: MessageContent.Audio({
-              isVoiceNote: true,
-              maybeSeconds: Option.some(12),
-            }),
-          }),
           theirs('c', 4 * MINUTE, {
             content: MessageContent.Document({
               maybeFileName: Option.some('plan.pdf'),
             }),
           }),
-          theirs('d', 6 * MINUTE, { content: MessageContent.Sticker() }),
           theirs('e', 8 * MINUTE, {
             content: MessageContent.Video({
               maybeCaption: Option.none(),
@@ -481,10 +473,7 @@ describe('the messages', () => {
       ),
       measured(),
       scrolledOnce,
-      expect(text('Photo · The venue')).toExist(),
-      expect(text('Voice message')).toExist(),
       expect(text('Document · plan.pdf')).toExist(),
-      expect(text('Sticker')).toExist(),
       expect(text('GIF')).toExist(),
       expect(text('This message was deleted')).toHaveClass('italic'),
       expect(text('Unsupported message')).toHaveClass('italic'),
@@ -778,6 +767,157 @@ describe('the composer', () => {
         }),
       ),
       scrolledTwice,
+    )
+  })
+})
+
+describe('media', () => {
+  const photo = theirs('a', 0, {
+    content: MessageContent.Image({
+      maybeCaption: Option.some('The venue'),
+      maybeSize: Option.some({ width: 1600, height: 1200 }),
+    }),
+  })
+
+  const sticker = mine('s', MINUTE, 'Read', {
+    content: MessageContent.Sticker(),
+  })
+
+  const note = theirs('n', 2 * MINUTE, {
+    content: MessageContent.Audio({
+      isVoiceNote: true,
+      maybeSeconds: Option.some(12),
+      waveform: [0, 40, 100, 60, 20],
+    }),
+  })
+
+  const openWithMedia = (
+    messages: ReadonlyArray<ChatMessage>,
+    media: Readonly<Record<string, MediaState>>,
+  ): Model => modifyFields(open(messages), { media: () => media })
+
+  test('a photo shows from its URL with its caption, in a box of the size its message gives', () => {
+    scene(
+      { update, view: sceneView() },
+      given(
+        openWithMedia([photo], {
+          'them-a': MediaState.Ready({ url: 'blob:photo' }),
+        }),
+      ),
+      measured(),
+      scrolledOnce,
+      expect(role('img', { name: 'The venue' })).toHaveAttr(
+        'src',
+        'blob:photo',
+      ),
+      expect(selector('a[href="blob:photo"]')).toHaveAttr('target', '_blank'),
+      expect(selector('div[aria-busy]')).toHaveStyle('width', '260px'),
+      expect(text('The venue')).toExist(),
+    )
+  })
+
+  test('a photo on its way is a placeholder that says so', () => {
+    scene(
+      { update, view: sceneView() },
+      given(openWithMedia([photo], { 'them-a': MediaState.Loading() })),
+      measured(),
+      scrolledOnce,
+      expect(text('Loading photo')).toExist(),
+      expect(role('img', { name: 'The venue' })).not.toExist(),
+    )
+  })
+
+  test('a photo that could not be downloaded says why, and Try again downloads it once more', () => {
+    scene(
+      { update, view: sceneView() },
+      given(
+        openWithMedia([photo], {
+          'them-a': MediaState.Failed({ reason: 'No longer on your phone' }),
+        }),
+      ),
+      measured(),
+      scrolledOnce,
+      expect(text('No longer on your phone')).toExist(),
+      click(role('button', { name: 'Try again' })),
+      Command.resolve(
+        DownloadMedia,
+        Message.SucceededDownloadMedia({
+          messageId: 'them-a',
+          url: 'blob:again',
+        }),
+      ),
+      expect(role('img', { name: 'The venue' })).toHaveAttr(
+        'src',
+        'blob:again',
+      ),
+    )
+  })
+
+  test('media waiting for the connection says so', () => {
+    scene(
+      { update, view: sceneView() },
+      given(
+        openWithMedia([photo], { 'them-a': MediaState.AwaitingConnection() }),
+      ),
+      measured(),
+      scrolledOnce,
+      expect(text('Waiting for the connection')).toExist(),
+    )
+  })
+
+  test('a sticker stands on its own, with the clock and ticks under it', () => {
+    scene(
+      { update, view: sceneView() },
+      given(
+        openWithMedia([sticker], {
+          'me-s': MediaState.Ready({ url: 'blob:sticker' }),
+        }),
+      ),
+      measured(),
+      scrolledOnce,
+      expect(role('img', { name: 'Sticker' })).toHaveAttr(
+        'src',
+        'blob:sticker',
+      ),
+      expect(text('Delivery status: Read')).toExist(),
+    )
+  })
+
+  test('a voice message shows its length, plays from its button and can be paused', () => {
+    scene(
+      { update, view: sceneView() },
+      given(
+        openWithMedia([note], {
+          'them-n': MediaState.Ready({ url: 'blob:note' }),
+        }),
+      ),
+      measured(),
+      scrolledOnce,
+      expect(text('0:12')).toExist(),
+      expect(
+        role('slider', { name: 'Position in the voice message' }),
+      ).toHaveAttr('max', '12'),
+      click(role('button', { name: 'Play the voice message' })),
+      SceneMount.resolve(
+        PlayAudio({ messageId: 'them-n', url: 'blob:note', startSeconds: 0 }),
+        Message.StartedAudioPlayback({ messageId: 'them-n' }),
+      ),
+      expect(text('0:00')).toExist(),
+      click(role('button', { name: 'Pause the voice message' })),
+      Command.resolve(PauseAudio, Message.CompletedPauseAudio()),
+    )
+  })
+
+  test('a voice message still on its way cannot be played yet', () => {
+    scene(
+      { update, view: sceneView() },
+      given(openWithMedia([note], { 'them-n': MediaState.Loading() })),
+      measured(),
+      scrolledOnce,
+      expect(
+        role('slider', { name: 'Position in the voice message' }),
+      ).toBeDisabled(),
+      expect(role('status', { name: 'Loading the voice message' })).toExist(),
     )
   })
 })
