@@ -591,10 +591,13 @@ export class Media extends Context.Service<
 // MediaError.reason: 'Connection' | 'Iq' | 'Http' | 'Upload' | 'Expired' | 'Crypto' | 'Protocol' | 'NotMedia'
 ```
 
-In a browser `fetch` refuses to set `Origin`, and the CDN's CORS policy is
-written for `web.whatsapp.com`; a browser consumer therefore provides an
-`HttpClient` that goes through a proxy of its own rather than
-`FetchHttpClient.layer`.
+In a browser `fetch` refuses to set `Origin` and sends the page's own. The
+CDN answers a page's downloads all the same, as long as the request carries
+no tracing headers: its preflight does not allow `b3` or `traceparent`, so a
+browser consumer turns `HttpClient.TracerPropagationEnabled` off (the web app
+does, and downloads history blobs and message media that way). Uploads from a
+page have not been tried; the CDN's CORS policy for them may still need a
+proxy of the consumer's own.
 
 ### History sync (`HistorySync.ts`)
 
