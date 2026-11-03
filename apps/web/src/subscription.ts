@@ -157,6 +157,7 @@ const chatSubscriptions = Subscription.lift(ChatArea.subscriptions)<
     events: model => isAcquired(model.session),
     classifiers: model => model.database._tag === 'Ready',
     verdicts: model => model.database._tag === 'Ready',
+    latestVerdicts: model => model.database._tag === 'Ready',
   },
 })
 

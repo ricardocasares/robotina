@@ -1,7 +1,7 @@
 import { Array, Match, Option, Record, String } from 'effect'
 import type { Attribute, Html, HtmlBuilder } from 'foldkit/html'
 
-import { Badge, Button, Icon, Separator, Skeleton, Spinner } from '@robotina/ui'
+import { Button, Icon, Separator, Skeleton, Spinner, cn } from '@robotina/ui'
 
 import {
   type ChatMessage,
@@ -16,6 +16,7 @@ import { MediaState, isLoading, maybeUrl } from '../../../domain/mediaState'
 import { clock } from '../../../domain/messageTime'
 import * as Playback from '../../../domain/playback'
 import { ThreadRow } from '../../../domain/thread'
+import type { Bar } from '../../../domain/verdict'
 import * as Waveform from '../../../domain/waveform'
 
 /**
@@ -68,12 +69,13 @@ const STANDALONE_CHROME_HEIGHT_PX = 30
 
 const AUDIO_ROW_HEIGHT_PX = 76
 
-/** One verdict as a bubble shows it: the classifier's name, the answer and its probability, the whole distribution as the title. */
+/** One verdict as a bubble shows it: the classifier's name, the answer and its probability; the whole distribution (`bars`) is the tooltip's. `key` names the chip among a thread's. */
 export type Chip = Readonly<{
+  key: string
   name: string
   label: string
   strength: number
-  title: string
+  bars: ReadonlyArray<Bar>
 }>
 
 /** What a line of chips adds under a bubble's content. */
@@ -86,6 +88,10 @@ export type RowInputs<Message> = Readonly<{
   playback: Playback.Playback
   /** The verdict chips of a message, none for a message without verdicts shown. */
   chipsOf: (messageId: string) => ReadonlyArray<Chip>
+  /** One chip, as the thread draws it: a tooltip trigger. */
+  chipView: (chip: Chip) => Html
+  /** Whether `Next match` last went to this message, so its bubble stands out. */
+  isCurrentMatch: (messageId: string) => boolean
   toDownloadMediaMessage: (messageId: string) => Message
   toRetryMediaMessage: (messageId: string) => Message
   toFailedShowMediaMessage: (messageId: string, url: string) => Message
@@ -229,23 +235,6 @@ const authorLine = <Message>(
   })
 }
 
-const percent = (value: number): string => `${Math.round(value * 100)}%`
-
-const chipView = <Message>(chip: Chip, h: HtmlBuilder<Message>): Html =>
-  Badge.view(
-    {
-      variant: 'outline',
-      className: 'bg-background/60 text-foreground',
-      children: [
-        h.span(
-          [h.Title(chip.title)],
-          [`${chip.name}: ${chip.label} ${percent(chip.strength)}`],
-        ),
-      ],
-    },
-    h,
-  )
-
 /** The verdicts of an incoming message, as a row of chips under its content; nothing for a message without any. */
 const chipsLine = <Message>(
   message: ChatMessage,
@@ -257,7 +246,7 @@ const chipsLine = <Message>(
     onNonEmpty: chips =>
       h.div(
         [h.Class('mt-1 flex flex-wrap gap-1'), h.AriaLabel('Classification')],
-        Array.map(chips, chip => chipView(chip, h)),
+        Array.map(chips, inputs.chipView),
       ),
   })
 
@@ -1241,21 +1230,38 @@ const ALIGNMENT_CLASS_NAME: Record.ReadonlyRecord<Side, string> = {
   Theirs: 'flex w-full justify-start',
 }
 
+const CURRENT_MATCH_CLASS_NAME = 'ring-2 ring-ring/50'
+
 const bubble = <Message>(
   message: ChatMessage,
   paddingClassName: string,
   children: ReadonlyArray<Html>,
+  inputs: RowInputs<Message>,
   h: HtmlBuilder<Message>,
-): Html =>
-  h.div(
-    [h.Class(ALIGNMENT_CLASS_NAME[sideOf(message)])],
+): Html => {
+  const isCurrentMatch = inputs.isCurrentMatch(idOf(message.key))
+
+  return h.div(
+    [
+      h.Class(ALIGNMENT_CLASS_NAME[sideOf(message)]),
+      ...(isCurrentMatch ? [h.DataAttribute('current-match', '')] : []),
+    ],
     [
       h.div(
-        [h.Class(`${BUBBLE_CLASS_NAME[sideOf(message)]} ${paddingClassName}`)],
+        [
+          h.Class(
+            cn(
+              BUBBLE_CLASS_NAME[sideOf(message)],
+              paddingClassName,
+              isCurrentMatch ? CURRENT_MATCH_CLASS_NAME : undefined,
+            ),
+          ),
+        ],
         children,
       ),
     ],
   )
+}
 
 const TEXT_PADDING_CLASS_NAME = 'px-3 py-1.5'
 
@@ -1291,6 +1297,7 @@ const textBubble = <Message>(
       chipsLine(message, inputs, h),
       footerLine(message, 'Bubble', h),
     ],
+    inputs,
     h,
   )
 
@@ -1312,6 +1319,7 @@ const mediaBubble = <Message>(
       h.div([h.Class('px-1.5')], [chipsLine(message, inputs, h)]),
       h.div([h.Class('px-1.5')], [footerLine(message, 'Bubble', h)]),
     ],
+    inputs,
     h,
   )
 
@@ -1330,6 +1338,7 @@ const audioBubble = <Message>(
       authorLine(message, inputs, h),
       audioView(message, isVoiceNote, maybeSeconds, waveform, inputs, h),
     ],
+    inputs,
     h,
   )
 

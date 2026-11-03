@@ -24,10 +24,12 @@ import { modifyFields } from 'foldkit/struct'
 
 import {
   Avatar,
+  Badge,
   Button,
   Icon,
   Spinner,
   Textarea,
+  Tooltip,
   VirtualList,
 } from '@robotina/ui'
 import {
@@ -56,7 +58,8 @@ import {
   idOf,
   showsMedia,
 } from '../../../domain/chatMessage'
-import type { Classifier } from '../../../domain/classifier'
+import { Classifier, findById } from '../../../domain/classifier'
+import * as ClassifierFilter from '../../../domain/classifierFilter'
 import * as Directory from '../../../domain/directory'
 import {
   MediaState,
@@ -71,7 +74,13 @@ import * as PhoneNumber from '../../../domain/phoneNumber'
 import * as Playback from '../../../domain/playback'
 import { type SessionState, isConnected } from '../../../domain/session'
 import * as Thread from '../../../domain/thread'
-import { Verdict, labelOf, strengthOf } from '../../../domain/verdict'
+import {
+  type Bar,
+  Verdict,
+  distribution,
+  labelOf,
+  strengthOf,
+} from '../../../domain/verdict'
 import { chatRouter } from '../../../route'
 import { Database, type DatabaseService } from '../../../whatsapp/database'
 import {
@@ -124,6 +133,14 @@ const isSending = (send: SendState): boolean =>
 
 const ThreadListView = VirtualList.view<Thread.ThreadRow>()
 
+const chipKeyOf = (messageId: string, classifierId: string): string =>
+  `${messageId}/${classifierId}`
+
+const chipTipOf = (model: Model, key: string): Tooltip.Model =>
+  Option.getOrElse(Record.get(model.chipTips, key), () =>
+    Tooltip.init({ id: `chip-tip-${key}` }),
+  )
+
 // MODEL
 
 export const Model = Schema.Struct({
@@ -134,6 +151,8 @@ export const Model = Schema.Struct({
   media: Schema.Record(Schema.String, MediaState), // by `idOf(key)`
   playback: Playback.Playback,
   verdicts: Schema.Record(Schema.String, Schema.Array(Verdict)), // by `idOf(key)`
+  maybeMatchId: Schema.Option(Schema.String), // the message `Next match` last went to
+  chipTips: Schema.Record(Schema.String, Tooltip.Model), // by `chipKeyOf`
 })
 export type Model = typeof Model.Type
 
@@ -154,6 +173,8 @@ export const init = (
   media: {},
   playback: Playback.Playback.Idle(),
   verdicts: {},
+  maybeMatchId: Option.none(),
+  chipTips: {},
 })
 
 // MESSAGE
@@ -211,6 +232,11 @@ export const Message = defineMessageUnion({
   CompletedPauseNote: {},
   CompletedResumeNote: {},
   CompletedSeekNote: {},
+  ClickedNextMatch: {
+    filter: ClassifierFilter.ClassifierFilter,
+    classifier: Classifier,
+  },
+  GotChipTipMessage: { chipId: Schema.String, message: Tooltip.Message },
 })
 export type Message = typeof Message.Type
 
@@ -827,6 +853,77 @@ const foldListScrollToEnd = Update.foldChildStep({
   ...listFold,
 })
 
+const ignoreChipTipOutMessage = Tooltip.OutMessage.match<UpdateStep>({
+  Shown: () => model => ({ model }),
+  Hidden: () => model => ({ model }),
+})
+
+const foldChipTip = Update.foldChildAt({
+  update: Tooltip.update,
+  readAt: (model: Model, key: string) => Option.some(chipTipOf(model, key)),
+  writeAt: (model, key, nextChipTip) =>
+    modifyFields(model, {
+      chipTips: chipTips => Record.set(chipTips, key, nextChipTip),
+    }),
+  toParentMessage: (chipId, message) =>
+    Message.GotChipTipMessage({ chipId, message }),
+  foldOutMessage: () => ignoreChipTipOutMessage,
+})
+
+const verdictsOf = (model: Model, messageId: string): ReadonlyArray<Verdict> =>
+  Option.getOrElse(Record.get(model.verdicts, messageId), () => [])
+
+const matchIdsOf = (
+  model: Model,
+  filter: ClassifierFilter.ClassifierFilter,
+  kind: Classifier['kind'],
+): ReadonlyArray<string> =>
+  pipe(
+    model.thread.messages,
+    Array.filter(message => !message.isFromMe),
+    Array.map(message => idOf(message.key)),
+    Array.filter(messageId =>
+      Array.some(verdictsOf(model, messageId), verdict =>
+        ClassifierFilter.matches(filter, verdict, kind),
+      ),
+    ),
+    Array.reverse,
+  )
+
+const nextMatchIdOf = (
+  matchIds: ReadonlyArray<string>,
+  maybeMatchId: Option.Option<string>,
+): Option.Option<string> =>
+  pipe(
+    maybeMatchId,
+    Option.flatMap(matchId =>
+      Array.findFirstIndex(matchIds, candidate => candidate === matchId),
+    ),
+    Option.flatMap(index => Array.get(matchIds, index + 1)),
+    Option.orElse(() => Array.head(matchIds)),
+  )
+
+const goToNextMatch = (
+  model: Model,
+  filter: ClassifierFilter.ClassifierFilter,
+  classifier: Classifier,
+): UpdateReturn =>
+  Option.match(
+    nextMatchIdOf(
+      matchIdsOf(model, filter, classifier.kind),
+      model.maybeMatchId,
+    ),
+    {
+      onNone: () => ({ model }),
+      onSome: nextId =>
+        Update.foldChildStep({
+          update: (list: VirtualList.Model) =>
+            VirtualList.scrollToKey(list, nextId, { alignment: 'Center' }),
+          ...listFold,
+        })(modifyFields(model, { maybeMatchId: () => Option.some(nextId) })),
+    },
+  )
+
 const rowKeysOf = (thread: Thread.Thread): ReadonlyArray<string> =>
   Array.map(
     Thread.rows(thread, () => ''),
@@ -1375,6 +1472,12 @@ export const update = (model: Model, message: Message) =>
     CompletedResumeNote: () => ({ model }),
 
     CompletedSeekNote: () => ({ model }),
+
+    ClickedNextMatch: ({ filter, classifier }) =>
+      goToNextMatch(model, filter, classifier),
+
+    GotChipTipMessage: ({ chipId, message: chipTipMessage }) =>
+      foldChipTip(model, chipId, chipTipMessage),
   })
 
 /** A fresh thread for `chatJid` (and the aliases its messages are stored under, and whether the phone holds anything older) with its first page on the way. */
@@ -1482,24 +1585,8 @@ export type ViewInputs = Readonly<{
   session: SessionState
   nowSeconds: number
   classifiers: ReadonlyArray<Classifier>
+  maybeFilter: Option.Option<ClassifierFilter.ClassifierFilter>
 }>
-
-/** The whole distribution in words, for the chip's title. */
-const distributionOf = (verdict: Verdict): string =>
-  pipe(
-    Record.toEntries(
-      verdict.answer._tag === 'YesNo'
-        ? {
-            yes: verdict.answer.probability,
-            no: 1 - verdict.answer.probability,
-          }
-        : verdict.answer.probabilities,
-    ),
-    Array.map(
-      ([label, probability]) => `${label} ${Math.round(probability * 100)}%`,
-    ),
-    Array.join(' · '),
-  )
 
 /** The chips a message's verdicts make, for the classifiers that show in the chat, in the classifiers' order. */
 const chipsOf = (
@@ -1521,16 +1608,61 @@ const chipsOf = (
               ({ classifierId }) => classifierId === classifier.id,
             ),
             Option.map((verdict): Row.Chip => ({
+              key: chipKeyOf(messageId, classifier.id),
               name: classifier.name,
               label: labelOf(verdict.answer),
               strength: strengthOf(verdict.answer),
-              title: distributionOf(verdict),
+              bars: distribution(verdict.answer, classifier.kind),
             })),
           ),
         ),
         Array.getSomes,
       ),
   )
+
+const percent = (probability: number): string =>
+  `${Math.round(probability * 100)}%`
+
+const barsView = (bars: ReadonlyArray<Bar>, h: HtmlBuilder<Message>): Html =>
+  h.ul(
+    [h.Class('list-none')],
+    Array.map(bars, bar =>
+      h.li([], [`${bar.label} ${percent(bar.probability)}`]),
+    ),
+  )
+
+const chipView = (
+  model: Model,
+  chip: Row.Chip,
+  h: HtmlBuilder<Message>,
+): Html =>
+  h.submodel({
+    slotId: `chip-tip-${chip.key}`,
+    model: chipTipOf(model, chip.key),
+    view: Tooltip.view,
+    viewInputs: {
+      ariaLabel: `${chip.name}: ${chip.label}`,
+      hasArrow: false,
+      anchor: { placement: 'top' },
+      toTrigger: ({ attributes }) =>
+        h.span(
+          [
+            ...attributes,
+            h.Tabindex(0),
+            h.Class(
+              Badge.className({
+                variant: 'outline',
+                className: 'cursor-default bg-background/60 text-foreground',
+              }),
+            ),
+          ],
+          [`${chip.name}: ${chip.label} ${percent(chip.strength)}`],
+        ),
+      content: [barsView(chip.bars, h)],
+    },
+    toParentMessage: message =>
+      Message.GotChipTipMessage({ chipId: chip.key, message }),
+  })
 
 const INITIALS_LENGTH = 2
 
@@ -1598,11 +1730,66 @@ const maybeSubtitleOf = (
     Match.exhaustive,
   )
 
+const matchCountLabel = (
+  matchIds: ReadonlyArray<string>,
+  maybeMatchId: Option.Option<string>,
+): string =>
+  Array.match(matchIds, {
+    onEmpty: () => 'No matches',
+    onNonEmpty: () =>
+      pipe(
+        maybeMatchId,
+        Option.flatMap(matchId =>
+          Array.findFirstIndex(matchIds, candidate => candidate === matchId),
+        ),
+        Option.match({
+          onNone: () =>
+            matchIds.length === 1 ? '1 match' : `${matchIds.length} matches`,
+          onSome: index => `${index + 1} of ${matchIds.length}`,
+        }),
+      ),
+  })
+
+const nextMatchControl = (
+  model: Model,
+  filter: ClassifierFilter.ClassifierFilter,
+  classifier: Classifier,
+  h: HtmlBuilder<Message>,
+): Html => {
+  const matchIds = matchIdsOf(model, filter, classifier.kind)
+
+  return h.div(
+    [h.Class('flex items-center gap-1.5')],
+    [
+      Button.view(
+        {
+          variant: 'outline',
+          size: 'sm',
+          onClick: Message.ClickedNextMatch({ filter, classifier }),
+          isDisabled: !Array.isReadonlyArrayNonEmpty(matchIds),
+          children: [Icon.arrowUp(''), 'Next match'],
+        },
+        h,
+      ),
+      h.span(
+        [h.Class('text-xs text-muted-foreground tabular-nums')],
+        [matchCountLabel(matchIds, model.maybeMatchId)],
+      ),
+    ],
+  )
+}
+
 const header = (
-  { chat, directory }: ViewInputs,
+  model: Model,
+  { chat, directory, classifiers, maybeFilter }: ViewInputs,
   h: HtmlBuilder<Message>,
 ): Html => {
   const name = Directory.chatName(directory, chat)
+  const maybeControl = Option.flatMap(maybeFilter, filter =>
+    Option.map(findById(classifiers, filter.classifierId), classifier =>
+      nextMatchControl(model, filter, classifier, h),
+    ),
+  )
 
   return h.header(
     [h.Class('flex items-center gap-2 border-b border-border px-3 py-2')],
@@ -1649,6 +1836,7 @@ const header = (
           ),
         ],
       ),
+      Option.getOrElse(maybeControl, () => h.empty),
     ],
   )
 }
@@ -1744,6 +1932,8 @@ const messageList = (
     toNotePlayerAttributes: (messageId, url) =>
       notePlayerAttributes(model.playback, messageId, url, h),
     chipsOf: messageId => chipsOf(model, inputs.classifiers, messageId),
+    chipView: chip => chipView(model, chip, h),
+    isCurrentMatch: messageId => Option.contains(model.maybeMatchId, messageId),
   }
   const hasChips = (messageId: string): boolean =>
     Array.isReadonlyArrayNonEmpty(chipsOf(model, inputs.classifiers, messageId))
@@ -1905,7 +2095,7 @@ export const view = Submodel.defineView<Model, Message, ViewInputs>(
     return h.div(
       [h.Class('flex h-full min-h-0 flex-col')],
       [
-        header(inputs, h),
+        header(model, inputs, h),
         olderStatus(model.thread, hasRows, h),
         hasRows
           ? messageList(model, inputs, rows, h)

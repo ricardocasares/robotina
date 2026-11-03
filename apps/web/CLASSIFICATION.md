@@ -571,8 +571,20 @@ Each one is usable on its own and lands as its own branch.
    no tab strip. `app_verdicts` gained a `key` column so a re-run can name
    a message again (group messages carry a participant the id alone does
    not).
-3. **Navigation**: the chat list filter, the thread's next-match and chips
-   on chat rows.
+3. **Navigation**: done (`web/chat: navigate the chats by their verdicts`).
+   `ClassifierFilter` in the domain, `latestByChat` on the store, the
+   `Filter` popover on the chat list (classifier, target, minimum as a
+   slider) with the filter chip and the verdict badge on the rows that
+   match, `Next match` in the thread's header with the current match
+   ringed, and the chips' distribution in a `Tooltip`. Where it departs
+   from the text above: `matches` takes the classifier's kind as well,
+   since the mass "at or above a level" needs the levels' order and a
+   verdict does not carry it; the list's `SelectedClassifier` carries the
+   classifier rather than its id, so the list `Model` needs no classifiers
+   of its own; and `Next match` walks newest to oldest and wraps, with a
+   "2 of 5" count beside it. Verified in the browser with a directory,
+   classifiers and verdicts staged through the devtools (the pane has no
+   linked account): the filter, the badges, the stepping and the ring.
 4. **Tests and history**: the Tests tab with typed and from-chat cases,
    `Run all`, the History tab with the run and the distribution.
 5. **Synthetic examples**: the Generate with AI dialog, the business

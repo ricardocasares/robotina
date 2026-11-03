@@ -2,7 +2,9 @@ import { Array, Option, Record, pipe } from 'effect'
 import {
   Command,
   type Locator,
+  Mount,
   all,
+  change,
   click,
   expect,
   expectAll,
@@ -21,6 +23,10 @@ import {
 import { modifyFields } from 'foldkit/struct'
 import { describe, test } from 'vitest'
 
+import { AnchorPopover, PortalPopoverBackdrop } from '@foldkit/ui/popover'
+import { Animation, Popover } from '@robotina/ui'
+
+import { FIXTURE_CLASSIFIERS } from '../../../classification/fixture'
 import * as Chat from '../../../domain/chat'
 import type { ChatFilter } from '../../../domain/chatFilter'
 import { type ChatJid, decode, kindOf } from '../../../domain/chatJid'
@@ -28,10 +34,17 @@ import {
   type DeliveryStatus,
   MessageContent,
 } from '../../../domain/chatMessage'
+import {
+  type Classifier,
+  type ClassifierId,
+  findById,
+} from '../../../domain/classifier'
+import * as ClassifierFilter from '../../../domain/classifierFilter'
 import * as Contact from '../../../domain/contact'
 import * as Directory from '../../../domain/directory'
 import { listLabel } from '../../../domain/messageTime'
 import { fromJid } from '../../../domain/phoneNumber'
+import { Answer, type Verdict } from '../../../domain/verdict'
 import { chatThreadRouter } from '../../../route'
 import { FocusSearch, Message, init, update, view } from './page'
 
@@ -253,6 +266,8 @@ const sceneView = withViewInputs(view, {
   maybeSelectedJid: Option.none(),
   nowSeconds: NOW,
   maybeSyncProgress: Option.none(),
+  classifiers: [],
+  latestByChat: {},
 })
 
 const withFilter = (filterName: ChatFilter) =>
@@ -911,6 +926,224 @@ describe('the empty states', () => {
       expect(searchField).toHaveValue(''),
       expect(text('No chats match')).toBeAbsent(),
       expectAll(rows).toHaveCount(4),
+    )
+  })
+})
+
+const verdictOf = (
+  chatJid: ChatJid,
+  classifierId: ClassifierId,
+  answer: Answer,
+): Verdict => ({
+  chatJid,
+  messageId: `${chatJid}-in`,
+  timestamp: NOW - HOUR,
+  classifierId,
+  version: 1,
+  modelId: 'test-model',
+  answer,
+  decidedAt: NOW,
+})
+
+const choice = (label: string, confidence: number): Answer =>
+  Answer.Choice({
+    label,
+    probabilities: { [label]: confidence },
+    confidence,
+  })
+
+const latestByChat = {
+  [ANA]: { area: verdictOf(ANA, 'area', choice('ventas', 0.8)) },
+  [BEN]: { area: verdictOf(BEN, 'area', choice('soporte', 0.9)) },
+  [CARLA_LID]: {
+    area: verdictOf(CARLA_LID, 'area', choice('ventas', 0.5)),
+    urgent: verdictOf(CARLA_LID, 'urgent', Answer.YesNo({ probability: 0.9 })),
+  },
+}
+
+const classifierView = sceneView({
+  classifiers: FIXTURE_CLASSIFIERS,
+  latestByChat,
+})
+
+const filterButton = role('button', { name: 'Filter' })
+
+const classifierSelect = role('combobox', { name: 'Classifier' })
+
+const targetSelect = role('combobox', { name: 'Show' })
+
+const clearFilterButton = role('button', { name: 'Clear the verdict filter' })
+
+const acknowledgeAnchor = Mount.resolve(
+  AnchorPopover,
+  Popover.Message.CompletedAnchorPopover(),
+)
+
+const acknowledgeBackdrop = Mount.resolve(
+  PortalPopoverBackdrop,
+  Popover.Message.CompletedPortalPopoverBackdrop(),
+)
+
+const settledOpening = Command.resolveAll(
+  [
+    Animation.WaitForPaint,
+    Animation.Message.CompletedWaitForPaint({ generation: 1 }),
+  ],
+  [
+    Animation.WaitForAnimationSettled,
+    Animation.Message.EndedAnimation({ generation: 1 }),
+  ],
+)
+
+const classifierOf = (id: ClassifierId): Classifier =>
+  Option.getOrThrow(findById(FIXTURE_CLASSIFIERS, id))
+
+const filtered = (id: ClassifierId, label: string) => {
+  const classifier = classifierOf(id)
+
+  return modifyFields(init(), {
+    maybeClassifierFilter: () =>
+      Option.some(
+        ClassifierFilter.withTarget(
+          ClassifierFilter.fresh(classifier),
+          ClassifierFilter.Target.Label({ label }),
+        ),
+      ),
+  })
+}
+
+describe('the verdict filter', () => {
+  test('has a Filter button that is disabled while there are no classifiers', () => {
+    scene(
+      { update, view: sceneView() },
+      given(init()),
+      expect(filterButton).toBeDisabled(),
+    )
+
+    scene(
+      { update, view: classifierView },
+      given(init()),
+      expect(filterButton).toBeEnabled(),
+      expect(filterButton).not.toHaveAttr('data-active'),
+      expect(text('Filter by verdict')).toBeAbsent(),
+      expectAll(rows).toHaveCount(4),
+    )
+  })
+
+  test('opens a popover with the classifier select alone while no filter is set', () => {
+    scene(
+      { update, view: classifierView },
+      given(init()),
+      click(filterButton),
+      settledOpening,
+      acknowledgeAnchor,
+      acknowledgeBackdrop,
+      expect(text('Filter by verdict')).toExist(),
+      expect(classifierSelect).toHaveValue(''),
+      expect(targetSelect).toBeAbsent(),
+      expect(role('slider')).toBeAbsent(),
+    )
+  })
+
+  test('selecting a classifier shows its first target, then Show and the slider', () => {
+    scene(
+      { update, view: classifierView },
+      given(init()),
+      click(filterButton),
+      settledOpening,
+      acknowledgeAnchor,
+      acknowledgeBackdrop,
+      change(classifierSelect, 'area'),
+      expect(filterButton).toHaveAttr('data-active', ''),
+      expect(classifierSelect).toHaveValue('area'),
+      expect(targetSelect).toHaveValue('label:contabilidad'),
+      expect(role('slider', { name: 'At least' })).toHaveAttr(
+        'aria-valuenow',
+        '60',
+      ),
+      expect(text('Área: contabilidad ≥ 60%')).toExist(),
+      expectAll(rows).toHaveCount(0),
+      expect(text('No chats match')).toExist(),
+      change(targetSelect, 'label:ventas'),
+      expect(text('Área: ventas ≥ 60%')).toExist(),
+      expectAll(rows).toHaveCount(1),
+      expect(titleAt(0)).toHaveText('Ana Souza'),
+    )
+  })
+
+  test('keeps the chats whose latest verdict matches and shows it on the row', () => {
+    scene(
+      { update, view: classifierView },
+      given(filtered('area', 'ventas')),
+      expect(text('Área: ventas ≥ 60%')).toExist(),
+      expectAll(rows).toHaveCount(1),
+      expect(titleAt(0)).toHaveText('Ana Souza'),
+      expect(inRow('Ana Souza', text('Área: ventas 80%'))).toExist(),
+      expect(inRow('Ana Souza', text('Verdict'))).toExist(),
+    )
+
+    scene(
+      { update, view: classifierView },
+      given(filtered('area', 'soporte')),
+      expectAll(rows).toHaveCount(1),
+      expect(titleAt(0)).toHaveText('Ben Turner'),
+      expect(inRow('Ben Turner', text('Área: soporte 90%'))).toExist(),
+    )
+  })
+
+  test('finds a verdict filed under the LID of a chat', () => {
+    scene(
+      { update, view: classifierView },
+      given(filtered('urgent', 'yes')),
+      expect(text('Urgente: yes ≥ 60%')).toExist(),
+      expectAll(rows).toHaveCount(1),
+      expect(titleAt(0)).toHaveText('Carla Gomez'),
+      expect(inRow('Carla Gomez', text('Urgente: yes 90%'))).toExist(),
+    )
+  })
+
+  test('shows no verdict on the rows while no filter is set', () => {
+    scene(
+      { update, view: classifierView },
+      given(init()),
+      expect(text('Área: ventas 80%')).toBeAbsent(),
+      expect(text('Verdict')).toBeAbsent(),
+      expect(clearFilterButton).toBeAbsent(),
+    )
+  })
+
+  test('is cleared by the chip button, bringing every chat back', () => {
+    scene(
+      { update, view: classifierView },
+      given(filtered('area', 'ventas')),
+      expect(clearFilterButton).toExist(),
+      click(clearFilterButton),
+      expect(clearFilterButton).toBeAbsent(),
+      expect(text('Área: ventas ≥ 60%')).toBeAbsent(),
+      expectAll(rows).toHaveCount(4),
+      expect(filterButton).not.toHaveAttr('data-active'),
+    )
+  })
+
+  test('is ignored when its classifier is no longer among the classifiers', () => {
+    scene(
+      { update, view: classifierView },
+      given(filtered('area', 'ventas')),
+      expectAll(rows).toHaveCount(1),
+    )
+
+    scene(
+      {
+        update,
+        view: sceneView({
+          classifiers: [classifierOf('urgent')],
+          latestByChat,
+        }),
+      },
+      given(filtered('area', 'ventas')),
+      expectAll(rows).toHaveCount(4),
+      expect(clearFilterButton).toBeAbsent(),
+      expect(text('Verdict')).toBeAbsent(),
     )
   })
 })

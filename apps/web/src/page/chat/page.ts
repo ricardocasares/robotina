@@ -22,7 +22,7 @@ import { MessageKey } from '@robotina/whatsapp'
 
 import { ChatJid } from '../../domain/chatJid'
 import { ChatMessage, DeliveryStatus } from '../../domain/chatMessage'
-import { Classifier } from '../../domain/classifier'
+import { Classifier, ClassifierId } from '../../domain/classifier'
 import {
   Directory,
   aliasesOf,
@@ -63,6 +63,13 @@ import * as ThreadPage from './thread/page'
 
 // MODEL
 
+/** The latest verdict of every chat for every classifier, as the store keeps it. */
+export const LatestByChat = Schema.Record(
+  ChatJid,
+  Schema.Record(ClassifierId, Verdict),
+)
+export type LatestByChat = typeof LatestByChat.Type
+
 export const Model = Schema.Struct({
   link: LinkPage.Model,
   list: ListPage.Model,
@@ -71,6 +78,7 @@ export const Model = Schema.Struct({
   nowSeconds: Schema.Int,
   maybeSyncProgress: Schema.Option(Schema.Int),
   classifiers: Schema.Array(Classifier),
+  latestByChat: LatestByChat,
 })
 export type Model = typeof Model.Type
 
@@ -82,6 +90,7 @@ export const init = (): Model => ({
   nowSeconds: 0,
   maybeSyncProgress: Option.none(),
   classifiers: [],
+  latestByChat: {},
 })
 
 // MESSAGE
@@ -100,6 +109,7 @@ export const Message = defineMessageUnion({
   },
   Ticked: { nowSeconds: Schema.Int },
   ChangedClassifiers: { classifiers: Schema.Array(Classifier) },
+  ChangedLatestVerdicts: { latestByChat: LatestByChat },
   ReceivedVerdicts: { verdicts: Schema.Array(Verdict) },
   ClickedReconnect: {},
   CompletedMarkChatRead: { jid: ChatJid },
@@ -442,6 +452,7 @@ export const informAccountForgotten = (model: Model): UpdateReturn => ({
     maybeThread: () => Option.none(),
     directory: () => emptyDirectory(),
     maybeSyncProgress: () => Option.none(),
+    latestByChat: () => ({}),
   }),
 })
 
@@ -505,6 +516,10 @@ export const update = (model: Model, message: Message) =>
       model: modifyFields(model, { classifiers: () => classifiers }),
     }),
 
+    ChangedLatestVerdicts: ({ latestByChat }) => ({
+      model: modifyFields(model, { latestByChat: () => latestByChat }),
+    }),
+
     ReceivedVerdicts: ({ verdicts }) => foldThreadVerdicts(verdicts)(model),
 
     ClickedReconnect: () => ({
@@ -545,6 +560,23 @@ const classifierChanges: Stream.Stream<Message, never, DatabaseService> =
         SubscriptionRef.changes(classification.classifiers).pipe(
           Stream.map(classifiers =>
             Message.ChangedClassifiers({ classifiers }),
+          ),
+        ),
+      ),
+      Effect.catchTag('ResourceNotAvailable', () =>
+        Effect.succeed(Stream.empty),
+      ),
+    ),
+  )
+
+/** The latest verdict of every chat for every classifier, the current state first, from the store the database holds. */
+const latestVerdictChanges: Stream.Stream<Message, never, DatabaseService> =
+  Stream.unwrap(
+    Database.get.pipe(
+      Effect.map(({ classification }) =>
+        SubscriptionRef.changes(classification.latestByChat).pipe(
+          Stream.map(latestByChat =>
+            Message.ChangedLatestVerdicts({ latestByChat }),
           ),
         ),
       ),
@@ -636,6 +668,13 @@ const ownSubscriptions = Subscription.make<Model, Message, Requirements>()(
         dependenciesToStream: () => verdictBatches,
       },
     ),
+    latestVerdicts: entry(
+      {},
+      {
+        modelToDependencies: () => ({}),
+        dependenciesToStream: () => latestVerdictChanges,
+      },
+    ),
   }),
 )
 
@@ -648,9 +687,19 @@ const linkSubscriptions = Subscription.lift(LinkPage.subscriptions)<
   toParentMessage: message => Message.GotLinkMessage({ message }),
 })
 
+/** The list's slider drag, which gates itself on the slider's own state. */
+const listSubscriptions = Subscription.lift(ListPage.subscriptions)<
+  Model,
+  Message
+>({
+  read: model => Option.some(model.list),
+  toParentMessage: message => Message.GotListMessage({ message }),
+})
+
 export const subscriptions = Subscription.aggregate(
   ownSubscriptions,
   linkSubscriptions,
+  listSubscriptions,
 )
 
 // VIEW
@@ -838,6 +887,8 @@ const listColumn = (
           maybeSelectedJid: selectedJid,
           nowSeconds: model.nowSeconds,
           maybeSyncProgress: model.maybeSyncProgress,
+          classifiers: model.classifiers,
+          latestByChat: model.latestByChat,
         },
         toParentMessage: message => Message.GotListMessage({ message }),
       }),
@@ -954,6 +1005,7 @@ const thread = (
             session: inputs.session,
             nowSeconds: model.nowSeconds,
             classifiers: model.classifiers,
+            maybeFilter: model.list.maybeClassifierFilter,
           },
           toParentMessage: message => Message.GotThreadMessage({ message }),
         }),

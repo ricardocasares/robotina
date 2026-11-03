@@ -503,6 +503,13 @@ export const tags = (className: string = DEFAULT_CLASS_NAME): Html =>
     ]),
   ])
 
+export const filter = (className: string = DEFAULT_CLASS_NAME): Html =>
+  lucide(className, [
+    path(
+      'M10 20a1 1 0 0 0 .553.895l2 1A1 1 0 0 0 14 21v-7a2 2 0 0 1 .517-1.341L21.74 4.67A1 1 0 0 0 21 3H3a1 1 0 0 0-.742 1.67l7.225 7.989A2 2 0 0 1 10 14z',
+    ),
+  ])
+
 export const flaskConical = (className: string = DEFAULT_CLASS_NAME): Html =>
   lucide(className, [
     path(

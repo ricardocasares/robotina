@@ -1,4 +1,4 @@
-import { Effect, Option, Record, Schema, Stream } from 'effect'
+import { Array, Effect, Option, Record, Schema, Stream } from 'effect'
 import { Command as FoldkitCommand } from 'foldkit'
 import * as Mount from 'foldkit/mount'
 import {
@@ -10,6 +10,7 @@ import {
   expectAll,
   expectHandled,
   expectIgnored,
+  focus,
   given,
   keydown,
   role,
@@ -23,13 +24,20 @@ import {
 import { modifyFields } from 'foldkit/struct'
 import { describe, test } from 'vitest'
 
-import { VirtualList } from '@robotina/ui'
+import { AnchorTooltip } from '@foldkit/ui/tooltip'
+import { Tooltip, VirtualList } from '@robotina/ui'
 
+import { FIXTURE_CLASSIFIERS } from '../../../classification/fixture'
 import { type Chat, Mute } from '../../../domain/chat'
 import { decode } from '../../../domain/chatJid'
 import type { ChatJid, ChatKind } from '../../../domain/chatJid'
-import { type ChatMessage, MessageContent } from '../../../domain/chatMessage'
+import {
+  type ChatMessage,
+  MessageContent,
+  idOf,
+} from '../../../domain/chatMessage'
 import type { DeliveryStatus } from '../../../domain/chatMessage'
+import * as ClassifierFilter from '../../../domain/classifierFilter'
 import type { Contact } from '../../../domain/contact'
 import * as Directory from '../../../domain/directory'
 import { MediaState } from '../../../domain/mediaState'
@@ -37,6 +45,7 @@ import { clock } from '../../../domain/messageTime'
 import * as PhoneNumber from '../../../domain/phoneNumber'
 import { SessionState } from '../../../domain/session'
 import { OlderMessages } from '../../../domain/thread'
+import { Answer, type Verdict } from '../../../domain/verdict'
 import {
   DownloadMedia,
   LoadMessages,
@@ -132,6 +141,7 @@ const sceneView = withViewInputs(view, {
   session: CONNECTED,
   nowSeconds: BASE_SECONDS,
   classifiers: [],
+  maybeFilter: Option.none(),
 })
 
 const theirsIn = (
@@ -1120,6 +1130,190 @@ describe('media', () => {
         role('slider', { name: 'Position in the voice message' }),
       ).toBeDisabled(),
       expect(role('status', { name: 'Loading the voice message' })).toExist(),
+    )
+  })
+})
+
+describe('the verdict filter', () => {
+  const area = Option.getOrThrow(
+    Array.findFirst(FIXTURE_CLASSIFIERS, ({ id }) => id === 'area'),
+  )
+
+  const ventas = ClassifierFilter.withTarget(
+    ClassifierFilter.fresh(area),
+    ClassifierFilter.Target.Label({ label: 'ventas' }),
+  )
+
+  const verdictFor = (message: ChatMessage, probability: number): Verdict => ({
+    chatJid: ANA,
+    messageId: idOf(message.key),
+    timestamp: message.timestamp,
+    classifierId: area.id,
+    version: area.version,
+    modelId: 'test-model',
+    answer: Answer.Choice({
+      label: 'ventas',
+      probabilities: {
+        contabilidad: (1 - probability) / 2,
+        soporte: (1 - probability) / 2,
+        ventas: probability,
+      },
+      confidence: probability,
+    }),
+    decidedAt: BASE_SECONDS,
+  })
+
+  const first = theirs('Lo quiero comprar', 0)
+  const second = theirs('Gracias', MINUTE)
+  const third = theirs('Cuanto cuesta', 2 * MINUTE)
+
+  const withVerdicts = modifyFields(open([first, second, third]), {
+    verdicts: () => ({
+      [idOf(first.key)]: [verdictFor(first, 0.9)],
+      [idOf(second.key)]: [verdictFor(second, 0.2)],
+      [idOf(third.key)]: [verdictFor(third, 0.7)],
+    }),
+  })
+
+  const filtered = {
+    classifiers: FIXTURE_CLASSIFIERS,
+    maybeFilter: Option.some(ventas),
+  }
+
+  const nextMatch = role('button', { name: 'Next match' })
+
+  test('offers Next match and counts the matches', () => {
+    scene(
+      { update, view: sceneView(filtered) },
+      given(withVerdicts),
+      measured(),
+      scrolledOnce,
+      expect(nextMatch).toExist(),
+      expect(text('2 matches')).toExist(),
+      expect(selector('[data-current-match]')).not.toExist(),
+    )
+  })
+
+  test('marks the newest match and says where it stands', () => {
+    scene(
+      { update, view: sceneView(filtered) },
+      given(withVerdicts),
+      measured(),
+      scrolledOnce,
+      click(nextMatch),
+      scrolledOnce,
+      expect(selector('[data-current-match]')).toExist(),
+      expect(
+        within(selector('[data-current-match]'), text('Cuanto cuesta')),
+      ).toExist(),
+      expect(text('1 of 2')).toExist(),
+      click(nextMatch),
+      scrolledOnce,
+      expect(
+        within(selector('[data-current-match]'), text('Lo quiero comprar')),
+      ).toExist(),
+      expect(text('2 of 2')).toExist(),
+    )
+  })
+
+  test('says so when nothing matches, and disables the button', () => {
+    scene(
+      { update, view: sceneView(filtered) },
+      given(open([second])),
+      measured(),
+      scrolledOnce,
+      expect(text('No matches')).toExist(),
+      expect(nextMatch).toHaveAttr('data-disabled', ''),
+    )
+  })
+
+  test('has no Next match without a filter', () => {
+    scene(
+      { update, view: sceneView({ classifiers: FIXTURE_CLASSIFIERS }) },
+      given(withVerdicts),
+      measured(),
+      scrolledOnce,
+      expect(nextMatch).not.toExist(),
+    )
+  })
+
+  test('has no Next match when the classifier of the filter is gone', () => {
+    scene(
+      { update, view: sceneView({ maybeFilter: Option.some(ventas) }) },
+      given(withVerdicts),
+      measured(),
+      scrolledOnce,
+      expect(nextMatch).not.toExist(),
+    )
+  })
+})
+
+describe('the chips', () => {
+  const area = Option.getOrThrow(
+    Array.findFirst(FIXTURE_CLASSIFIERS, ({ id }) => id === 'area'),
+  )
+
+  const incoming = theirs('Lo quiero comprar', 0)
+
+  const verdict: Verdict = {
+    chatJid: ANA,
+    messageId: idOf(incoming.key),
+    timestamp: incoming.timestamp,
+    classifierId: area.id,
+    version: area.version,
+    modelId: 'test-model',
+    answer: Answer.Choice({
+      label: 'ventas',
+      probabilities: { contabilidad: 0.05, soporte: 0.15, ventas: 0.8 },
+      confidence: 0.8,
+    }),
+    decidedAt: BASE_SECONDS,
+  }
+
+  const withVerdict = modifyFields(open([incoming]), {
+    verdicts: () => ({ [idOf(incoming.key)]: [verdict] }),
+  })
+
+  const classified = { classifiers: FIXTURE_CLASSIFIERS }
+
+  test('show the verdict as a tooltip trigger without a title', () => {
+    scene(
+      { update, view: sceneView(classified) },
+      given(withVerdict),
+      measured(),
+      scrolledOnce,
+      expect(
+        within(
+          selector('[aria-label="Classification"]'),
+          text('Área: ventas 80%'),
+        ),
+      ).toExist(),
+      expect(selector('[title]')).not.toExist(),
+      expect(selector('[role="tooltip"]')).not.toExist(),
+    )
+  })
+
+  test('list the whole distribution once the chip is focused', () => {
+    scene(
+      { update, view: sceneView(classified) },
+      given(withVerdict),
+      measured(),
+      scrolledOnce,
+      focus(selector('[aria-label="Área: ventas"]')),
+      SceneMount.resolve(
+        AnchorTooltip,
+        Tooltip.Message.CompletedAnchorTooltip(),
+      ),
+      expect(selector('[role="tooltip"]')).toExist(),
+      expect(
+        within(selector('[role="tooltip"]'), text('contabilidad 5%')),
+      ).toExist(),
+      expect(
+        within(selector('[role="tooltip"]'), text('soporte 15%')),
+      ).toExist(),
+      expect(
+        within(selector('[role="tooltip"]'), text('ventas 80%')),
+      ).toExist(),
     )
   })
 })

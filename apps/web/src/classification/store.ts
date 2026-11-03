@@ -56,11 +56,51 @@ export type Job = typeof Job.Type
 /** A job that failed this many times is left in the queue for the person to see, and never tried again. */
 export const MAX_ATTEMPTS = 3
 
+/** The latest verdict of every chat for every classifier. */
+export type LatestByChat = Record<ChatJid, Record<ClassifierId, Verdict>>
+
+/** The latest with each verdict folded in: a verdict replaces the one held for its chat and classifier unless it is older. */
+export const foldLatest = (
+  latest: LatestByChat,
+  verdicts: ReadonlyArray<Verdict>,
+): LatestByChat =>
+  Array.reduce(verdicts, latest, (all, verdict) => {
+    const chat = Option.getOrElse(
+      Record.get(all, verdict.chatJid),
+      Record.empty<ClassifierId, Verdict>,
+    )
+    const isCurrent = Option.match(Record.get(chat, verdict.classifierId), {
+      onNone: () => true,
+      onSome: held => verdict.timestamp >= held.timestamp,
+    })
+
+    return isCurrent
+      ? Record.set(
+          all,
+          verdict.chatJid,
+          Record.set(chat, verdict.classifierId, verdict),
+        )
+      : all
+  })
+
+/** The latest without a classifier's verdicts; a chat left with none is dropped. */
+const withoutClassifier = (
+  latest: LatestByChat,
+  id: ClassifierId,
+): LatestByChat =>
+  pipe(
+    latest,
+    Record.map(chat => Record.remove(chat, id)),
+    Record.filter(chat => !Record.isEmptyRecord(chat)),
+  )
+
 export interface ClassificationStoreService {
   /** The current classifiers; `.changes` emits them and every later set. */
   readonly classifiers: SubscriptionRef.SubscriptionRef<
     ReadonlyArray<Classifier>
   >
+  /** The latest verdict (by the message's timestamp) of every chat for every classifier; `.changes` emits it and every later state. */
+  readonly latestByChat: SubscriptionRef.SubscriptionRef<LatestByChat>
   /** Replaces the classifiers, in memory and on disk. */
   saveClassifiers(
     classifiers: ReadonlyArray<Classifier>,
@@ -206,6 +246,11 @@ interface Backend {
     reason: string,
   ) => Effect.Effect<void, ClassificationStoreError>
   readonly pending: Effect.Effect<number, ClassificationStoreError>
+  /** For every chat and classifier, the verdict with the greatest timestamp. */
+  readonly latestVerdicts: Effect.Effect<
+    ReadonlyArray<Verdict>,
+    ClassificationStoreError
+  >
   readonly verdictsOf: (
     messageIds: ReadonlyArray<string>,
   ) => Effect.Effect<ReadonlyArray<Verdict>, ClassificationStoreError>
@@ -324,6 +369,17 @@ const makeMemoryBackend: Effect.Effect<Backend> = Effect.gen(function* () {
     pending: Ref.get(queue).pipe(
       Effect.map(
         current => Array.filter(Record.values(current), isPending).length,
+      ),
+    ),
+    latestVerdicts: Ref.get(verdicts).pipe(
+      Effect.map(current =>
+        pipe(
+          Record.values(current),
+          Array.map(({ verdict }) => verdict),
+          verdicts => foldLatest({}, verdicts),
+          Record.values,
+          Array.flatMap(Record.values),
+        ),
       ),
     ),
     verdictsOf: messageIds =>
@@ -638,6 +694,12 @@ const makeSqlBackend: Effect.Effect<
       ),
     )
 
+  const latestVerdicts =
+    sql`SELECT DISTINCT ON (chat_jid, classifier_id) data FROM app_verdicts ORDER BY chat_jid, classifier_id, timestamp DESC`.pipe(
+      Effect.mapError(failed('load latest verdicts')),
+      Effect.flatMap(rows => decodeRows(verdictCodec, 'latest verdicts', rows)),
+    )
+
   const verdictsOf = (messageIds: ReadonlyArray<string>) =>
     Effect.forEach(batches(messageIds, 1), batch =>
       sql`SELECT data FROM app_verdicts WHERE message_id IN ${sql.in(batch)}`.pipe(
@@ -666,6 +728,7 @@ const makeSqlBackend: Effect.Effect<
     settle,
     fail,
     pending,
+    latestVerdicts,
     verdictsOf,
     clear,
   }
@@ -677,6 +740,9 @@ const makeSqlBackend: Effect.Effect<
 const makeStore = Effect.fnUntraced(function* (backend: Backend) {
   const loaded = yield* backend.loadClassifiers
   const classifiers = yield* SubscriptionRef.make(loaded)
+  const latestByChat = yield* backend.latestVerdicts.pipe(
+    Effect.flatMap(latest => SubscriptionRef.make(foldLatest({}, latest))),
+  )
   const settled = yield* PubSub.unbounded<ReadonlyArray<Verdict>>()
   const work = yield* PubSub.unbounded<void>()
   const semaphore = yield* Semaphore.make(1)
@@ -702,6 +768,9 @@ const makeStore = Effect.fnUntraced(function* (backend: Backend) {
       yield* backend.deleteClassifier(id)
       yield* SubscriptionRef.update(classifiers, current =>
         Array.filter(current, classifier => classifier.id !== id),
+      )
+      yield* SubscriptionRef.update(latestByChat, current =>
+        withoutClassifier(current, id),
       )
     },
   )
@@ -751,6 +820,9 @@ const makeStore = Effect.fnUntraced(function* (backend: Backend) {
   ) {
     yield* backend.settle(job, verdicts)
     if (Array.isReadonlyArrayNonEmpty(verdicts)) {
+      yield* SubscriptionRef.update(latestByChat, current =>
+        foldLatest(current, verdicts),
+      )
       yield* PubSub.publish(settled, verdicts)
     }
   })
@@ -763,8 +835,14 @@ const makeStore = Effect.fnUntraced(function* (backend: Backend) {
       Effect.asVoid,
     )
 
+  const clear = Effect.fn('ClassificationStore.clear')(function* () {
+    yield* backend.clear
+    yield* SubscriptionRef.set(latestByChat, {})
+  })
+
   return {
     classifiers,
+    latestByChat,
     saveClassifiers: next => semaphore.withPermits(1)(saveClassifiers(next)),
     saveClassifier: classifier =>
       semaphore.withPermits(1)(saveClassifier(classifier)),
@@ -780,7 +858,7 @@ const makeStore = Effect.fnUntraced(function* (backend: Backend) {
       semaphore.withPermits(1)(backend.verdictsOf(messageIds)),
     verdicts: Stream.fromPubSub(settled),
     awaitWork,
-    clear: semaphore.withPermits(1)(backend.clear),
+    clear: semaphore.withPermits(1)(clear()),
   } satisfies ClassificationStoreService
 })
 

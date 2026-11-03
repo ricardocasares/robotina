@@ -15,7 +15,7 @@ import { Command, given, message, model, story } from 'foldkit/story'
 import { modifyFields } from 'foldkit/struct'
 import { describe, expect, test } from 'vitest'
 
-import { VirtualList } from '@robotina/ui'
+import { Tooltip, VirtualList } from '@robotina/ui'
 import {
   AuthStore,
   ConnectionState,
@@ -30,6 +30,7 @@ import type {
   WhatsAppClient,
 } from '@robotina/whatsapp'
 
+import { FIXTURE_CLASSIFIERS } from '../../../classification/fixture'
 import { ClassificationStore } from '../../../classification/store'
 import { decode } from '../../../domain/chatJid'
 import type { ChatJid } from '../../../domain/chatJid'
@@ -37,7 +38,9 @@ import {
   type ChatMessage,
   MessageContent,
   fromStored,
+  idOf,
 } from '../../../domain/chatMessage'
+import * as ClassifierFilter from '../../../domain/classifierFilter'
 import { MediaState } from '../../../domain/mediaState'
 import { Playback } from '../../../domain/playback'
 import { Link } from '../../../domain/session'
@@ -46,6 +49,7 @@ import {
   PAGE_SIZE,
   completeHistory,
 } from '../../../domain/thread'
+import { Answer, type Verdict } from '../../../domain/verdict'
 import { ChatStore } from '../../../whatsapp/chatStore'
 import { Database } from '../../../whatsapp/database'
 import { type Download, MediaCache } from '../../../whatsapp/mediaCache'
@@ -2296,5 +2300,192 @@ describe('FindMedia', () => {
         maybeUrl: Option.some(held),
       }),
     )
+  })
+})
+
+describe('next match', () => {
+  const area = Option.getOrThrow(
+    Array.findFirst(FIXTURE_CLASSIFIERS, ({ id }) => id === 'area'),
+  )
+
+  const ventas = ClassifierFilter.withTarget(
+    ClassifierFilter.fresh(area),
+    ClassifierFilter.Target.Label({ label: 'ventas' }),
+  )
+
+  const nothing = ClassifierFilter.withTarget(
+    ClassifierFilter.fresh(area),
+    ClassifierFilter.Target.Label({ label: 'soporte' }),
+  )
+
+  const verdictFor = (message: ChatMessage, probability: number): Verdict => ({
+    chatJid: CHAT,
+    messageId: idOf(message.key),
+    timestamp: message.timestamp,
+    classifierId: area.id,
+    version: area.version,
+    modelId: 'test-model',
+    answer: Answer.Choice({
+      label: 'ventas',
+      probabilities: {
+        contabilidad: (1 - probability) / 2,
+        soporte: (1 - probability) / 2,
+        ventas: probability,
+      },
+      confidence: probability,
+    }),
+    decidedAt: BASE_SECONDS,
+  })
+
+  const messages = Array.makeBy(5, index => theirs(`m${index + 1}`, index * 60))
+
+  const PROBABILITIES = [0.9, 0.2, 0.7, 0.1, 0.8]
+
+  const withVerdicts = modifyFields(
+    withThread(messages, OlderMessages.Exhausted()),
+    {
+      verdicts: () =>
+        Object.fromEntries(
+          Array.zipWith(messages, PROBABILITIES, (message, probability) => [
+            idOf(message.key),
+            [verdictFor(message, probability)],
+          ]),
+        ),
+    },
+  )
+
+  const clickNext = message(
+    Message.ClickedNextMatch({ filter: ventas, classifier: area }),
+  )
+
+  const wentTo = (id: string) =>
+    model((current: Model) => {
+      expect(current.maybeMatchId).toEqual(Option.some(`them-${id}`))
+    })
+
+  test('goes to the newest match first and scrolls the list to it', () => {
+    story(
+      update,
+      given(withVerdicts),
+      clickNext,
+      wentTo('m5'),
+      Command.expectHas(ApplyScroll),
+      scrolledOnce,
+    )
+  })
+
+  test('steps back through the matches, wrapping to the newest after the oldest', () => {
+    story(
+      update,
+      given(withVerdicts),
+      clickNext,
+      wentTo('m5'),
+      scrolledOnce,
+      clickNext,
+      wentTo('m3'),
+      scrolledOnce,
+      clickNext,
+      wentTo('m1'),
+      scrolledOnce,
+      clickNext,
+      wentTo('m5'),
+      scrolledOnce,
+    )
+  })
+
+  test('does nothing when no message matches', () => {
+    story(
+      update,
+      given(withVerdicts),
+      message(Message.ClickedNextMatch({ filter: nothing, classifier: area })),
+      Command.expectNone(),
+      model(current => {
+        expect(current.maybeMatchId).toEqual(Option.none())
+      }),
+    )
+  })
+
+  test('starts again at the newest when the current match no longer matches', () => {
+    story(
+      update,
+      given(
+        modifyFields(withVerdicts, {
+          maybeMatchId: () => Option.some('them-m2'),
+        }),
+      ),
+      clickNext,
+      wentTo('m5'),
+      scrolledOnce,
+    )
+  })
+
+  test('leaves out the messages of mine', () => {
+    const own = mine('m6', 6 * 60)
+
+    story(
+      update,
+      given(
+        modifyFields(
+          withThread([...messages, own], OlderMessages.Exhausted()),
+          {
+            verdicts: () => ({
+              ...withVerdicts.verdicts,
+              [idOf(own.key)]: [verdictFor(own, 0.99)],
+            }),
+          },
+        ),
+      ),
+      clickNext,
+      wentTo('m5'),
+      scrolledOnce,
+    )
+  })
+
+  describe('the tooltips of the chips', () => {
+    const KEY = 'them-m1/area'
+
+    test('are made on first use under the chip key', () => {
+      story(
+        update,
+        given(withVerdicts),
+        model(current => {
+          expect(current.chipTips).toEqual({})
+        }),
+        message(
+          Message.GotChipTipMessage({
+            chipId: KEY,
+            message: Tooltip.Message.FocusedTrigger(),
+          }),
+        ),
+        model(current => {
+          expect(Object.keys(current.chipTips)).toEqual([KEY])
+          expect(current.chipTips[KEY]?.id).toBe(`chip-tip-${KEY}`)
+          expect(current.chipTips[KEY]?.isOpen).toBe(true)
+        }),
+      )
+    })
+
+    test('are updated in place afterwards', () => {
+      story(
+        update,
+        given(withVerdicts),
+        message(
+          Message.GotChipTipMessage({
+            chipId: KEY,
+            message: Tooltip.Message.FocusedTrigger(),
+          }),
+        ),
+        message(
+          Message.GotChipTipMessage({
+            chipId: KEY,
+            message: Tooltip.Message.BlurredTrigger(),
+          }),
+        ),
+        model(current => {
+          expect(Object.keys(current.chipTips)).toEqual([KEY])
+          expect(current.chipTips[KEY]?.isOpen).toBe(false)
+        }),
+      )
+    })
   })
 })

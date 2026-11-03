@@ -89,6 +89,7 @@ app adds are:
 | `src/classification/fixture.ts`             | integrator  | The spike's three classifiers, for the tests.                                                |
 | `src/domain/classifierDraft.ts`             | integrator  | `Draft`: the editor's form state, its issues and warnings, and the `Classifier` it saves as. |
 | `src/domain/classifierSample.ts`            | integrator  | `Sample`: a try-it message with context, and the `Input` the model reads for it.             |
+| `src/domain/classifierFilter.ts`            | integrator  | `ClassifierFilter`, `Target`: what the chat list asks of a chat's latest verdict.            |
 | `src/page/settings/classifiers/page.ts`     | classifiers | The Classifiers section: the list, the status line, the stale notice, the editor slot.       |
 | `src/page/settings/classifiers/editor.ts`   | editor      | The classifier editor: the Define form, the try-it panel, save and delete.                   |
 | `src/page/chat/page.ts`                     | integrator  | The chat area: link page or list + thread, the forwarded events, the clock.                  |
@@ -1800,6 +1801,117 @@ DECISION_MODEL_ID)` (→ `ModelNotDownloaded`), `sentAt` from `Clock`
   `/settings/models/decision`; `EngineUnavailable`: "The engine is not
   running"; `Other`: the reason. While the engine is not `Ready` the Try
   button is disabled and the panel says so.
+
+### Navigation
+
+The third slice (`CLASSIFICATION.md`, milestone 3) makes the chats navigable
+by their verdicts: a filter over the chat list, the matching verdict on each
+row, and a `Next match` control in the open thread. What it added:
+
+- **`ClassifierFilter`** (`src/domain/classifierFilter.ts`): what the list
+  asks of a chat's latest verdict.
+
+  ```ts
+  export const Target = defineTaggedUnion({
+    Label: { label }, // Choice: this option; YesNo: 'yes' or 'no'; Score: this one level
+    AtLeast: { level }, // Score: this level or any above it
+  })
+  export const ClassifierFilter = Schema.Struct({
+    classifierId: ClassifierId,
+    target: Target,
+    minProbability: Schema.Number, // 0 to 1
+  })
+  export const DEFAULT_MIN_PROBABILITY = 0.6
+  export const targetsOf: (classifier) => ReadonlyArray<Target> // what the classifier offers, in its order: every option as Label; every level as AtLeast, the highest as Label; yes then no as Label
+  export const targetKey: (target) => string // 'label:ventas', 'atLeast:alta'; a <select> value
+  export const findTarget: (classifier, key) => Option<Target> // the target of `targetsOf` with that key
+  export const fresh: (classifier) => ClassifierFilter // the first target at DEFAULT_MIN_PROBABILITY
+  export const withTarget, withMinProbability
+  export const matches: (filter, verdict, kind) => boolean // false when the verdict is another classifier's. Label: p(label) ≥ min, for a YesNo p(yes) or 1 − p(yes); AtLeast: the mass of the levels from `level` up ≥ min (false unless the kind is a Score that lists the level)
+  export const targetLabel: (target) => string // 'ventas', 'alta or above'
+  export const describe: (filter, classifier) => string // 'Área: ventas ≥ 60%', 'Prioridad: alta or above ≥ 60%'
+  ```
+
+- **The store** gains `latestByChat: SubscriptionRef<Record<ChatJid,
+Record<ClassifierId, Verdict>>>`: the latest verdict (by the message's
+  `timestamp`) of every chat for every classifier. It is read once while the
+  store builds (`DISTINCT ON (chat_jid, classifier_id) … ORDER BY timestamp
+DESC` in SQL; the memory backend folds its verdicts) and then kept in step:
+  `settle` replaces an entry when the verdict's timestamp is at or after the
+  one held, `deleteClassifier` drops the classifier's entries, `clear` empties
+  it. The chat area subscribes to its `changes`.
+- **The chat area** keeps `latestByChat` (its `latestVerdicts` subscription,
+  `ChangedLatestVerdicts { latestByChat }`, gated like `verdicts`) and hands
+  the list `classifiers` and `latestByChat`, and the thread
+  `maybeFilter: model.list.maybeClassifierFilter`. It lifts the list's
+  `subscriptions` (the slider's drag) beside the link page's.
+  `informAccountForgotten` empties `latestByChat` with the rest.
+- **The chat list** (`src/page/chat/list/page.ts`):
+
+  ```ts
+  export const Model = Schema.Struct({
+    query,
+    filter: ChatFilter,
+    maybeClassifierFilter: Schema.Option(ClassifierFilter),
+    filterPopover: Popover.Model, // id 'chat-list-filter'
+    probabilitySlider: Slider.Model, // id 'chat-list-min-probability', 0 to 100 by 5
+  })
+  export const Message = defineMessageUnion({
+    …,
+    GotFilterPopoverMessage: { message: Popover.Message },
+    GotProbabilitySliderMessage: { message: Slider.Message },
+    SelectedClassifier: { maybeId: Schema.Option(ClassifierId) }, // None: no classifier filter
+    SelectedTarget: { target: Target },
+    ClickedClearClassifierFilter: {},
+  })
+  export const subscriptions // the slider's dragPointer and dragEscape, lifted
+  export type ViewInputs = Readonly<{
+    …,
+    classifiers: ReadonlyArray<Classifier>
+    latestByChat: Record<ChatJid, Record<ClassifierId, Verdict>>
+  }>
+  ```
+
+  `SelectedClassifier` with an id sets `ClassifierFilter.fresh` of that
+  classifier (the slider's `ChangedValue` and `SelectedTarget` then change
+  it in place; a value of 60 is a `minProbability` of 0.6); `None` and
+  `ClickedClearClassifierFilter` clear it. The filter bar gains a `Filter`
+  button (`Icon.filter`, `data-active` while a filter is set, disabled while
+  there are no classifiers) that opens a `Popover` ("Filter by verdict"): a
+  `Select` "Classifier" (an empty "None" option, then the classifiers by
+  `byName`), a `Select` "Show" over `targetsOf` the chosen one (keyed by
+  `targetKey`, labelled by `targetLabel`), and the `Slider` "At least" with
+  the percentage as its value label; the last two show only while a
+  classifier is chosen. An active filter shows under the chips as a
+  `Badge` with `describe` and an `x` button ("Clear the verdict filter").
+  A chat is kept when its latest verdict for the filter's classifier, under
+  its jid or any of `Directory.aliasesOf` (the latest of those by
+  timestamp), `matches`; a chat without one, or whose classifier is gone, is
+  left out. A row that is kept shows the verdict as a `Badge` (outline,
+  `Área: ventas 86%`) under the preview, named "Verdict" for the list.
+
+- **The thread** (`src/page/chat/thread/page.ts`) gains
+  `maybeMatchId: Schema.Option(Schema.String)` (the message `Next match`
+  last went to) and `chipTips: Schema.Record(Schema.String, Tooltip.Model)`
+  (the tooltips of the chips hovered so far, keyed `${messageId}/${classifierId}`,
+  made on first use with `Tooltip.init({ id })`); `Message` gains
+  `ClickedNextMatch { filter: ClassifierFilter, classifier: Classifier }`
+  and `GotChipTipMessage { chipId, message: Tooltip.Message }` (the chip's key); `ViewInputs`
+  gains `maybeFilter: Option<ClassifierFilter>`. The matches of a filter
+  are the loaded messages whose verdict for its classifier `matches`,
+  newest first; `ClickedNextMatch` moves `maybeMatchId` to the match after
+  the current one (the newest when none is set or the current one no longer
+  matches, the newest again after the oldest) and scrolls the list to it
+  (`VirtualList.scrollToKey`, `Center`); with no match it changes nothing.
+  With a filter whose classifier is among `classifiers`, the header shows
+  `Next match` (outline, `sm`, `Icon.arrowUp`, disabled without matches)
+  with a count beside it ("2 of 5", "5 matches", "No matches") and the
+  current match's bubble carries `data-current-match` and a ring. A chip is
+  now a `Tooltip` trigger (`Badge` classes, `tabindex` 0) whose bubble
+  lists `Verdict.distribution` one bar per line (`contabilidad 82%`);
+  `Row.Chip` is `{ key, name, label, strength, bars }` and `RowInputs`
+  takes `chipView: (chip) => Html` in place of a title, plus
+  `isCurrentMatch`.
 
 ## The WhatsApp settings page
 
