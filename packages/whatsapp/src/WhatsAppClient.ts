@@ -1072,14 +1072,17 @@ const relay = (
 
 /** What `sendMessage` takes beyond the public options. */
 interface InternalSendOptions extends SendMessageOptions {
-  /** A peer message for our own phone: `jid` is its user JID and `relayPeer` sends it. */
+  /** A peer message for our own phone: `jid` is its user JID, `relayPeer` sends it and the store never sees it. */
   readonly peer?: boolean
 }
 
 /**
  * Sends `message` to `jid`. The message is stored (`PENDING`) before it goes
  * out, so an acknowledgement can never arrive for a message the store does not
- * know; if sending fails it is removed again.
+ * know; if sending fails it is removed again. A peer message is a request to
+ * our phone, not part of any chat, so it is neither stored nor announced (as
+ * in Baileys): kept, it would sit in the chat with ourselves, where the phone
+ * knows no such message.
  */
 const sendMessage = Effect.fn('WhatsAppClient.sendMessage')(function* (
   env: Env,
@@ -1095,13 +1098,15 @@ const sendMessage = Effect.fn('WhatsAppClient.sendMessage')(function* (
     status: WebMessageInfoStatus.PENDING,
     message: Message.encode(message),
   }
+  if (options?.peer === true) {
+    yield* withLock(env, lockKey(jid), relayPeer(env, session, id, message))
+    return stored
+  }
   yield* env.messages.upsert([stored]).pipe(Effect.mapError(toSendError))
   yield* withLock(
     env,
     lockKey(jid),
-    options?.peer === true
-      ? relayPeer(env, session, id, message)
-      : relay(env, session, jid, id, message),
+    relay(env, session, jid, id, message),
   ).pipe(
     Effect.onError(() => env.messages.delete([stored.key]).pipe(Effect.ignore)),
   )

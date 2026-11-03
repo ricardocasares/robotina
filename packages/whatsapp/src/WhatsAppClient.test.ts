@@ -3547,14 +3547,12 @@ layer(Fixtures.layer.pipe(Layer.provideMerge(layerTestCrypto)))(
           BigInt(NOW_S * 1000),
         )
 
-        // The request is kept like any message we sent.
+        // The request is for the phone, not a message of the chat with
+        // ourselves: nothing keeps it.
         const kept = yield* h.stores.messages
           .get({ remoteJid: ME_USER, fromMe: true, id })
           .pipe(Effect.orDie)
-        assert.strictEqual(
-          Option.getOrThrow(kept).status,
-          WebMessageInfoStatus.PENDING,
-        )
+        assert.isTrue(Option.isNone(kept))
 
         // Once the phone has answered on the session, requests are plain msgs.
         yield* sendPeerMessage(
