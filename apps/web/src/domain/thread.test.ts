@@ -57,7 +57,7 @@ const withMessages = (
   aliases: [],
   messages,
   older,
-  isPhoneExhausted: false,
+  isHistoryComplete: false,
 })
 
 const ids = (thread: Thread.Thread): ReadonlyArray<string> =>
@@ -75,7 +75,7 @@ describe('init', () => {
       aliases: [],
       messages: [],
       older: OlderMessages.Unknown(),
-      isPhoneExhausted: false,
+      isHistoryComplete: false,
     })
   })
 })
@@ -180,12 +180,12 @@ describe('the older-messages transitions', () => {
     })
   })
 
-  test('exhaustPhone remembers the phone sent its last and leaves the rest', () => {
+  test('completeHistory remembers the phone sent its last and leaves the rest', () => {
     const thread = withMessages([message('a', 0)], OlderMessages.Available())
 
-    expect(Thread.exhaustPhone(thread)).toEqual({
+    expect(Thread.completeHistory(thread)).toEqual({
       ...thread,
-      isPhoneExhausted: true,
+      isHistoryComplete: true,
     })
   })
 })

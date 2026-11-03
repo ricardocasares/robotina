@@ -1,7 +1,7 @@
-import { Match, Option, Order, Schema, String, pipe } from 'effect'
+import { Effect, Match, Option, Order, Schema, String, pipe } from 'effect'
 import { defineTaggedUnion } from 'foldkit/schema'
 
-import { MessageKey } from '@robotina/whatsapp'
+import { MessageKey, Proto } from '@robotina/whatsapp'
 import type { AppState, HistorySync } from '@robotina/whatsapp'
 
 import {
@@ -64,6 +64,14 @@ export const Chat = Schema.Struct({
   isReadOnly: Schema.Boolean,
   maybeLastMessage: Schema.Option(LastMessage),
   lastActivityAt: Schema.Int,
+  /**
+   * The phone said it holds no message of the chat older than the ones it
+   * sent, so there is nothing to ask it for. Chats stored before the field
+   * existed read as not complete.
+   */
+  isHistoryComplete: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(false)),
+  ),
 })
 export type Chat = typeof Chat.Type
 
@@ -131,6 +139,15 @@ const pinnedAtFromHistory = (
     Option.map(wholeNumber),
   )
 
+/** Whether the phone says it holds nothing older of `chat` than what its chunk carried. */
+export const isCompleteOnPhone = (chat: HistorySync.HistoryChat): boolean =>
+  chat.endOfHistoryTransferType ===
+  Proto.EndOfHistoryTransferType.COMPLETE_AND_NO_MORE_MESSAGE_REMAIN_ON_PRIMARY
+
+/** Marks the chat as one the phone has nothing older of. */
+export const completeHistory = (chat: Chat): Chat =>
+  chat.isHistoryComplete ? chat : { ...chat, isHistoryComplete: true }
+
 /**
  * A chat from a history chunk. `None` when the id is not a `ChatJid` or the
  * chat is the status broadcast, which is not a chat. A chat the phone marked
@@ -158,6 +175,7 @@ export const fromHistory = (
       lastActivityAt: wholeNumber(
         chat.conversationTimestamp ?? chat.lastMessageTimestamp ?? 0,
       ),
+      isHistoryComplete: isCompleteOnPhone(chat),
     })),
   )
 
@@ -242,6 +260,7 @@ export const fromFirstMessage = (
       isReadOnly: false,
       maybeLastMessage: Option.none(),
       lastActivityAt: message.timestamp,
+      isHistoryComplete: false,
     },
     message,
     countsAsUnread,

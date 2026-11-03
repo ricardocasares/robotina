@@ -322,6 +322,7 @@ describe('Projector.run', () => {
               isReadOnly: false,
               maybeLastMessage: Option.none(),
               lastActivityAt: 7,
+              isHistoryComplete: false,
             },
           },
         }

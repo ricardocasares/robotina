@@ -87,6 +87,7 @@ const chatOf = (
   isReadOnly: false,
   maybeLastMessage: Option.none(),
   lastActivityAt: BASE_SECONDS,
+  isHistoryComplete: false,
 })
 
 const ana = chatOf(ANA, 'Person')
@@ -178,7 +179,7 @@ const withThread = (
       aliases: [],
       messages,
       older,
-      isPhoneExhausted: false,
+      isHistoryComplete: false,
     }),
   })
 

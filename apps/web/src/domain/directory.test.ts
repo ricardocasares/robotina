@@ -24,6 +24,7 @@ import {
   chatName,
   empty,
   foldDuplicateChats,
+  isHistoryComplete,
   markRead,
   resolveContact,
   senderName,
@@ -57,6 +58,7 @@ const chat = (user: string, overrides: Partial<Chat> = {}): Chat => ({
   isReadOnly: false,
   maybeLastMessage: Option.none(),
   lastActivityAt: 0,
+  isHistoryComplete: false,
   ...overrides,
 })
 
@@ -333,6 +335,84 @@ describe('applyHistoryChunk: chats', () => {
         lastActivityAt: 300,
       }),
     )
+  })
+})
+
+describe("applyHistoryChunk: the end of a chat's history", () => {
+  const COMPLETE =
+    Proto.EndOfHistoryTransferType
+      .COMPLETE_AND_NO_MORE_MESSAGE_REMAIN_ON_PRIMARY
+  const MORE_REMAIN =
+    Proto.EndOfHistoryTransferType.COMPLETE_BUT_MORE_MESSAGES_REMAIN_ON_PRIMARY
+  const onDemand = (chats: HistorySync.HistoryChunk['chats']) =>
+    chunk({ syncType: Proto.HistorySyncType.ON_DEMAND, chats })
+
+  test('a chat the phone holds nothing older of is complete, any other is not', () => {
+    const result = applyHistoryChunk(
+      empty(),
+      chunk({
+        chats: [
+          { id: ALICE, endOfHistoryTransferType: COMPLETE },
+          { id: BOB, endOfHistoryTransferType: MORE_REMAIN },
+          { id: GROUP },
+        ],
+      }),
+    )
+
+    expect(isHistoryComplete(result, jid(ALICE))).toBe(true)
+    expect(isHistoryComplete(result, jid(BOB))).toBe(false)
+    expect(isHistoryComplete(result, jid(GROUP))).toBe(false)
+    expect(isHistoryComplete(result, jid(BOB_LID))).toBe(false)
+  })
+
+  test('a later chunk that says more remain does not undo it', () => {
+    const result = applyHistoryChunk(
+      directoryWith({
+        chats: chatsOf(chat(ALICE, { isHistoryComplete: true })),
+      }),
+      chunk({ chats: [{ id: ALICE, endOfHistoryTransferType: MORE_REMAIN }] }),
+    )
+
+    expect(chatAt(result, ALICE).isHistoryComplete).toBe(true)
+  })
+
+  test("an on-demand chunk marks the chat it names under its LID, and leaves the chat's settings alone", () => {
+    const existing = chat(ALICE, {
+      unreadCount: 2,
+      isArchived: true,
+      maybePinnedAt: Option.some(50),
+      mute: Mute.Muted({ maybeUntil: Option.none() }),
+      maybeName: Option.some('Alice'),
+      lastActivityAt: 100,
+    })
+    const result = applyHistoryChunk(
+      directoryWith({
+        chats: chatsOf(existing),
+        lidToPn: { [ALICE_LID]: jid(ALICE) },
+      }),
+      onDemand([{ id: ALICE_LID, endOfHistoryTransferType: COMPLETE }]),
+    )
+
+    expect(result.chats).toStrictEqual(
+      chatsOf({ ...existing, isHistoryComplete: true }),
+    )
+  })
+
+  test('an on-demand chunk that says more remain, or names an unknown chat, changes no chat', () => {
+    const before = directoryWith({ chats: chatsOf(chat(ALICE)) })
+
+    expect(
+      applyHistoryChunk(
+        before,
+        onDemand([{ id: ALICE, endOfHistoryTransferType: MORE_REMAIN }]),
+      ).chats,
+    ).toStrictEqual(before.chats)
+    expect(
+      applyHistoryChunk(
+        before,
+        onDemand([{ id: BOB, endOfHistoryTransferType: COMPLETE }]),
+      ).chats,
+    ).toStrictEqual(before.chats)
   })
 })
 
@@ -1574,6 +1654,26 @@ describe('one person, one chat', () => {
       Option.map(Record.get(next.chats, ALICE), c => c.unreadCount),
     ).toEqual(Option.some(2))
     expect(foldDuplicateChats(next)).toBe(next)
+  })
+
+  test('folded chats are complete only when both were', () => {
+    const foldedCompleteness = (pn: boolean, lid: boolean) =>
+      chatAt(
+        foldDuplicateChats(
+          directoryWith({
+            ...known,
+            chats: chatsOf(
+              chat(ALICE, { isHistoryComplete: pn }),
+              chat(ALICE_LID, { isHistoryComplete: lid }),
+            ),
+          }),
+        ),
+        ALICE,
+      ).isHistoryComplete
+
+    expect(foldedCompleteness(true, true)).toBe(true)
+    expect(foldedCompleteness(true, false)).toBe(false)
+    expect(foldedCompleteness(false, true)).toBe(false)
   })
 
   test('marking a chat read through its LID reads the number chat', () => {

@@ -1,7 +1,7 @@
 import { Array, Option } from 'effect'
 import { describe, expect, test } from 'vitest'
 
-import { AppState } from '@robotina/whatsapp'
+import { AppState, Proto } from '@robotina/whatsapp'
 import type { HistorySync, MessageKey } from '@robotina/whatsapp'
 
 import {
@@ -59,6 +59,7 @@ const chat = (overrides: Partial<Chat> = {}): Chat => ({
   isReadOnly: false,
   maybeLastMessage: Option.none(),
   lastActivityAt: 0,
+  isHistoryComplete: false,
   ...overrides,
 })
 
@@ -146,6 +147,39 @@ describe('fromHistory', () => {
     expect(fromHistory(historyChat({ id: PERSON }))).toStrictEqual(
       Option.some(chat()),
     )
+  })
+
+  test('is complete when the phone holds nothing older of it', () => {
+    const completeness = (endOfHistoryTransferType?: number) =>
+      Option.map(
+        fromHistory(
+          historyChat({
+            id: PERSON,
+            ...(endOfHistoryTransferType === undefined
+              ? {}
+              : { endOfHistoryTransferType }),
+          }),
+        ),
+        found => found.isHistoryComplete,
+      )
+    const { EndOfHistoryTransferType } = Proto
+
+    expect(
+      completeness(
+        EndOfHistoryTransferType.COMPLETE_AND_NO_MORE_MESSAGE_REMAIN_ON_PRIMARY,
+      ),
+    ).toStrictEqual(Option.some(true))
+    expect(
+      completeness(
+        EndOfHistoryTransferType.COMPLETE_BUT_MORE_MESSAGES_REMAIN_ON_PRIMARY,
+      ),
+    ).toStrictEqual(Option.some(false))
+    expect(
+      completeness(
+        EndOfHistoryTransferType.COMPLETE_ON_DEMAND_SYNC_BUT_MORE_MSG_REMAIN_ON_PRIMARY,
+      ),
+    ).toStrictEqual(Option.some(false))
+    expect(completeness()).toStrictEqual(Option.some(false))
   })
 
   test('takes the kind from the server of the JID', () => {

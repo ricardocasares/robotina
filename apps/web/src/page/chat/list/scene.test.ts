@@ -134,6 +134,7 @@ const chatOf = (fields: ChatFields): Chat.Chat => ({
     onNone: () => 0,
     onSome: last => last.timestamp,
   }),
+  isHistoryComplete: false,
 })
 
 type ContactFields = Readonly<{

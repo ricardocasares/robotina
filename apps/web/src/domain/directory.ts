@@ -1,6 +1,6 @@
 import { Array, Match, Option, Record, Schema, String, pipe } from 'effect'
 
-import { Me, MessageKey } from '@robotina/whatsapp'
+import { Me, MessageKey, Proto } from '@robotina/whatsapp'
 import type { AppState, HistorySync } from '@robotina/whatsapp'
 
 import { Chat, type LastMessage, byRecency } from './chat'
@@ -91,6 +91,16 @@ export const aliasesOf = (
     Array.filter(([, pn]) => pn === jid),
     Array.map(([lid]) => decode(lid)),
     Array.getSomes,
+  )
+
+/** Whether the phone said it holds nothing older of the chat filed under `jid`. */
+export const isHistoryComplete = (
+  directory: Directory,
+  jid: ChatJid,
+): boolean =>
+  Option.exists(
+    Record.get(directory.chats, jid),
+    chat => chat.isHistoryComplete,
   )
 
 const fallbackName = (jid: ChatJid): string =>
@@ -227,7 +237,8 @@ const newerPreview = (
 /**
  * One person's two chats as one: filed under the phone-number chat, the
  * settings of whichever was active last, the unread counts added, the newer
- * preview kept.
+ * preview kept. The history counts as complete only when both were: a chat
+ * wrongly complete could never show its older messages again.
  */
 const foldChats = (primary: Chat, duplicate: Chat): Chat => {
   const active = newerOf(primary, duplicate)
@@ -253,6 +264,7 @@ const foldChats = (primary: Chat, duplicate: Chat): Chat => {
       duplicate.maybeLastMessage,
     ),
     lastActivityAt: Math.max(primary.lastActivityAt, duplicate.lastActivityAt),
+    isHistoryComplete: primary.isHistoryComplete && duplicate.isHistoryComplete,
   }
 }
 
@@ -325,6 +337,7 @@ const mergeHistoryChat = (existing: Chat, incoming: Chat): Chat => ({
     () => existing.maybeLastMessage,
   ),
   lastActivityAt: Math.max(existing.lastActivityAt, incoming.lastActivityAt),
+  isHistoryComplete: existing.isHistoryComplete || incoming.isHistoryComplete,
 })
 
 /** A chat the phone filed under a LID whose phone number is known is filed under the phone number. */
@@ -456,11 +469,33 @@ const withMessages = (
 ): Directory =>
   withPushNames(withMessageChats(directory, messages, countsAsUnread), messages)
 
+const isOnDemand = (chunk: HistorySync.HistoryChunk): boolean =>
+  chunk.syncType === Proto.HistorySyncType.ON_DEMAND
+
+/** The known chats the phone says it holds nothing older of, marked so. */
+const withCompleteHistories = (
+  directory: Directory,
+  chats: ReadonlyArray<HistorySync.HistoryChat>,
+): Directory =>
+  Array.reduce(
+    Array.filter(chats, ChatModule.isCompleteOnPhone),
+    directory,
+    (current, chat) =>
+      updateChat(current, chat.id, known =>
+        Option.some(ChatModule.completeHistory(known)),
+      ),
+  )
+
 /**
  * One history chunk: its chats merged over the existing ones (the phone's
  * counts and flags win), its contacts merged, its LID mappings recorded, and
  * its messages applied as previews without counting as unread, since the
  * phone's `unreadCount` is authoritative.
+ *
+ * An on-demand chunk answers a thread's request for older messages. Its
+ * chats say no more than whether the phone holds anything older, so that is
+ * all they change: taken whole, their missing fields would reset the
+ * chat's pin, archive and mute.
  */
 export const applyHistoryChunk = (
   directory: Directory,
@@ -469,7 +504,12 @@ export const applyHistoryChunk = (
   pipe(
     directory,
     current =>
-      withHistoryChats(current, keepSome(chunk.chats, ChatModule.fromHistory)),
+      isOnDemand(chunk)
+        ? current
+        : withHistoryChats(
+            current,
+            keepSome(chunk.chats, ChatModule.fromHistory),
+          ),
     current =>
       withContacts(
         current,
@@ -486,6 +526,8 @@ export const applyHistoryChunk = (
       ]),
     current =>
       withMessages(current, keepSome(chunk.messages, fromStored), () => false),
+    current =>
+      isOnDemand(chunk) ? withCompleteHistories(current, chunk.chats) : current,
   )
 
 /** Live messages: previews, unread counts for incoming ones, push names, and a `fresh` chat for a JID not seen before. */

@@ -27,6 +27,7 @@ import {
   aliasesOf,
   canonicalJid,
   empty as emptyDirectory,
+  isHistoryComplete,
   markRead,
 } from '../../domain/directory'
 import { Link, SessionState } from '../../domain/session'
@@ -88,7 +89,6 @@ export const Message = defineMessageUnion({
   ChangedMessageStatus: { key: MessageKey, status: DeliveryStatus },
   ReceivedHistoryChunk: {
     chatJids: Schema.Array(ChatJid),
-    completeChatJids: Schema.Array(ChatJid),
     isOnDemand: Schema.Boolean,
     maybeProgress: Schema.Option(Schema.Int),
   },
@@ -230,19 +230,18 @@ const foldThreadStatus = (
 
 const foldThreadHistoryChunk = (
   chatJids: ReadonlyArray<ChatJid>,
-  completeChatJids: ReadonlyArray<ChatJid>,
   isOnDemand: boolean,
 ): UpdateStep =>
   Update.foldChildStep({
     update: (thread: ThreadPage.Model) =>
-      ThreadPage.receiveHistoryChunk(
-        thread,
-        chatJids,
-        completeChatJids,
-        isOnDemand,
-      ),
+      ThreadPage.receiveHistoryChunk(thread, chatJids, isOnDemand),
     ...threadFold,
   })
+
+const foldThreadHistoryComplete = Update.foldChildStep({
+  update: ThreadPage.informHistoryComplete,
+  ...threadFold,
+})
 
 const foldLinkQrCode = (qr: string): UpdateStep =>
   Update.foldChildStep({
@@ -313,6 +312,7 @@ const openThread = (
 ): UpdateReturn => {
   const canonical = canonicalJid(model.directory, jid)
   const aliases = aliasesOf(model.directory, canonical)
+  const isComplete = isHistoryComplete(model.directory, canonical)
   const isAlreadyOpen = Option.exists(
     maybeOpenChatJid(model),
     openJid => openJid === canonical,
@@ -323,8 +323,8 @@ const openThread = (
   }
 
   const threadBoot = isDatabaseReady
-    ? ThreadPage.boot(canonical, aliases)
-    : { model: ThreadPage.init(canonical, aliases) }
+    ? ThreadPage.boot(canonical, aliases, isComplete)
+    : { model: ThreadPage.init(canonical, aliases, isComplete) }
 
   return Update.combine(model, [
     stepModel => ({
@@ -392,7 +392,11 @@ const realignThread: UpdateStep = model =>
         return { model }
       }
 
-      const threadBoot = ThreadPage.boot(canonical, aliases)
+      const threadBoot = ThreadPage.boot(
+        canonical,
+        aliases,
+        isHistoryComplete(model.directory, canonical),
+      )
 
       return {
         model: modifyFields(model, {
@@ -404,6 +408,17 @@ const realignThread: UpdateStep = model =>
       }
     },
   })
+
+/** The phone said the open chat has nothing older: its thread stops asking once the store runs dry. */
+const followHistoryCompletion: UpdateStep = model =>
+  Option.exists(
+    model.maybeThread,
+    thread =>
+      !thread.thread.isHistoryComplete &&
+      isHistoryComplete(model.directory, thread.thread.chatJid),
+  )
+    ? foldThreadHistoryComplete(model)
+    : { model }
 
 /** The root calls it on every session change: a new attempt resets the link page, a pairing connection renews its code, a connected one lets a dry thread ask the phone. */
 export const informSession = (
@@ -435,6 +450,7 @@ export const update = (model: Model, message: Message) =>
           model: modifyFields(stepModel, { directory: () => directory }),
         }),
         realignThread,
+        followHistoryCompletion,
       ]),
 
     ReceivedMessages: ({ messages }) =>
@@ -446,15 +462,10 @@ export const update = (model: Model, message: Message) =>
     ChangedMessageStatus: ({ key, status }) =>
       foldThreadStatus(key, status)(model),
 
-    ReceivedHistoryChunk: ({
-      chatJids,
-      completeChatJids,
-      isOnDemand,
-      maybeProgress,
-    }) =>
+    ReceivedHistoryChunk: ({ chatJids, isOnDemand, maybeProgress }) =>
       Update.combine(model, [
         recordSyncProgress(isOnDemand, maybeProgress),
-        foldThreadHistoryChunk(chatJids, completeChatJids, isOnDemand),
+        foldThreadHistoryChunk(chatJids, isOnDemand),
       ]),
 
     Ticked: ({ nowSeconds }) => ({
@@ -496,18 +507,8 @@ const toMessage = (event: ChatEvent): Message =>
     ReceivedMessages: ({ messages }) => Message.ReceivedMessages({ messages }),
     ChangedMessageStatus: ({ key, status }) =>
       Message.ChangedMessageStatus({ key, status }),
-    ReceivedHistoryChunk: ({
-      chatJids,
-      completeChatJids,
-      isOnDemand,
-      maybeProgress,
-    }) =>
-      Message.ReceivedHistoryChunk({
-        chatJids,
-        completeChatJids,
-        isOnDemand,
-        maybeProgress,
-      }),
+    ReceivedHistoryChunk: ({ chatJids, isOnDemand, maybeProgress }) =>
+      Message.ReceivedHistoryChunk({ chatJids, isOnDemand, maybeProgress }),
   })
 
 const chatEvents: Stream.Stream<Message, never, SessionService> = Stream.unwrap(

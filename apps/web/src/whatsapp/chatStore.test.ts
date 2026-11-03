@@ -54,6 +54,7 @@ const chatOf = (jid: ChatJid, patch: Partial<Chat> = {}): Chat => ({
     content: MessageContent.Text({ text: "it's 'quoted' and \"escaped\"" }),
   }),
   lastActivityAt: 1_700_000_050,
+  isHistoryComplete: false,
   ...patch,
 })
 
@@ -360,6 +361,25 @@ describe('ChatStore.layerSql (pglite)', () => {
         expect(reloaded.maybeMe).toEqual(
           Option.some({ id: ANN, lid: LID, name: 'Ann' }),
         )
+      }),
+    ))
+
+  it('reads a chat stored before it knew whether its history is complete as not complete', () =>
+    runSql(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const store = yield* ChatStore
+        yield* store.update(withChat(chatOf(ANN, { isHistoryComplete: true })))
+        const complete = yield* SubscriptionRef.get((yield* reload).directory)
+        expect(complete.chats[ANN]?.isHistoryComplete).toBe(true)
+
+        // The row as it was written before the field existed.
+        const [annData = ''] = yield* Rows.dataOf('app_chats', ANN)
+        const { isHistoryComplete: _flag, ...older } = JSON.parse(annData)
+        yield* sql`UPDATE app_chats SET data = ${JSON.stringify(older)} WHERE jid = ${ANN}`
+
+        const reloaded = yield* SubscriptionRef.get((yield* reload).directory)
+        expect(reloaded.chats[ANN]).toEqual(chatOf(ANN))
       }),
     ))
 

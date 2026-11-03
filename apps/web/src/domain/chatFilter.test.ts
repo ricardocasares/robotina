@@ -25,6 +25,7 @@ const personChat = (overrides: Partial<Chat> = {}): Chat => ({
   isReadOnly: false,
   maybeLastMessage: Option.none(),
   lastActivityAt: 0,
+  isHistoryComplete: false,
   ...overrides,
 })
 

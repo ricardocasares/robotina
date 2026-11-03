@@ -16,7 +16,11 @@ import {
   fromStored,
 } from '../../../domain/chatMessage'
 import { Link } from '../../../domain/session'
-import { OlderMessages, PAGE_SIZE, exhaustPhone } from '../../../domain/thread'
+import {
+  OlderMessages,
+  PAGE_SIZE,
+  completeHistory,
+} from '../../../domain/thread'
 import { ChatStore } from '../../../whatsapp/chatStore'
 import { Database } from '../../../whatsapp/database'
 import { Session } from '../../../whatsapp/session'
@@ -32,6 +36,7 @@ import {
   boot,
   ensureLoaded,
   informConnected,
+  informHistoryComplete,
   init,
   receiveHistoryChunk,
   receiveMessages,
@@ -91,7 +96,7 @@ const withThread = (
       aliases: [],
       messages,
       older,
-      isPhoneExhausted: false,
+      isHistoryComplete: false,
     }),
   })
 
@@ -161,13 +166,18 @@ describe('boot', () => {
       aliases: [],
       messages: [],
       older: OlderMessages.Loading(),
-      isPhoneExhausted: false,
+      isHistoryComplete: false,
     })
     expect(commands).toHaveLength(1)
     expect(commands[0]).toMatchObject({
       name: 'LoadMessages',
       args: { chatJid: CHAT, maybeBefore: Option.none() },
     })
+  })
+
+  test('a thread of a chat the phone holds nothing older of starts out knowing it', () => {
+    expect(boot(CHAT).model.thread.isHistoryComplete).toBe(false)
+    expect(boot(CHAT, [], true).model.thread.isHistoryComplete).toBe(true)
   })
 
   test('gives the list an id of the chat', () => {
@@ -483,7 +493,6 @@ describe('asking the phone', () => {
     const { model: unchanged, commands = [] } = receiveHistoryChunk(
       askingPhone,
       [OTHER_CHAT, CHAT],
-      [],
       true,
     )
 
@@ -499,16 +508,12 @@ describe('asking the phone', () => {
   })
 
   test('a history chunk about other chats changes nothing', () => {
-    expect(receiveHistoryChunk(askingPhone, [OTHER_CHAT], [], true)).toEqual({
+    expect(receiveHistoryChunk(askingPhone, [OTHER_CHAT], true)).toEqual({
       model: askingPhone,
     })
-    expect(receiveHistoryChunk(askingPhone, [], [], false)).toEqual({
+    expect(receiveHistoryChunk(askingPhone, [], false)).toEqual({
       model: askingPhone,
     })
-    // Nor does the end of another chat's history.
-    expect(
-      receiveHistoryChunk(askingPhone, [OTHER_CHAT], [OTHER_CHAT], true),
-    ).toEqual({ model: askingPhone })
   })
 
   test('a history chunk changes nothing unless the thread is waiting for the phone', () => {
@@ -523,7 +528,7 @@ describe('asking the phone', () => {
     Array.forEach(states, older => {
       const waiting = withThread([theirs('b', 10)], older)
 
-      expect(receiveHistoryChunk(waiting, [CHAT], [], true)).toEqual({
+      expect(receiveHistoryChunk(waiting, [CHAT], true)).toEqual({
         model: waiting,
       })
     })
@@ -1155,24 +1160,14 @@ describe("the phone's answer", () => {
   const PHONE_DID_NOT_ANSWER = 'Your phone did not answer. Try again.'
 
   test('a chunk the phone did not send on demand changes nothing', () => {
-    expect(receiveHistoryChunk(askingPhone, [CHAT], [], false)).toEqual({
+    expect(receiveHistoryChunk(askingPhone, [CHAT], false)).toEqual({
       model: askingPhone,
     })
   })
 
-  test('the chunk with the last messages the phone holds is read, and remembered', () => {
-    const { model: next, commands = [] } = receiveHistoryChunk(
-      askingPhone,
-      [CHAT],
-      [CHAT],
-      true,
-    )
-
-    expect(next.thread.isPhoneExhausted).toBe(true)
-    expect(commands).toHaveLength(1)
-    expect(commands[0]).toMatchObject({
-      name: 'LoadMessages',
-      args: { chatJid: CHAT, maybeBefore: Option.some(BASE_SECONDS + 10) },
+  test('the word that the phone holds nothing older is kept, and changes nothing else', () => {
+    expect(informHistoryComplete(askingPhone)).toEqual({
+      model: modifyFields(askingPhone, { thread: completeHistory }),
     })
   })
 
@@ -1181,7 +1176,7 @@ describe("the phone's answer", () => {
       update,
       given(
         modifyFields(withLoadedPage(OlderMessages.Loading()), {
-          thread: exhaustPhone,
+          thread: completeHistory,
         }),
       ),
       message(completedLoad([], Option.some(oldestLoaded.timestamp))),
@@ -1294,7 +1289,7 @@ describe('a chat with more than one address', () => {
       withThread([theirs('b', 10)], OlderMessages.AskingPhone({ before: 5 })),
       { thread: thread => ({ ...thread, aliases: [LID] }) },
     )
-    const { commands = [] } = receiveHistoryChunk(asking, [LID], [], true)
+    const { commands = [] } = receiveHistoryChunk(asking, [LID], true)
 
     expect(commands).toHaveLength(1)
     expect(commands[0]).toMatchObject({
