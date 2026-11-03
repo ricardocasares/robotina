@@ -402,6 +402,31 @@ describe('applyMessage', () => {
     expect(result.lastActivityAt).toBe(200)
   })
 
+  test('the preview keeps no thumbnail, since the list never shows one', () => {
+    const incoming = message('B', 200, {
+      content: MessageContent.Image({
+        maybeCaption: Option.none(),
+        maybeSize: Option.none(),
+        maybeThumbnail: Option.some('data:image/jpeg;base64,/9j/4A=='),
+      }),
+    })
+
+    expect(
+      Option.map(
+        applyMessage(withPreview('A', 100), incoming, false).maybeLastMessage,
+        preview => preview.content,
+      ),
+    ).toStrictEqual(
+      Option.some(
+        MessageContent.Image({
+          maybeCaption: Option.none(),
+          maybeSize: Option.none(),
+          maybeThumbnail: Option.none(),
+        }),
+      ),
+    )
+  })
+
   test('an older message changes nothing, not even the unread count', () => {
     const current = withPreview('B', 200, { unreadCount: 2 })
 

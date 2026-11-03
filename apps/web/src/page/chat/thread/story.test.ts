@@ -55,10 +55,10 @@ import {
   LoadMessages,
   Message,
   type Model,
-  PauseAudio,
+  PauseNote,
   RequestHistory,
-  ResumeAudio,
-  SeekAudio,
+  ResumeNote,
+  SeekNote,
   SendState,
   SendText,
   WaitForHistoryAnswer,
@@ -1448,6 +1448,7 @@ describe('media', () => {
       content: MessageContent.Image({
         maybeCaption: Option.none(),
         maybeSize: Option.none(),
+        maybeThumbnail: Option.none(),
       }),
     })
 
@@ -1470,8 +1471,10 @@ describe('media', () => {
       content: MessageContent.Video({
         maybeCaption: Option.none(),
         isGif,
+        isVideoNote: false,
         maybeSize: Option.some({ width: 1280, height: 720 }),
         maybeSeconds: Option.some(9),
+        maybeThumbnail: Option.none(),
       }),
     })
 
@@ -1822,16 +1825,16 @@ describe('media', () => {
       story(
         update,
         given(withMedia([note('n', 0)], READY_NOTE)),
-        message(Message.ClickedPlayAudio({ messageId: 'them-n' })),
+        message(Message.ClickedPlayNote({ messageId: 'them-n' })),
         model(current => {
           expect(current.playback).toEqual(
             Playback.Starting({ messageId: 'them-n', startSeconds: 0 }),
           )
         }),
         Command.expectNone(),
-        message(Message.StartedAudioPlayback({ messageId: 'them-n' })),
+        message(Message.StartedNotePlayback({ messageId: 'them-n' })),
         message(
-          Message.ProgressedAudioPlayback({
+          Message.ProgressedNotePlayback({
             messageId: 'them-n',
             positionSeconds: 2,
             maybeDurationSeconds: Option.some(12.4),
@@ -1846,11 +1849,11 @@ describe('media', () => {
             }),
           )
         }),
-        message(Message.ClickedPauseAudio({ messageId: 'them-n' })),
-        Command.expectExact(PauseAudio()),
-        Command.resolve(PauseAudio, Message.CompletedPauseAudio()),
+        message(Message.ClickedPauseNote({ messageId: 'them-n' })),
+        Command.expectExact(PauseNote()),
+        Command.resolve(PauseNote, Message.CompletedPauseNote()),
         message(
-          Message.PausedAudioPlayback({
+          Message.PausedNotePlayback({
             messageId: 'them-n',
             positionSeconds: 2.5,
           }),
@@ -1864,10 +1867,10 @@ describe('media', () => {
             }),
           )
         }),
-        message(Message.ClickedPlayAudio({ messageId: 'them-n' })),
-        Command.expectExact(ResumeAudio()),
-        Command.resolve(ResumeAudio, Message.CompletedResumeAudio()),
-        message(Message.EndedAudioPlayback({ messageId: 'them-n' })),
+        message(Message.ClickedPlayNote({ messageId: 'them-n' })),
+        Command.expectExact(ResumeNote()),
+        Command.resolve(ResumeNote, Message.CompletedResumeNote()),
+        message(Message.EndedNotePlayback({ messageId: 'them-n' })),
         model(current => {
           expect(current.playback).toEqual(
             Playback.Paused({
@@ -1894,7 +1897,7 @@ describe('media', () => {
             }),
           ),
         ),
-        message(Message.ClickedPlayAudio({ messageId: 'them-m' })),
+        message(Message.ClickedPlayNote({ messageId: 'them-m' })),
         model(current => {
           expect(current.playback).toEqual(
             Playback.Starting({ messageId: 'them-m', startSeconds: 0 }),
@@ -1908,9 +1911,9 @@ describe('media', () => {
       story(
         update,
         given(withMedia([note('n', 0)], { 'them-n': MediaState.Loading() })),
-        message(Message.ClickedPlayAudio({ messageId: 'them-n' })),
+        message(Message.ClickedPlayNote({ messageId: 'them-n' })),
         message(
-          Message.UpdatedAudioPosition({
+          Message.UpdatedNotePosition({
             messageId: 'them-n',
             positionSeconds: 3,
           }),
@@ -1937,7 +1940,7 @@ describe('media', () => {
           ),
         ),
         message(
-          Message.UpdatedAudioPosition({
+          Message.UpdatedNotePosition({
             messageId: 'them-n',
             positionSeconds: 6,
           }),
@@ -1951,15 +1954,15 @@ describe('media', () => {
             }),
           )
         }),
-        Command.expectExact(SeekAudio({ positionSeconds: 6 })),
-        Command.resolve(SeekAudio, Message.CompletedSeekAudio()),
+        Command.expectExact(SeekNote({ positionSeconds: 6 })),
+        Command.resolve(SeekNote, Message.CompletedSeekNote()),
       )
 
       story(
         update,
         given(withMedia([note('n', 0)], READY_NOTE)),
         message(
-          Message.UpdatedAudioPosition({
+          Message.UpdatedNotePosition({
             messageId: 'them-n',
             positionSeconds: 6,
           }),
@@ -1984,7 +1987,7 @@ describe('media', () => {
           ),
         ),
         message(
-          Message.FailedAudioPlayback({
+          Message.FailedNotePlayback({
             messageId: 'them-n',
             reason: 'refused',
           }),

@@ -1,5 +1,7 @@
 import { Effect, Match, Option, Result, Schema, String, pipe } from 'effect'
+import { Base64 } from 'effect/encoding'
 import { defineTaggedUnion } from 'foldkit/schema'
+import { modifyFields } from 'foldkit/struct'
 
 import { MessageKey, Messages, Proto } from '@robotina/whatsapp'
 import type { StoredMessage } from '@robotina/whatsapp'
@@ -53,15 +55,24 @@ export const MessageContent = defineTaggedUnion({
       Schema.Option(MediaSize.MediaSize),
       Option.none(),
     ),
+    maybeThumbnail: withStoredDefault(
+      Schema.Option(Schema.String),
+      Option.none(),
+    ),
   },
   Video: {
     maybeCaption: Schema.Option(Schema.String),
     isGif: Schema.Boolean,
+    isVideoNote: withStoredDefault(Schema.Boolean, false),
     maybeSize: withStoredDefault(
       Schema.Option(MediaSize.MediaSize),
       Option.none(),
     ),
     maybeSeconds: withStoredDefault(Schema.Option(Schema.Int), Option.none()),
+    maybeThumbnail: withStoredDefault(
+      Schema.Option(Schema.String),
+      Option.none(),
+    ),
   },
   Audio: {
     isVoiceNote: Schema.Boolean,
@@ -118,6 +129,19 @@ export const downloadsOnRequest = (content: MessageContent): boolean =>
     () => false,
   )
 
+/** The content as the chat list keeps it: without the inline thumbnail of a photo or a video, which the list never shows. */
+export const withoutThumbnail = (content: MessageContent): MessageContent =>
+  MessageContent.matchOrElse<MessageContent>(
+    content,
+    {
+      Image: image =>
+        modifyFields(image, { maybeThumbnail: () => Option.none() }),
+      Video: video =>
+        modifyFields(video, { maybeThumbnail: () => Option.none() }),
+    },
+    () => content,
+  )
+
 const PROTOCOL_KIND = 'protocolMessage'
 
 /** Whether the content is shown as a row of the thread: reactions, other versions of a message already shown, and the protocol traffic the app does not interpret are not. */
@@ -150,8 +174,10 @@ export const previewText = (content: MessageContent): string =>
   MessageContent.match<string>(content, {
     Text: ({ text }) => text,
     Image: ({ maybeCaption }) => withDetail('Photo', maybeCaption),
-    Video: ({ maybeCaption, isGif }) =>
-      withDetail(isGif ? 'GIF' : 'Video', maybeCaption),
+    Video: ({ maybeCaption, isGif, isVideoNote }) =>
+      isVideoNote
+        ? 'Video message'
+        : withDetail(isGif ? 'GIF' : 'Video', maybeCaption),
     Audio: ({ isVoiceNote }) => (isVoiceNote ? 'Voice message' : 'Audio'),
     Document: ({ maybeFileName }) => withDetail('Document', maybeFileName),
     Sticker: () => 'Sticker',
@@ -165,6 +191,16 @@ export const previewText = (content: MessageContent): string =>
 // DECODE
 
 type Extractor = (message: Proto.Message) => Option.Option<MessageContent>
+
+/** The small JPEG a sender's phone embeds in a photo or a video, as a data URL the thread shows until the media arrives. */
+const thumbnailOf = (bytes: Uint8Array | undefined): Option.Option<string> =>
+  pipe(
+    Option.fromNullishOr(bytes),
+    Option.filter(thumbnail => thumbnail.length > 0),
+    Option.map(
+      thumbnail => `data:image/jpeg;base64,${Base64.encode(thumbnail)}`,
+    ),
+  )
 
 const textContent: Extractor = message =>
   pipe(
@@ -182,6 +218,7 @@ const imageContent: Extractor = message =>
       MessageContent.Image({
         maybeCaption: Option.fromNullishOr(image.caption),
         maybeSize: MediaSize.fromDimensions(image.width, image.height),
+        maybeThumbnail: thumbnailOf(image.jpegThumbnail),
       }),
     ),
   )
@@ -193,8 +230,10 @@ const videoContent: Extractor = message =>
       MessageContent.Video({
         maybeCaption: Option.fromNullishOr(video.caption),
         isGif: video.gifPlayback ?? false,
+        isVideoNote: false,
         maybeSize: MediaSize.fromDimensions(video.width, video.height),
         maybeSeconds: Option.fromNullishOr(video.seconds),
+        maybeThumbnail: thumbnailOf(video.jpegThumbnail),
       }),
     ),
   )
@@ -206,8 +245,10 @@ const videoNoteContent: Extractor = message =>
       MessageContent.Video({
         maybeCaption: Option.none(),
         isGif: false,
+        isVideoNote: true,
         maybeSize: MediaSize.fromDimensions(video.width, video.height),
         maybeSeconds: Option.fromNullishOr(video.seconds),
+        maybeThumbnail: thumbnailOf(video.jpegThumbnail),
       }),
     ),
   )

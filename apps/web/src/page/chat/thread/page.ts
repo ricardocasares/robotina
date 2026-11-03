@@ -17,7 +17,7 @@ import {
 } from 'effect'
 import type { Scope } from 'effect'
 import { Command, ManagedResource, Mount, Submodel, Update } from 'foldkit'
-import type { Html, HtmlBuilder } from 'foldkit/html'
+import type { Attribute, Html, HtmlBuilder } from 'foldkit/html'
 import { defineMessageUnion } from 'foldkit/message'
 import { defineTaggedUnion } from 'foldkit/schema'
 import { modifyFields } from 'foldkit/struct'
@@ -49,6 +49,7 @@ import { ChatJid } from '../../../domain/chatJid'
 import {
   ChatMessage,
   DeliveryStatus,
+  MessageContent,
   downloadsOnRequest,
   fromStored,
   idOf,
@@ -86,9 +87,10 @@ import * as Row from './row'
  * Photos, stickers, audio and GIFs are downloaded as their messages enter
  * the thread (newest first, through the `MediaCache`) and shown from object
  * URLs; a video shows at once only if the browser holds it, and otherwise
- * waits for the reader to download it. Audio plays through one `<audio>`
- * element outside the list, so a note keeps playing while its row scrolls
- * out of the virtual window.
+ * waits for the reader to download it. One note plays at a time: audio
+ * through one `<audio>` element outside the list, so it keeps playing while
+ * its row scrolls out of the virtual window, and a video note in its own
+ * circle.
  *
  * The chat area hands the client's events over through `receiveMessages`,
  * `applyStatus` and `receiveHistoryChunk`, which take the Model and return
@@ -110,7 +112,7 @@ const FOLLOW_END_THRESHOLD_PX = 48
 
 const COMPOSER_ID = 'chat-composer'
 
-const AUDIO_PLAYER_ID = 'chat-audio-player'
+const NOTE_PLAYER_ID = 'chat-note-player'
 
 const listId = (chatJid: ChatJid): string => `chat-thread-${chatJid}`
 
@@ -182,27 +184,27 @@ export const Message = defineMessageUnion({
   ClickedDownloadMedia: { messageId: Schema.String },
   ClickedRetryMedia: { messageId: Schema.String },
   FailedShowMedia: { messageId: Schema.String, url: Schema.String },
-  ClickedPlayAudio: { messageId: Schema.String },
-  ClickedPauseAudio: { messageId: Schema.String },
-  UpdatedAudioPosition: {
+  ClickedPlayNote: { messageId: Schema.String },
+  ClickedPauseNote: { messageId: Schema.String },
+  UpdatedNotePosition: {
     messageId: Schema.String,
     positionSeconds: Schema.Number,
   },
-  StartedAudioPlayback: { messageId: Schema.String },
-  PausedAudioPlayback: {
+  StartedNotePlayback: { messageId: Schema.String },
+  PausedNotePlayback: {
     messageId: Schema.String,
     positionSeconds: Schema.Number,
   },
-  ProgressedAudioPlayback: {
+  ProgressedNotePlayback: {
     messageId: Schema.String,
     positionSeconds: Schema.Number,
     maybeDurationSeconds: Schema.Option(Schema.Number),
   },
-  EndedAudioPlayback: { messageId: Schema.String },
-  FailedAudioPlayback: { messageId: Schema.String, reason: Schema.String },
-  CompletedPauseAudio: {},
-  CompletedResumeAudio: {},
-  CompletedSeekAudio: {},
+  EndedNotePlayback: { messageId: Schema.String },
+  FailedNotePlayback: { messageId: Schema.String, reason: Schema.String },
+  CompletedPauseNote: {},
+  CompletedResumeNote: {},
+  CompletedSeekNote: {},
 })
 export type Message = typeof Message.Type
 
@@ -562,56 +564,56 @@ export const FindMedia = Command.define('FindMedia', {
     ),
 })
 
-const findAudioPlayer: Effect.Effect<Option.Option<HTMLMediaElement>> =
+const findNotePlayer: Effect.Effect<Option.Option<HTMLMediaElement>> =
   Effect.sync(() =>
     Option.liftPredicate(
-      document.getElementById(AUDIO_PLAYER_ID),
+      document.getElementById(NOTE_PLAYER_ID),
       (element): element is HTMLMediaElement =>
         element instanceof HTMLMediaElement,
     ),
   )
 
 /** Runs `f` on the thread's audio element; nothing happens while there is none. */
-const withAudioPlayer = (
+const withNotePlayer = (
   f: (player: HTMLMediaElement) => Effect.Effect<void>,
 ): Effect.Effect<void> =>
-  findAudioPlayer.pipe(
+  findNotePlayer.pipe(
     Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: f })),
   )
 
 /** The element's `pause` event is what moves the Model. */
-export const PauseAudio = Command.define('PauseAudio', {
-  messages: [Message.CompletedPauseAudio],
-  execute: withAudioPlayer(player => Effect.sync(() => player.pause())).pipe(
-    Effect.as(Message.CompletedPauseAudio()),
+export const PauseNote = Command.define('PauseNote', {
+  messages: [Message.CompletedPauseNote],
+  execute: withNotePlayer(player => Effect.sync(() => player.pause())).pipe(
+    Effect.as(Message.CompletedPauseNote()),
   ),
 })
 
 /** The element's `playing` event is what moves the Model; a play the browser refuses leaves the note paused. */
-export const ResumeAudio = Command.define('ResumeAudio', {
-  messages: [Message.CompletedResumeAudio],
-  execute: withAudioPlayer(player =>
+export const ResumeNote = Command.define('ResumeNote', {
+  messages: [Message.CompletedResumeNote],
+  execute: withNotePlayer(player =>
     Effect.tryPromise(() => player.play()).pipe(Effect.ignore),
-  ).pipe(Effect.as(Message.CompletedResumeAudio())),
+  ).pipe(Effect.as(Message.CompletedResumeNote())),
 })
 
-export const SeekAudio = Command.define('SeekAudio', {
+export const SeekNote = Command.define('SeekNote', {
   args: { positionSeconds: Schema.Number },
-  messages: [Message.CompletedSeekAudio],
+  messages: [Message.CompletedSeekNote],
   execute: ({ positionSeconds }) =>
-    withAudioPlayer(player =>
+    withNotePlayer(player =>
       Effect.sync(() => {
         player.currentTime = positionSeconds
       }),
-    ).pipe(Effect.as(Message.CompletedSeekAudio())),
+    ).pipe(Effect.as(Message.CompletedSeekNote())),
 })
 
-type AudioMessage =
-  | typeof Message.StartedAudioPlayback.Type
-  | typeof Message.PausedAudioPlayback.Type
-  | typeof Message.ProgressedAudioPlayback.Type
-  | typeof Message.EndedAudioPlayback.Type
-  | typeof Message.FailedAudioPlayback.Type
+type NoteMessage =
+  | typeof Message.StartedNotePlayback.Type
+  | typeof Message.PausedNotePlayback.Type
+  | typeof Message.ProgressedNotePlayback.Type
+  | typeof Message.EndedNotePlayback.Type
+  | typeof Message.FailedNotePlayback.Type
   | typeof Message.FailedShowMedia.Type
 
 const maybeDurationOf = (player: HTMLMediaElement): Option.Option<number> =>
@@ -622,36 +624,37 @@ const isAbort = (cause: unknown): boolean =>
 
 const describePlayFailure = (cause: unknown): string =>
   cause instanceof DOMException && cause.name === 'NotAllowedError'
-    ? 'The browser did not let the audio play'
+    ? 'The browser did not let it play'
     : NOT_PLAYABLE
 
-type AudioSource = Readonly<{
+type NoteSource = Readonly<{
   messageId: string
   url: string
   startSeconds: number
+  isPlaying: boolean
 }>
 
 /** The element's events as Messages; listening starts before playing, so the first `playing` is never missed. */
 const listenToPlayer = (
   player: HTMLMediaElement,
-  { messageId, url }: AudioSource,
-  emit: (message: AudioMessage) => void,
+  { messageId, url }: NoteSource,
+  emit: (message: NoteMessage) => void,
 ): Effect.Effect<void, never, Scope.Scope> => {
   const progressed = () =>
     emit(
-      Message.ProgressedAudioPlayback({
+      Message.ProgressedNotePlayback({
         messageId,
         positionSeconds: player.currentTime,
         maybeDurationSeconds: maybeDurationOf(player),
       }),
     )
   const listeners: ReadonlyArray<readonly [string, () => void]> = [
-    ['playing', () => emit(Message.StartedAudioPlayback({ messageId }))],
+    ['playing', () => emit(Message.StartedNotePlayback({ messageId }))],
     [
       'pause',
       () =>
         emit(
-          Message.PausedAudioPlayback({
+          Message.PausedNotePlayback({
             messageId,
             positionSeconds: player.currentTime,
           }),
@@ -659,7 +662,7 @@ const listenToPlayer = (
     ],
     ['timeupdate', progressed],
     ['durationchange', progressed],
-    ['ended', () => emit(Message.EndedAudioPlayback({ messageId }))],
+    ['ended', () => emit(Message.EndedNotePlayback({ messageId }))],
     ['error', () => emit(Message.FailedShowMedia({ messageId, url }))],
   ]
 
@@ -679,21 +682,18 @@ const listenToPlayer = (
   )
 }
 
-const startPlayer = (
+const play = (
   player: HTMLMediaElement,
-  { messageId, startSeconds }: AudioSource,
-  emit: (message: AudioMessage) => void,
+  messageId: string,
+  emit: (message: NoteMessage) => void,
 ): Effect.Effect<void> =>
-  Effect.sync(() => {
-    player.currentTime = startSeconds
-  }).pipe(
-    Effect.andThen(Effect.tryPromise(() => player.play())),
+  Effect.tryPromise(() => player.play()).pipe(
     Effect.catch(({ cause }) =>
       isAbort(cause)
         ? Effect.void
         : Effect.sync(() =>
             emit(
-              Message.FailedAudioPlayback({
+              Message.FailedNotePlayback({
                 messageId,
                 reason: describePlayFailure(cause),
               }),
@@ -702,36 +702,49 @@ const startPlayer = (
     ),
   )
 
+const startPlayer = (
+  player: HTMLMediaElement,
+  { messageId, startSeconds, isPlaying }: NoteSource,
+  emit: (message: NoteMessage) => void,
+): Effect.Effect<void> =>
+  Effect.sync(() => {
+    player.currentTime = startSeconds
+  }).pipe(
+    Effect.andThen(isPlaying ? play(player, messageId, emit) : Effect.void),
+  )
+
 /**
- * Plays a note from `startSeconds` as soon as its element enters the page
- * (the person just asked for it) and reports what the element does from then
- * on. A render that time travel installs does not play. Leaving the page
- * pauses it.
+ * Puts a note at `startSeconds` as soon as its element enters the page and
+ * plays it when `isPlaying` (the person just asked for it, or a video note's
+ * row came back while it played), then reports what the element does from
+ * then on. A render that time travel installs does not play. Leaving the
+ * page pauses it.
  */
-export const PlayAudio = Mount.defineStream('PlayAudio', {
+export const PlayNote = Mount.defineStream('PlayNote', {
   args: {
     messageId: Schema.String,
     url: Schema.String,
     startSeconds: Schema.Number,
+    isPlaying: Schema.Boolean,
   },
   messages: [
-    Message.StartedAudioPlayback,
-    Message.PausedAudioPlayback,
-    Message.ProgressedAudioPlayback,
-    Message.EndedAudioPlayback,
-    Message.FailedAudioPlayback,
+    Message.StartedNotePlayback,
+    Message.PausedNotePlayback,
+    Message.ProgressedNotePlayback,
+    Message.EndedNotePlayback,
+    Message.FailedNotePlayback,
     Message.FailedShowMedia,
   ],
   execute: ({ element, viewStateChanges, ...source }) =>
-    Stream.callback<AudioMessage>(queue =>
+    Stream.callback<NoteMessage>(queue =>
       Effect.gen(function* () {
-        const emit = (message: AudioMessage) => {
+        const emit = (message: NoteMessage) => {
           Queue.offerUnsafe(queue, message)
         }
 
         if (!(element instanceof HTMLMediaElement)) {
           emit(
-            Message.FailedAudioPlayback({
+            Message.FailedNotePlayback({
               messageId: source.messageId,
               reason: NOT_PLAYABLE,
             }),
@@ -1076,7 +1089,7 @@ const setPlayback =
   model => ({ model: modifyFields(model, { playback: next }) })
 
 /** Play resumes a paused note, leaves one already on its way alone, and starts any other from the beginning in place of the note before it. */
-const playAudio =
+const playNote =
   (messageId: string): UpdateStep =>
   model =>
     Playback.Playback.matchOrElse<UpdateReturn>(
@@ -1084,7 +1097,7 @@ const playAudio =
       {
         Paused: paused =>
           paused.messageId === messageId
-            ? { model, commands: [ResumeAudio()] }
+            ? { model, commands: [ResumeNote()] }
             : setPlayback(() => Playback.start(messageId, 0))(model),
         Playing: playing =>
           playing.messageId === messageId
@@ -1098,15 +1111,15 @@ const playAudio =
       () => setPlayback(() => Playback.start(messageId, 0))(model),
     )
 
-const pauseAudio =
+const pauseNote =
   (messageId: string): UpdateStep =>
   model =>
     Playback.isActive(model.playback, messageId)
-      ? { model, commands: [PauseAudio()] }
+      ? { model, commands: [PauseNote()] }
       : { model }
 
 /** Moving the position of the note that is on seeks it; moving another's starts it from there. */
-const moveAudio =
+const moveNote =
   (messageId: string, positionSeconds: number): UpdateStep =>
   model =>
     Playback.isActive(model.playback, messageId)
@@ -1115,7 +1128,7 @@ const moveAudio =
             playback: playback =>
               Playback.seek(playback, messageId, positionSeconds),
           }),
-          commands: [SeekAudio({ positionSeconds })],
+          commands: [SeekNote({ positionSeconds })],
         }
       : setPlayback(() => Playback.start(messageId, positionSeconds))(model)
 
@@ -1266,23 +1279,23 @@ export const update = (model: Model, message: Message) =>
     FailedShowMedia: ({ messageId, url }) =>
       recoverMedia(messageId, url)(model),
 
-    ClickedPlayAudio: ({ messageId }) =>
-      whenMediaReady(messageId, playAudio(messageId))(model),
+    ClickedPlayNote: ({ messageId }) =>
+      whenMediaReady(messageId, playNote(messageId))(model),
 
-    ClickedPauseAudio: ({ messageId }) => pauseAudio(messageId)(model),
+    ClickedPauseNote: ({ messageId }) => pauseNote(messageId)(model),
 
-    UpdatedAudioPosition: ({ messageId, positionSeconds }) =>
-      whenMediaReady(messageId, moveAudio(messageId, positionSeconds))(model),
+    UpdatedNotePosition: ({ messageId, positionSeconds }) =>
+      whenMediaReady(messageId, moveNote(messageId, positionSeconds))(model),
 
-    StartedAudioPlayback: ({ messageId }) =>
+    StartedNotePlayback: ({ messageId }) =>
       setPlayback(playback => Playback.playing(playback, messageId))(model),
 
-    PausedAudioPlayback: ({ messageId, positionSeconds }) =>
+    PausedNotePlayback: ({ messageId, positionSeconds }) =>
       setPlayback(playback =>
         Playback.paused(playback, messageId, positionSeconds),
       )(model),
 
-    ProgressedAudioPlayback: ({
+    ProgressedNotePlayback: ({
       messageId,
       positionSeconds,
       maybeDurationSeconds,
@@ -1296,17 +1309,17 @@ export const update = (model: Model, message: Message) =>
         ),
       )(model),
 
-    EndedAudioPlayback: ({ messageId }) =>
+    EndedNotePlayback: ({ messageId }) =>
       setPlayback(playback => Playback.ended(playback, messageId))(model),
 
-    FailedAudioPlayback: ({ messageId }) =>
+    FailedNotePlayback: ({ messageId }) =>
       setPlayback(playback => Playback.stop(playback, messageId))(model),
 
-    CompletedPauseAudio: () => ({ model }),
+    CompletedPauseNote: () => ({ model }),
 
-    CompletedResumeAudio: () => ({ model }),
+    CompletedResumeNote: () => ({ model }),
 
-    CompletedSeekAudio: () => ({ model }),
+    CompletedSeekNote: () => ({ model }),
   })
 
 /** A fresh thread for `chatJid` (and the aliases its messages are stored under, and whether the phone holds anything older) with its first page on the way. */
@@ -1606,10 +1619,12 @@ const messageList = (
     toRetryMediaMessage: messageId => Message.ClickedRetryMedia({ messageId }),
     toFailedShowMediaMessage: (messageId, url) =>
       Message.FailedShowMedia({ messageId, url }),
-    toPlayAudioMessage: messageId => Message.ClickedPlayAudio({ messageId }),
-    toPauseAudioMessage: messageId => Message.ClickedPauseAudio({ messageId }),
-    toAudioPositionMessage: (messageId, positionSeconds) =>
-      Message.UpdatedAudioPosition({ messageId, positionSeconds }),
+    toPlayNoteMessage: messageId => Message.ClickedPlayNote({ messageId }),
+    toPauseNoteMessage: messageId => Message.ClickedPauseNote({ messageId }),
+    toNotePositionMessage: (messageId, positionSeconds) =>
+      Message.UpdatedNotePosition({ messageId, positionSeconds }),
+    toNotePlayerAttributes: (messageId, url) =>
+      notePlayerAttributes(model.playback, messageId, url, h),
   }
 
   return h.submodel({
@@ -1631,22 +1646,45 @@ const messageList = (
   })
 }
 
-type ActiveAudio = Readonly<{
-  messageId: string
-  url: string
-  startSeconds: number
-}>
+/**
+ * What makes an element the thread's note player: the id the note Commands
+ * find it by, and the Mount that plays it from where `playback` stands. The
+ * arguments of a Mount are read once, when its element enters the page.
+ */
+const notePlayerAttributes = (
+  playback: Playback.Playback,
+  messageId: string,
+  url: string,
+  h: HtmlBuilder<Message>,
+): ReadonlyArray<Attribute<Message>> => [
+  h.Id(NOTE_PLAYER_ID),
+  h.OnMount(
+    PlayNote({
+      messageId,
+      url,
+      startSeconds: Playback.positionSecondsOf(playback),
+      isPlaying: Playback.isPlaying(playback),
+    }),
+  ),
+]
 
-/** The note the player holds, when its media is ready to play. */
+type ActiveAudio = Readonly<{ messageId: string; url: string }>
+
+const isAudio = (message: ChatMessage): boolean =>
+  MessageContent.guards.Audio(message.content)
+
+/** The audio the player holds, when its media is ready to play. A video note plays in its own row instead. */
 const maybeActiveAudioOf = (model: Model): Option.Option<ActiveAudio> =>
-  Option.flatMap(Playback.maybeActiveId(model.playback), messageId =>
-    Option.map(
-      Option.flatMap(maybeMediaOf(model, messageId), maybeUrl),
-      url => ({
-        messageId,
-        url,
-        startSeconds: Playback.positionSecondsOf(model.playback),
-      }),
+  pipe(
+    Playback.maybeActiveId(model.playback),
+    Option.filter(messageId =>
+      Option.exists(maybeMessageOf(model, messageId), isAudio),
+    ),
+    Option.flatMap(messageId =>
+      Option.map(
+        Option.flatMap(maybeMediaOf(model, messageId), maybeUrl),
+        url => ({ messageId, url }),
+      ),
     ),
   )
 
@@ -1656,18 +1694,16 @@ const maybeActiveAudioOf = (model: Model): Option.Option<ActiveAudio> =>
  * player and the element's events drive the Model.
  *
  * NOTE: keyed by the note, so playing another one replaces the element and
- * `PlayAudio` runs for it; the arguments of a Mount are read once, when its
- * element enters the page.
+ * `PlayNote` runs for it.
  */
 const audioPlayer = (model: Model, h: HtmlBuilder<Message>): Html =>
   Option.match(maybeActiveAudioOf(model), {
     onNone: () => h.empty,
-    onSome: ({ messageId, url, startSeconds }) =>
+    onSome: ({ messageId, url }) =>
       h.keyed('audio')(messageId, [
-        h.Id(AUDIO_PLAYER_ID),
+        ...notePlayerAttributes(model.playback, messageId, url, h),
         h.Src(url),
         h.Preload('auto'),
-        h.OnMount(PlayAudio({ messageId, url, startSeconds })),
       ]),
   })
 

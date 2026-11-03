@@ -2,8 +2,8 @@ import { Option, Schema } from 'effect'
 import { defineTaggedUnion } from 'foldkit/schema'
 
 /**
- * The thread's one audio player. At most one note plays at a time, named by
- * its message id. `Starting` is a note the person asked for whose element has
+ * The thread's one note player, for audio and video notes. At most one note
+ * plays at a time, named by its message id. `Starting` is a note the person asked for whose element has
  * not begun playing yet; from then on the element's own events move it
  * between `Playing` and `Paused`, so the Model follows what the browser does
  * rather than what it was asked to do.
@@ -35,6 +35,14 @@ export const maybeActiveId = (playback: Playback): Option.Option<string> =>
 
 export const isActive = (playback: Playback, messageId: string): boolean =>
   Option.contains(maybeActiveId(playback), messageId)
+
+/** Whether the note plays, or is on its way to: not when it waits or there is none. */
+export const isPlaying = (playback: Playback): boolean =>
+  Playback.matchOrElse<boolean>(
+    playback,
+    { Starting: () => true, Playing: () => true },
+    () => false,
+  )
 
 /** Where the note stands: its position, or where it will start from. */
 export const positionSecondsOf = (playback: Playback): number =>

@@ -17,6 +17,7 @@ import {
   MessageContent,
   isBubble,
   sameKey,
+  withoutThumbnail,
 } from './chatMessage'
 
 /**
@@ -185,7 +186,7 @@ const lastMessageOf = (message: ChatMessage): LastMessage => ({
   isFromMe: message.isFromMe,
   maybeSender: message.maybeSender,
   status: message.status,
-  content: message.content,
+  content: withoutThumbnail(message.content),
 })
 
 const isRevocationOf = (preview: LastMessage, message: ChatMessage): boolean =>

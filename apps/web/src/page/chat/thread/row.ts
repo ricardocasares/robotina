@@ -1,5 +1,5 @@
-import { Array, Match, Option, Record } from 'effect'
-import type { Html, HtmlBuilder } from 'foldkit/html'
+import { Array, Match, Option, Record, String } from 'effect'
+import type { Attribute, Html, HtmlBuilder } from 'foldkit/html'
 
 import { Button, Icon, Separator, Skeleton, Spinner } from '@robotina/ui'
 
@@ -24,10 +24,12 @@ import * as Waveform from '../../../domain/waveform'
  * primary colour) or theirs (left, muted); in a group, theirs carry the
  * sender's name. A photo, a video or a GIF fills its bubble at the size the
  * sender recorded (a GIF loops without sound, a video waits for the reader
- * to download it and plays with the browser's controls), a sticker stands
- * on its own without one, and audio is a player over the note's waveform.
- * Documents are an icon and a line of text, a deleted or unsupported
- * message is dimmed, and a system message is a centred note.
+ * to download it and plays with the browser's controls), with the sender's
+ * inline thumbnail behind the box until the media shows. A sticker stands on
+ * its own without a bubble, and so does a video note, as a circle that plays
+ * through the thread's note player. Audio is a player over the note's
+ * waveform. Documents are an icon and a line of text, a deleted or
+ * unsupported message is dimmed, and a system message is a centred note.
  */
 
 export const BEGINNING_ROW_HEIGHT_PX = 40
@@ -48,6 +50,8 @@ const UNKNOWN_MEDIA_SIZE: MediaSize.MediaSize = { width: 260, height: 195 }
 
 const STICKER_SIZE_PX = 128
 
+const VIDEO_NOTE_SIZE_PX = 224
+
 const WAVEFORM_BAR_COUNT = 36
 
 const MIN_BAR_HEIGHT_PERCENT = 12
@@ -59,7 +63,8 @@ const MEDIA_CHROME_HEIGHT_PX = 32
 
 const CAPTION_HEIGHT_PX = 22
 
-const STICKER_CHROME_HEIGHT_PX = 30
+/** What a sticker or a video note adds under its media: the clock's pill and the gap. */
+const STANDALONE_CHROME_HEIGHT_PX = 30
 
 const AUDIO_ROW_HEIGHT_PX = 76
 
@@ -71,12 +76,14 @@ export type RowInputs<Message> = Readonly<{
   toDownloadMediaMessage: (messageId: string) => Message
   toRetryMediaMessage: (messageId: string) => Message
   toFailedShowMediaMessage: (messageId: string, url: string) => Message
-  toPlayAudioMessage: (messageId: string) => Message
-  toPauseAudioMessage: (messageId: string) => Message
-  toAudioPositionMessage: (
+  toPlayNoteMessage: (messageId: string) => Message
+  toPauseNoteMessage: (messageId: string) => Message
+  toNotePositionMessage: (messageId: string, positionSeconds: number) => Message
+  /** What makes an element the thread's note player for `messageId`: the id the note Commands find it by and the Mount that plays it. */
+  toNotePlayerAttributes: (
     messageId: string,
-    positionSeconds: number,
-  ) => Message
+    url: string,
+  ) => ReadonlyArray<Attribute<Message>>
 }>
 
 /** Which side of the thread a message sits on, and so which colours it is drawn in. */
@@ -270,7 +277,7 @@ const downloadPrompt = <Message>(
   h: HtmlBuilder<Message>,
 ): Html =>
   h.div(
-    [h.Class('flex size-full items-center justify-center')],
+    [h.Class('relative flex size-full items-center justify-center')],
     [
       Button.view(
         {
@@ -291,50 +298,114 @@ const FRAME_CLASS_NAME: Record.ReadonlyRecord<Side, string> = {
   Theirs: 'bg-foreground/5',
 }
 
-/** A box of the media's size that stands in for it until it shows, and says why when it cannot. */
-const mediaPlaceholder = <Message>(
-  message: ChatMessage,
-  state: MediaState,
-  icon: Html,
-  label: string,
-  inputs: RowInputs<Message>,
+/** The sender's inline thumbnail, blurred because it is tiny, behind whatever stands in for the media. */
+const thumbnailBackdrop = <Message>(
+  maybeThumbnail: Option.Option<string>,
   h: HtmlBuilder<Message>,
 ): Html =>
-  MediaState.match<Html>(state, {
-    Loading: () =>
-      h.div(
+  Option.match(maybeThumbnail, {
+    onNone: () => h.empty,
+    onSome: url =>
+      h.img([
+        h.Src(url),
+        h.Alt(''),
+        h.AriaHidden(true),
+        h.Class('absolute inset-0 size-full scale-110 object-cover blur-md'),
+      ]),
+  })
+
+const loadingView = <Message>(
+  icon: Html,
+  label: string,
+  hasThumbnail: boolean,
+  h: HtmlBuilder<Message>,
+): Html =>
+  hasThumbnail
+    ? h.div(
+        [h.Class('relative flex size-full items-center justify-center')],
+        [
+          h.span(
+            [
+              h.Class(
+                'flex size-8 items-center justify-center rounded-full bg-background/80 text-foreground',
+              ),
+            ],
+            [Spinner.view({ label: `Loading ${label}` }, h)],
+          ),
+        ],
+      )
+    : h.div(
         [h.Class('relative flex size-full items-center justify-center')],
         [
           Skeleton.view({ className: 'absolute inset-0 rounded-none' }, h),
           h.span([h.Class('relative opacity-50')], [icon]),
           h.span([h.Class('sr-only')], [`Loading ${label}`]),
         ],
+      )
+
+/** Over a thumbnail, what the box says sits on a card, so it reads on any picture. */
+const NOTICE_CARD_CLASS_NAME =
+  'flex flex-col items-center gap-1.5 rounded-lg bg-background/80 px-2.5 py-1.5 text-foreground'
+
+const noticeView = <Message>(
+  hasThumbnail: boolean,
+  children: ReadonlyArray<Html>,
+  h: HtmlBuilder<Message>,
+): Html =>
+  h.div(
+    [
+      h.Class(
+        'relative flex size-full flex-col items-center justify-center gap-1.5 p-2 text-center text-[0.625rem]',
       ),
-    Ready: () => h.empty,
-    NotDownloaded: () => downloadPrompt(message, label, inputs, h),
-    AwaitingConnection: () =>
-      h.div(
-        [
-          h.Class(
-            'flex size-full flex-col items-center justify-center gap-1 p-2 text-center text-[0.625rem] opacity-70',
+    ],
+    hasThumbnail
+      ? [h.div([h.Class(NOTICE_CARD_CLASS_NAME)], children)]
+      : children,
+  )
+
+/** A box of the media's size that stands in for it until it shows, and says why when it cannot. */
+const mediaPlaceholder = <Message>(
+  message: ChatMessage,
+  state: MediaState,
+  icon: Html,
+  label: string,
+  maybeThumbnail: Option.Option<string>,
+  inputs: RowInputs<Message>,
+  h: HtmlBuilder<Message>,
+): Html => {
+  const hasThumbnail = Option.isSome(maybeThumbnail)
+
+  return h.div(
+    [h.Class('relative size-full')],
+    [
+      thumbnailBackdrop(maybeThumbnail, h),
+      MediaState.match<Html>(state, {
+        Loading: () => loadingView(icon, label, hasThumbnail, h),
+        Ready: () => h.empty,
+        NotDownloaded: () => downloadPrompt(message, label, inputs, h),
+        AwaitingConnection: () =>
+          noticeView(
+            hasThumbnail,
+            [
+              h.span([h.Class('opacity-70')], [icon]),
+              h.span([h.Class('opacity-70')], [WAITING_LABEL]),
+            ],
+            h,
           ),
-        ],
-        [icon, h.span([], [WAITING_LABEL])],
-      ),
-    Failed: ({ reason }) =>
-      h.div(
-        [
-          h.Class(
-            'flex size-full flex-col items-center justify-center gap-1.5 p-2 text-center text-[0.625rem]',
+        Failed: ({ reason }) =>
+          noticeView(
+            hasThumbnail,
+            [
+              h.span([h.Class('opacity-70')], [icon]),
+              h.span([h.Class('opacity-80')], [reason]),
+              retryButton(message, inputs, h),
+            ],
+            h,
           ),
-        ],
-        [
-          h.span([h.Class('opacity-70')], [icon]),
-          h.span([h.Class('opacity-80')], [reason]),
-          retryButton(message, inputs, h),
-        ],
-      ),
-  })
+      }),
+    ],
+  )
+}
 
 const mediaBoxOf = (
   maybeSize: Option.Option<MediaSize.MediaSize>,
@@ -399,6 +470,7 @@ const imageView = <Message>(
   message: ChatMessage,
   maybeCaption: Option.Option<string>,
   maybeSize: Option.Option<MediaSize.MediaSize>,
+  maybeThumbnail: Option.Option<string>,
   inputs: RowInputs<Message>,
   h: HtmlBuilder<Message>,
 ): Html => {
@@ -419,6 +491,7 @@ const imageView = <Message>(
             state,
             Icon.image('size-6'),
             'photo',
+            maybeThumbnail,
             inputs,
             h,
           ),
@@ -504,6 +577,7 @@ const videoView = <Message>(
   isGif: boolean,
   maybeSize: Option.Option<MediaSize.MediaSize>,
   maybeSeconds: Option.Option<number>,
+  maybeThumbnail: Option.Option<string>,
   inputs: RowInputs<Message>,
   h: HtmlBuilder<Message>,
 ): Html => {
@@ -527,6 +601,7 @@ const videoView = <Message>(
             state,
             Icon.video('size-6'),
             kind,
+            maybeThumbnail,
             inputs,
             h,
           ),
@@ -585,6 +660,7 @@ const stickerView = <Message>(
                 state,
                 Icon.sticker('size-6'),
                 'sticker',
+                Option.none(),
                 inputs,
                 h,
               ),
@@ -735,7 +811,7 @@ const playButton = <Message>(
             {
               variant,
               size: 'icon-lg',
-              onClick: inputs.toPauseAudioMessage(messageId),
+              onClick: inputs.toPauseNoteMessage(messageId),
               className,
               attributes: [h.AriaLabel(`Pause the ${kind}`)],
               children: [Icon.pause('size-4 fill-current')],
@@ -746,7 +822,7 @@ const playButton = <Message>(
             {
               variant,
               size: 'icon-lg',
-              onClick: inputs.toPlayAudioMessage(messageId),
+              onClick: inputs.toPlayNoteMessage(messageId),
               className,
               attributes: [h.AriaLabel(`Play the ${kind}`)],
               children: [Icon.play('size-4 fill-current')],
@@ -855,7 +931,7 @@ const audioTrack = <Message>(
           `${Playback.formatSeconds(track.positionSeconds)} of ${Playback.formatSeconds(durationSeconds)}`,
         ),
         h.OnInput(value =>
-          inputs.toAudioPositionMessage(messageId, globalThis.Number(value)),
+          inputs.toNotePositionMessage(messageId, globalThis.Number(value)),
         ),
         h.Class(
           'absolute inset-0 size-full cursor-pointer appearance-none opacity-0 disabled:cursor-default',
@@ -923,6 +999,186 @@ const audioView = <Message>(
           footerLine(message, 'Bubble', h),
         ],
       ),
+    ],
+  )
+}
+
+// VIDEO NOTES
+
+const VIDEO_NOTE_KIND = 'video message'
+
+/** The note's first frame while it is not the one on. */
+const stillVideoNote = <Message>(
+  message: ChatMessage,
+  url: string,
+  inputs: RowInputs<Message>,
+  h: HtmlBuilder<Message>,
+): Html =>
+  h.keyed('video')(idOf(message.key), [
+    h.Src(url),
+    h.Preload('metadata'),
+    h.Playsinline(true),
+    h.AriaHidden(true),
+    h.OnClick(inputs.toPlayNoteMessage(idOf(message.key))),
+    h.Class('size-full cursor-pointer object-cover'),
+    h.OnError(inputs.toFailedShowMediaMessage(idOf(message.key), url)),
+  ])
+
+/**
+ * The note that is on is the thread's note player: the click on the circle
+ * plays or pauses it, and the player's events move the Model.
+ *
+ * NOTE: keyed apart from the still, so the note becoming the one on puts a
+ * fresh element in the page and the player's Mount runs for it.
+ */
+const activeVideoNote = <Message>(
+  message: ChatMessage,
+  url: string,
+  track: Track,
+  inputs: RowInputs<Message>,
+  h: HtmlBuilder<Message>,
+): Html => {
+  const messageId = idOf(message.key)
+
+  return h.keyed('video')(`${messageId}-player`, [
+    ...inputs.toNotePlayerAttributes(messageId, url),
+    h.Src(url),
+    h.Preload('auto'),
+    h.Playsinline(true),
+    h.AriaHidden(true),
+    h.OnClick(
+      track.isPlaying
+        ? inputs.toPauseNoteMessage(messageId)
+        : inputs.toPlayNoteMessage(messageId),
+    ),
+    h.Class('size-full cursor-pointer object-cover'),
+  ])
+}
+
+/** Play in the middle of the circle; while the note plays, Pause shows on hover and on focus. */
+const videoNoteButton = <Message>(
+  message: ChatMessage,
+  track: Track,
+  inputs: RowInputs<Message>,
+  h: HtmlBuilder<Message>,
+): Html => {
+  const messageId = idOf(message.key)
+
+  return h.div(
+    [
+      h.Class(
+        'pointer-events-none absolute inset-0 flex items-center justify-center',
+      ),
+    ],
+    [
+      track.isPlaying
+        ? Button.view(
+            {
+              variant: BUTTON_VARIANT[sideOf(message)],
+              size: 'icon-lg',
+              onClick: inputs.toPauseNoteMessage(messageId),
+              className:
+                'pointer-events-auto rounded-full opacity-0 group-hover:opacity-100 focus-visible:opacity-100',
+              attributes: [h.AriaLabel(`Pause the ${VIDEO_NOTE_KIND}`)],
+              children: [Icon.pause('size-4 fill-current')],
+            },
+            h,
+          )
+        : Button.view(
+            {
+              variant: BUTTON_VARIANT[sideOf(message)],
+              size: 'icon-lg',
+              onClick: inputs.toPlayNoteMessage(messageId),
+              className: 'pointer-events-auto rounded-full',
+              attributes: [h.AriaLabel(`Play the ${VIDEO_NOTE_KIND}`)],
+              children: [Icon.play('size-4 fill-current')],
+            },
+            h,
+          ),
+    ],
+  )
+}
+
+/** On the circle while it can play: where the note stands while it is on, its length otherwise. */
+const videoNoteBadge = <Message>(
+  track: Track,
+  h: HtmlBuilder<Message>,
+): Html => {
+  const time = track.isActive
+    ? Playback.formatSeconds(track.positionSeconds)
+    : durationLabel(track)
+
+  return h.span(
+    [
+      h.Class(
+        'pointer-events-none absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded-full bg-background/80 px-1.5 text-[0.625rem] font-medium text-foreground tabular-nums',
+      ),
+    ],
+    [
+      Icon.video('size-3'),
+      String.isEmpty(time)
+        ? h.span([h.Class('sr-only')], ['Video message'])
+        : h.span([], [time]),
+    ],
+  )
+}
+
+/** Whether the circle shows its badge: not over the reason it cannot play. */
+const showsVideoNoteBadge = (state: MediaState): boolean =>
+  MediaState.matchOrElse<boolean>(
+    state,
+    { AwaitingConnection: () => false, Failed: () => false },
+    () => true,
+  )
+
+const videoNoteView = <Message>(
+  message: ChatMessage,
+  maybeSeconds: Option.Option<number>,
+  maybeThumbnail: Option.Option<string>,
+  inputs: RowInputs<Message>,
+  h: HtmlBuilder<Message>,
+): Html => {
+  const state = mediaStateOf(message, inputs)
+  const track = trackOf(idOf(message.key), maybeSeconds, inputs.playback)
+
+  return h.div(
+    [
+      h.Class(
+        'group relative overflow-hidden rounded-full bg-muted text-foreground',
+      ),
+      h.Style({
+        width: `${VIDEO_NOTE_SIZE_PX}px`,
+        height: `${VIDEO_NOTE_SIZE_PX}px`,
+      }),
+      h.AriaBusy(isLoading(state)),
+    ],
+    [
+      MediaState.matchOrElse<Html>(
+        state,
+        {
+          Ready: ({ url }) =>
+            h.div(
+              [h.Class('size-full')],
+              [
+                track.isActive
+                  ? activeVideoNote(message, url, track, inputs, h)
+                  : stillVideoNote(message, url, inputs, h),
+                videoNoteButton(message, track, inputs, h),
+              ],
+            ),
+        },
+        () =>
+          mediaPlaceholder(
+            message,
+            state,
+            Icon.video('size-6'),
+            VIDEO_NOTE_KIND,
+            maybeThumbnail,
+            inputs,
+            h,
+          ),
+      ),
+      showsVideoNoteBadge(state) ? videoNoteBadge(track, h) : h.empty,
     ],
   )
 }
@@ -1030,14 +1286,15 @@ const audioBubble = <Message>(
     h,
   )
 
-const STICKER_COLUMN_CLASS_NAME: Record.ReadonlyRecord<Side, string> = {
+const STANDALONE_COLUMN_CLASS_NAME: Record.ReadonlyRecord<Side, string> = {
   Mine: 'flex flex-col items-end gap-0.5',
   Theirs: 'flex flex-col items-start gap-0.5',
 }
 
-/** A sticker stands on the page without a bubble; its clock sits under it on a small pill. */
-const stickerRow = <Message>(
+/** A sticker or a video note stands on the page without a bubble; its clock sits under it on a small pill. */
+const standaloneRow = <Message>(
   message: ChatMessage,
+  media: Html,
   inputs: RowInputs<Message>,
   h: HtmlBuilder<Message>,
 ): Html =>
@@ -1045,10 +1302,10 @@ const stickerRow = <Message>(
     [h.Class(ALIGNMENT_CLASS_NAME[sideOf(message)])],
     [
       h.div(
-        [h.Class(STICKER_COLUMN_CLASS_NAME[sideOf(message)])],
+        [h.Class(STANDALONE_COLUMN_CLASS_NAME[sideOf(message)])],
         [
           authorLine(message, inputs, h),
-          stickerView(message, inputs, h),
+          media,
           h.div(
             [
               h.Class(
@@ -1084,23 +1341,14 @@ const messageView = <Message>(
     message.content,
     {
       System: () => systemNote(message, h),
-      Image: ({ maybeCaption, maybeSize }) =>
+      Image: ({ maybeCaption, maybeSize, maybeThumbnail }) =>
         mediaBubble(
           message,
-          imageView(message, maybeCaption, maybeSize, inputs, h),
-          maybeCaption,
-          inputs,
-          h,
-        ),
-      Video: ({ maybeCaption, isGif, maybeSize, maybeSeconds }) =>
-        mediaBubble(
-          message,
-          videoView(
+          imageView(
             message,
             maybeCaption,
-            isGif,
             maybeSize,
-            maybeSeconds,
+            maybeThumbnail,
             inputs,
             h,
           ),
@@ -1108,7 +1356,39 @@ const messageView = <Message>(
           inputs,
           h,
         ),
-      Sticker: () => stickerRow(message, inputs, h),
+      Video: ({
+        maybeCaption,
+        isGif,
+        isVideoNote,
+        maybeSize,
+        maybeSeconds,
+        maybeThumbnail,
+      }) =>
+        isVideoNote
+          ? standaloneRow(
+              message,
+              videoNoteView(message, maybeSeconds, maybeThumbnail, inputs, h),
+              inputs,
+              h,
+            )
+          : mediaBubble(
+              message,
+              videoView(
+                message,
+                maybeCaption,
+                isGif,
+                maybeSize,
+                maybeSeconds,
+                maybeThumbnail,
+                inputs,
+                h,
+              ),
+              maybeCaption,
+              inputs,
+              h,
+            ),
+      Sticker: () =>
+        standaloneRow(message, stickerView(message, inputs, h), inputs, h),
       Audio: ({ isVoiceNote, maybeSeconds, waveform }) =>
         audioBubble(message, isVoiceNote, maybeSeconds, waveform, inputs, h),
     },
@@ -1141,9 +1421,11 @@ const messageHeightPx = (message: ChatMessage): number =>
     {
       Image: ({ maybeCaption, maybeSize }) =>
         mediaHeightPx(maybeCaption, maybeSize),
-      Video: ({ maybeCaption, maybeSize }) =>
-        mediaHeightPx(maybeCaption, maybeSize),
-      Sticker: () => STICKER_SIZE_PX + STICKER_CHROME_HEIGHT_PX,
+      Video: ({ maybeCaption, isVideoNote, maybeSize }) =>
+        isVideoNote
+          ? VIDEO_NOTE_SIZE_PX + STANDALONE_CHROME_HEIGHT_PX
+          : mediaHeightPx(maybeCaption, maybeSize),
+      Sticker: () => STICKER_SIZE_PX + STANDALONE_CHROME_HEIGHT_PX,
       Audio: () => AUDIO_ROW_HEIGHT_PX,
     },
     () => MESSAGE_ROW_HEIGHT_PX,

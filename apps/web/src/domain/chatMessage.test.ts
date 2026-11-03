@@ -16,6 +16,7 @@ import {
   sameKey,
   showsMedia,
   statusFromCode,
+  withoutThumbnail,
 } from './chatMessage'
 
 const PERSON = '5491112345678@s.whatsapp.net'
@@ -268,6 +269,7 @@ describe('fromStored: media', () => {
       MessageContent.Image({
         maybeCaption: Option.some(' x '),
         maybeSize: Option.none(),
+        maybeThumbnail: Option.none(),
       }),
     )
   })
@@ -278,6 +280,7 @@ describe('fromStored: media', () => {
       MessageContent.Image({
         maybeCaption: Option.none(),
         maybeSize: Option.none(),
+        maybeThumbnail: Option.none(),
       }),
     )
   })
@@ -288,6 +291,7 @@ describe('fromStored: media', () => {
       MessageContent.Image({
         maybeCaption: Option.none(),
         maybeSize: Option.some({ width: 1600, height: 1200 }),
+        maybeThumbnail: Option.none(),
       }),
     )
   })
@@ -298,6 +302,7 @@ describe('fromStored: media', () => {
       MessageContent.Image({
         maybeCaption: Option.none(),
         maybeSize: Option.none(),
+        maybeThumbnail: Option.none(),
       }),
     )
   })
@@ -315,8 +320,10 @@ describe('fromStored: media', () => {
       MessageContent.Video({
         maybeCaption: Option.some('clip'),
         isGif: false,
+        isVideoNote: false,
         maybeSize: Option.some({ width: 720, height: 1280 }),
         maybeSeconds: Option.some(12),
+        maybeThumbnail: Option.none(),
       }),
     )
   })
@@ -327,13 +334,15 @@ describe('fromStored: media', () => {
       MessageContent.Video({
         maybeCaption: Option.none(),
         isGif: true,
+        isVideoNote: false,
         maybeSize: Option.none(),
         maybeSeconds: Option.none(),
+        maybeThumbnail: Option.none(),
       }),
     )
   })
 
-  test('a video note is a Video without a caption', () => {
+  test('a video note is a Video note without a caption', () => {
     expectContent(
       storedWith({
         ptvMessage: { caption: 'ignored', seconds: 8, width: 480, height: 480 },
@@ -341,8 +350,48 @@ describe('fromStored: media', () => {
       MessageContent.Video({
         maybeCaption: Option.none(),
         isGif: false,
+        isVideoNote: true,
         maybeSize: Option.some({ width: 480, height: 480 }),
         maybeSeconds: Option.some(8),
+        maybeThumbnail: Option.none(),
+      }),
+    )
+  })
+
+  test('a photo, a video and a video note carry the inline thumbnail as a data URL', () => {
+    const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0])
+    const thumbnailOf = (message: Proto.Message) =>
+      Option.flatMap(contentOf(storedWith(message)), content =>
+        MessageContent.matchOrElse<Option.Option<string>>(
+          content,
+          {
+            Image: ({ maybeThumbnail }) => maybeThumbnail,
+            Video: ({ maybeThumbnail }) => maybeThumbnail,
+          },
+          () => Option.none(),
+        ),
+      )
+
+    const expected = Option.some('data:image/jpeg;base64,/9j/4A==')
+
+    expect(thumbnailOf({ imageMessage: { jpegThumbnail: jpeg } })).toEqual(
+      expected,
+    )
+    expect(thumbnailOf({ videoMessage: { jpegThumbnail: jpeg } })).toEqual(
+      expected,
+    )
+    expect(thumbnailOf({ ptvMessage: { jpegThumbnail: jpeg } })).toEqual(
+      expected,
+    )
+  })
+
+  test('an empty thumbnail is no thumbnail', () => {
+    expectContent(
+      storedWith({ imageMessage: { jpegThumbnail: new Uint8Array() } }),
+      MessageContent.Image({
+        maybeCaption: Option.none(),
+        maybeSize: Option.none(),
+        maybeThumbnail: Option.none(),
       }),
     )
   })
@@ -572,6 +621,7 @@ describe('fromStored: wrappers', () => {
       MessageContent.Image({
         maybeCaption: Option.some('once'),
         maybeSize: Option.none(),
+        maybeThumbnail: Option.none(),
       }),
     )
   })
@@ -636,6 +686,7 @@ describe('fromStored: wrappers', () => {
       MessageContent.Image({
         maybeCaption: Option.none(),
         maybeSize: Option.none(),
+        maybeThumbnail: Option.none(),
       }),
     )
   })
@@ -756,12 +807,15 @@ const everyContent: ReadonlyArray<MessageContent> = [
   MessageContent.Image({
     maybeCaption: Option.none(),
     maybeSize: Option.none(),
+    maybeThumbnail: Option.none(),
   }),
   MessageContent.Video({
     maybeCaption: Option.none(),
     isGif: false,
+    isVideoNote: false,
     maybeSize: Option.none(),
     maybeSeconds: Option.none(),
+    maybeThumbnail: Option.none(),
   }),
   MessageContent.Audio({
     isVoiceNote: false,
@@ -812,6 +866,7 @@ describe('previewText', () => {
         MessageContent.Image({
           maybeCaption: Option.none(),
           maybeSize: Option.none(),
+          maybeThumbnail: Option.none(),
         }),
       ),
     ).toBe('Photo')
@@ -820,6 +875,7 @@ describe('previewText', () => {
         MessageContent.Image({
           maybeCaption: Option.some('sunset'),
           maybeSize: Option.none(),
+          maybeThumbnail: Option.none(),
         }),
       ),
     ).toBe('Photo · sunset')
@@ -831,6 +887,7 @@ describe('previewText', () => {
         MessageContent.Image({
           maybeCaption: Option.some(''),
           maybeSize: Option.none(),
+          maybeThumbnail: Option.none(),
         }),
       ),
     ).toBe('Photo')
@@ -840,8 +897,10 @@ describe('previewText', () => {
     MessageContent.Video({
       maybeCaption,
       isGif,
+      isVideoNote: false,
       maybeSize: Option.none(),
       maybeSeconds: Option.none(),
+      maybeThumbnail: Option.none(),
     })
 
   test('a video, with and without a caption', () => {
@@ -852,6 +911,21 @@ describe('previewText', () => {
   test('a GIF, with and without a caption', () => {
     expect(previewText(video(Option.none(), true))).toBe('GIF')
     expect(previewText(video(Option.some('lol'), true))).toBe('GIF · lol')
+  })
+
+  test('a video note', () => {
+    expect(
+      previewText(
+        MessageContent.Video({
+          maybeCaption: Option.none(),
+          isGif: false,
+          isVideoNote: true,
+          maybeSize: Option.none(),
+          maybeSeconds: Option.some(8),
+          maybeThumbnail: Option.none(),
+        }),
+      ),
+    ).toBe('Video message')
   })
 
   test('a voice note and an audio file', () => {
@@ -925,6 +999,45 @@ describe('previewText', () => {
   })
 })
 
+describe('withoutThumbnail', () => {
+  test('drops the thumbnail of a photo and a video, and leaves anything else alone', () => {
+    const thumbnail = Option.some('data:image/jpeg;base64,/9j/4A==')
+    const photo = MessageContent.Image({
+      maybeCaption: Option.some('sunset'),
+      maybeSize: Option.some({ width: 4, height: 3 }),
+      maybeThumbnail: thumbnail,
+    })
+    const clip = MessageContent.Video({
+      maybeCaption: Option.none(),
+      isGif: false,
+      isVideoNote: true,
+      maybeSize: Option.none(),
+      maybeSeconds: Option.some(8),
+      maybeThumbnail: thumbnail,
+    })
+    const text = MessageContent.Text({ text: 'hi' })
+
+    expect(withoutThumbnail(photo)).toEqual(
+      MessageContent.Image({
+        maybeCaption: Option.some('sunset'),
+        maybeSize: Option.some({ width: 4, height: 3 }),
+        maybeThumbnail: Option.none(),
+      }),
+    )
+    expect(withoutThumbnail(clip)).toEqual(
+      MessageContent.Video({
+        maybeCaption: Option.none(),
+        isGif: false,
+        isVideoNote: true,
+        maybeSize: Option.none(),
+        maybeSeconds: Option.some(8),
+        maybeThumbnail: Option.none(),
+      }),
+    )
+    expect(withoutThumbnail(text)).toBe(text)
+  })
+})
+
 describe('sameKey', () => {
   const base = messageKey('A')
 
@@ -961,13 +1074,16 @@ describe('showsMedia and downloadsOnRequest', () => {
     MessageContent.Video({
       maybeCaption: Option.none(),
       isGif,
+      isVideoNote: false,
       maybeSize: Option.none(),
       maybeSeconds: Option.none(),
+      maybeThumbnail: Option.none(),
     })
   const contents = [
     MessageContent.Image({
       maybeCaption: Option.none(),
       maybeSize: Option.none(),
+      maybeThumbnail: Option.none(),
     }),
     MessageContent.Sticker(),
     MessageContent.Audio({
@@ -1018,6 +1134,7 @@ describe('stored content written before the media fields', () => {
       MessageContent.Image({
         maybeCaption: Option.none(),
         maybeSize: Option.none(),
+        maybeThumbnail: Option.none(),
       }),
     )
   })
@@ -1053,8 +1170,10 @@ describe('stored content written before the media fields', () => {
       MessageContent.Video({
         maybeCaption: Option.none(),
         isGif: true,
+        isVideoNote: false,
         maybeSize: Option.none(),
         maybeSeconds: Option.none(),
+        maybeThumbnail: Option.none(),
       }),
     )
   })
@@ -1063,6 +1182,7 @@ describe('stored content written before the media fields', () => {
     const image = MessageContent.Image({
       maybeCaption: Option.some('venue'),
       maybeSize: Option.some({ width: 4, height: 3 }),
+      maybeThumbnail: Option.none(),
     })
 
     expect(Schema.decodeSync(codec)(Schema.encodeSync(codec)(image))).toEqual(

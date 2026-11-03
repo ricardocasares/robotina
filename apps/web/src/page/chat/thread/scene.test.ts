@@ -42,8 +42,8 @@ import {
   LoadMessages,
   Message,
   type Model,
-  PauseAudio,
-  PlayAudio,
+  PauseNote,
+  PlayNote,
   RequestHistory,
   SendText,
   WaitForHistoryAnswer,
@@ -769,6 +769,7 @@ describe('media', () => {
     content: MessageContent.Image({
       maybeCaption: Option.some('The venue'),
       maybeSize: Option.some({ width: 1600, height: 1200 }),
+      maybeThumbnail: Option.none(),
     }),
   })
 
@@ -788,8 +789,10 @@ describe('media', () => {
     content: MessageContent.Video({
       maybeCaption: Option.some('The match'),
       isGif: false,
+      isVideoNote: false,
       maybeSize: Option.some({ width: 1280, height: 720 }),
       maybeSeconds: Option.some(42),
+      maybeThumbnail: Option.none(),
     }),
   })
 
@@ -797,8 +800,46 @@ describe('media', () => {
     content: MessageContent.Video({
       maybeCaption: Option.none(),
       isGif: true,
+      isVideoNote: false,
       maybeSize: Option.some({ width: 480, height: 270 }),
       maybeSeconds: Option.some(3),
+      maybeThumbnail: Option.none(),
+    }),
+  })
+
+  const THUMBNAIL = 'data:image/jpeg;base64,/9j/4A=='
+
+  const thumbnail = selector(`img[src="${THUMBNAIL}"]`)
+
+  const photoWithThumbnail = modifyFields(photo, {
+    content: () =>
+      MessageContent.Image({
+        maybeCaption: Option.some('The venue'),
+        maybeSize: Option.some({ width: 1600, height: 1200 }),
+        maybeThumbnail: Option.some(THUMBNAIL),
+      }),
+  })
+
+  const videoWithThumbnail = modifyFields(video, {
+    content: () =>
+      MessageContent.Video({
+        maybeCaption: Option.some('The match'),
+        isGif: false,
+        isVideoNote: false,
+        maybeSize: Option.some({ width: 1280, height: 720 }),
+        maybeSeconds: Option.some(42),
+        maybeThumbnail: Option.some(THUMBNAIL),
+      }),
+  })
+
+  const videoNote = theirs('vn', 5 * MINUTE, {
+    content: MessageContent.Video({
+      maybeCaption: Option.none(),
+      isGif: false,
+      isVideoNote: true,
+      maybeSize: Option.some({ width: 480, height: 480 }),
+      maybeSeconds: Option.some(8),
+      maybeThumbnail: Option.some(THUMBNAIL),
     }),
   })
 
@@ -864,6 +905,99 @@ describe('media', () => {
     )
   })
 
+  test('a photo on its way shows the sender’s thumbnail behind a spinner, and says why on it when it fails', () => {
+    scene(
+      { update, view: sceneView() },
+      given(
+        openWithMedia([photoWithThumbnail], { 'them-a': MediaState.Loading() }),
+      ),
+      measured(),
+      scrolledOnce,
+      expect(thumbnail).toExist(),
+      expect(role('status', { name: 'Loading photo' })).toExist(),
+      expect(role('img', { name: 'The venue' })).not.toExist(),
+    )
+
+    scene(
+      { update, view: sceneView() },
+      given(
+        openWithMedia([photoWithThumbnail], {
+          'them-a': MediaState.Failed({ reason: 'No longer on your phone' }),
+        }),
+      ),
+      measured(),
+      scrolledOnce,
+      expect(thumbnail).toExist(),
+      expect(text('No longer on your phone')).toExist(),
+      expect(role('button', { name: 'Try again' })).toExist(),
+    )
+  })
+
+  test('a video not downloaded yet shows the sender’s thumbnail under the Download button, until it arrives', () => {
+    scene(
+      { update, view: sceneView() },
+      given(
+        openWithMedia([videoWithThumbnail], {
+          'them-v': MediaState.NotDownloaded(),
+        }),
+      ),
+      measured(),
+      scrolledOnce,
+      expect(thumbnail).toExist(),
+      expect(text('0:42')).toExist(),
+      click(role('button', { name: 'Download the video' })),
+      Command.resolve(
+        DownloadMedia,
+        Message.SucceededDownloadMedia({ messageId: 'them-v', url: 'blob:v' }),
+      ),
+      expect(thumbnail).not.toExist(),
+      expect(selector('video[aria-label="The match"]')).toHaveAttr(
+        'src',
+        'blob:v',
+      ),
+    )
+  })
+
+  test('a video note is a circle that downloads on request, then plays and pauses in place', () => {
+    scene(
+      { update, view: sceneView() },
+      given(
+        openWithMedia([videoNote], { 'them-vn': MediaState.NotDownloaded() }),
+      ),
+      measured(),
+      scrolledOnce,
+      expect(selector('div[aria-busy]')).toHaveClass('rounded-full'),
+      expect(selector('div[aria-busy]')).toHaveStyle('width', '224px'),
+      expect(thumbnail).toExist(),
+      expect(text('0:08')).toExist(),
+      click(role('button', { name: 'Download the video message' })),
+      Command.resolve(
+        DownloadMedia,
+        Message.SucceededDownloadMedia({
+          messageId: 'them-vn',
+          url: 'blob:vn',
+        }),
+      ),
+      expect(selector('video')).toHaveAttr('src', 'blob:vn'),
+      expect(selector('video')).not.toHaveAttr('controls'),
+      click(role('button', { name: 'Play the video message' })),
+      SceneMount.resolve(
+        PlayNote({
+          messageId: 'them-vn',
+          url: 'blob:vn',
+          startSeconds: 0,
+          isPlaying: true,
+        }),
+        Message.StartedNotePlayback({ messageId: 'them-vn' }),
+      ),
+      expect(selector('#chat-note-player')).toHaveAttr('src', 'blob:vn'),
+      expect(selector('audio')).not.toExist(),
+      expect(text('0:00')).toExist(),
+      click(role('button', { name: 'Pause the video message' })),
+      Command.resolve(PauseNote, Message.CompletedPauseNote()),
+    )
+  })
+
   test('media waiting for the connection says so', () => {
     scene(
       { update, view: sceneView() },
@@ -910,12 +1044,17 @@ describe('media', () => {
       ).toHaveAttr('max', '12'),
       click(role('button', { name: 'Play the voice message' })),
       SceneMount.resolve(
-        PlayAudio({ messageId: 'them-n', url: 'blob:note', startSeconds: 0 }),
-        Message.StartedAudioPlayback({ messageId: 'them-n' }),
+        PlayNote({
+          messageId: 'them-n',
+          url: 'blob:note',
+          startSeconds: 0,
+          isPlaying: true,
+        }),
+        Message.StartedNotePlayback({ messageId: 'them-n' }),
       ),
       expect(text('0:00')).toExist(),
       click(role('button', { name: 'Pause the voice message' })),
-      Command.resolve(PauseAudio, Message.CompletedPauseAudio()),
+      Command.resolve(PauseNote, Message.CompletedPauseNote()),
     )
   })
 

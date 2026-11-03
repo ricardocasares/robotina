@@ -71,7 +71,7 @@ app adds are:
 | `src/domain/mediaSize.ts`                   | thread     | `MediaSize`: an image's recorded size and the box the thread draws it in.               |
 | `src/domain/waveform.ts`                    | thread     | `Waveform`: a voice note's loudness samples and the bar heights drawn from them.        |
 | `src/domain/mediaState.ts`                  | thread     | `MediaState`: where the media of one message stands in the open thread.                 |
-| `src/domain/playback.ts`                    | thread     | `Playback`: the thread's one audio player and its transitions.                          |
+| `src/domain/playback.ts`                    | thread     | `Playback`: the thread's one note player (audio, video notes) and its transitions.      |
 | `src/domain/ownership.ts`                   | integrator | `Ownership`: whether Robotina runs in this tab, and the tab lock's requirements.        |
 | `src/whatsapp/tabLock.ts`                   | integrator | The two Web Locks: the `TabLock` resource, `evictOtherTab`, `databaseLock`.             |
 | `src/whatsapp/database.ts`                  | integrator | The PGlite database, the `Database` resource, `DatabaseState`.                          |
@@ -519,12 +519,15 @@ export const MessageContent = defineTaggedUnion({
   Image: {
     maybeCaption: Schema.Option(Schema.String),
     maybeSize: Schema.Option(MediaSize), // width and height from the message; None in rows stored before the field
+    maybeThumbnail: Schema.Option(Schema.String), // the sender's inline preview (jpegThumbnail) as a data URL; None without one, in the chat list's preview and in rows stored before the field
   },
   Video: {
     maybeCaption: Schema.Option(Schema.String),
     isGif: Schema.Boolean,
+    isVideoNote: Schema.Boolean, // a ptvMessage, shown round; false in rows stored before the field
     maybeSize: Schema.Option(MediaSize), // as for Image; None in rows stored before the field
     maybeSeconds: Schema.Option(Schema.Int), // the length; None in rows stored before the field
+    maybeThumbnail: Schema.Option(Schema.String), // as for Image
   },
   Audio: {
     isVoiceNote: Schema.Boolean,
@@ -551,7 +554,8 @@ export const ChatMessage = Schema.Struct({
 })
 export const fromStored: (stored: StoredMessage) => Option<ChatMessage> // None when remoteJid is not a ChatJid; decoding goes through Proto.Message.decode and Messages.unwrapMessage
 export const isBubble: (content: MessageContent) => boolean // Reaction, AlternateVersion and Unsupported protocol traffic are not shown as rows (nor as the chat list's preview); System is a centred row
-export const previewText: (content: MessageContent) => string // 'Photo', 'Photo · caption', 'Video', 'GIF', 'Voice message', 'Audio', 'Document · name', 'Sticker', 'This message was deleted', the text itself, …
+export const previewText: (content: MessageContent) => string // 'Photo', 'Photo · caption', 'Video', 'GIF', 'Video message', 'Voice message', 'Audio', 'Document · name', 'Sticker', 'This message was deleted', the text itself, …
+export const withoutThumbnail: (content: MessageContent) => MessageContent // the content the chat list keeps as a chat's preview: the thumbnail of a photo or video dropped, so stored chats do not carry images the list never shows
 export const sameKey: (a: MessageKey, b: MessageKey) => boolean
 export const idOf: (key: MessageKey) => string // 'me-<id>' | 'them-<id>': the thread files rows and media under it
 export const showsMedia: (content: MessageContent) => boolean // Image, Sticker, Audio, Video: the thread downloads their media to show it
@@ -691,7 +695,7 @@ export const Playback = defineTaggedUnion({
   Paused: { messageId, positionSeconds, maybeDurationSeconds },
 })
 export const start, playing, paused, progressed, seek, ended, stop // each event about another note leaves the player as it is
-export const maybeActiveId, isActive, positionSecondsOf
+export const maybeActiveId, isActive, isPlaying, positionSecondsOf // isPlaying: Starting or Playing
 export const formatSeconds: (seconds: number) => string // '0:07', '1:23', '1:02:03'
 ```
 
@@ -1200,17 +1204,17 @@ export const Message = defineMessageUnion({
   ClickedDownloadMedia: { messageId },
   ClickedRetryMedia: { messageId },
   FailedShowMedia: { messageId, url }, // an <img>, a <video> or the <audio> could not load the URL
-  ClickedPlayAudio: { messageId },
-  ClickedPauseAudio: { messageId },
-  UpdatedAudioPosition: { messageId, positionSeconds },
-  StartedAudioPlayback: { messageId }, // the PlayAudio Mount relays the element's events
-  PausedAudioPlayback: { messageId, positionSeconds },
-  ProgressedAudioPlayback: { messageId, positionSeconds, maybeDurationSeconds },
-  EndedAudioPlayback: { messageId },
-  FailedAudioPlayback: { messageId, reason },
-  CompletedPauseAudio: {},
-  CompletedResumeAudio: {},
-  CompletedSeekAudio: {},
+  ClickedPlayNote: { messageId },
+  ClickedPauseNote: { messageId },
+  UpdatedNotePosition: { messageId, positionSeconds },
+  StartedNotePlayback: { messageId }, // the PlayNote Mount relays the element's events
+  PausedNotePlayback: { messageId, positionSeconds },
+  ProgressedNotePlayback: { messageId, positionSeconds, maybeDurationSeconds },
+  EndedNotePlayback: { messageId },
+  FailedNotePlayback: { messageId, reason },
+  CompletedPauseNote: {},
+  CompletedResumeNote: {},
+  CompletedSeekNote: {},
 })
 export const init: (chatJid: ChatJid, aliases?: ReadonlyArray<ChatJid>) => Model
 export const boot: (chatJid: ChatJid, aliases?: ReadonlyArray<ChatJid>) => Update.Return<Model, Message, Requirements> // init + LoadMessages for the first page
@@ -1277,8 +1281,8 @@ PAGE_SIZE })`) and `AskingPhone`, with `WaitForHistoryAnswer` (30 s)
 
 #### Media
 
-Photos, videos, GIFs, stickers and audio show their media; documents stay
-a line of text.
+Photos, videos, GIFs, video notes, stickers and audio show their media;
+documents stay a line of text.
 
 - **Downloading.** Every message that enters the thread (a page, a live
   message) and `showsMedia` gets `MediaState.Loading` and a
@@ -1317,6 +1321,11 @@ a line of text.
   the image covers the box and links to itself in a new tab. The caption
   sits under it. While loading, a `Skeleton` with the photo icon; waiting
   and failed states say so in the box.
+- **Thumbnails.** A photo or a video whose message carries an inline
+  thumbnail shows it behind its box until the media shows: covering the
+  box, blurred since it is tiny, with a spinner while loading, and the
+  waiting and failed notices on a card so they read on any picture. A
+  video not downloaded yet is its thumbnail under the Download button.
 - **Videos and GIFs** fill their bubble in the same box as a photo, with the
   caption under it. A GIF (`isGif`, an MP4 the sender's phone plays as a
   GIF) is a `<video>` that plays on its own, looping and muted, and covers
@@ -1326,21 +1335,36 @@ a line of text.
   has a round Download button in the middle of the box.
 - **Stickers** stand on the page without a bubble, 128 px square, with the
   clock and ticks on a small pill under them.
+- **Video notes** (`isVideoNote`) stand on the page the same way, as a
+  224 px circle with the video covering it, and download on request like a
+  video. A pill at the foot of the circle shows the length, or the position
+  while the note is on. A downloaded note shows its first frame and a round
+  Play button; it plays through the thread's note player (below), in its
+  own circle, so a voice note and a video note never play together. While
+  it plays, a click on the circle pauses it, and so does the Pause button
+  that shows on hover and on focus.
 - **Audio** is a player in the bubble: a round play/pause button (a spinner
   while loading, a retry button when failed), the waveform as 36 bars
   (`Waveform.levels`; a plain track for audio without one) with the played
   part in the strong colour, and a transparent range input over it that
   seeks and gives the player a keyboard. Under it, the position while the
   note is on and its length otherwise, or the reason it cannot play.
-- **Playing.** The thread has one `<audio>` element, outside the list so a
-  note plays on while its row scrolls out of the virtual window, keyed by
-  the active note and present while `playback` names a note whose media is
-  `Ready`. `ClickedPlayAudio` starts a note (`Starting`, from 0) in place of
-  any other, or resumes the paused one (`ResumeAudio`); `ClickedPauseAudio`
-  is `PauseAudio`; `UpdatedAudioPosition` seeks the active note
-  (`SeekAudio`) or starts another from there. The `PlayAudio` Mount
-  (`Mount.defineStream`) listens to the element, then plays it from
-  `startSeconds` (not in a render time travel installs) and relays
+- **Playing.** `playback` names the one note on, audio or a video note,
+  and one element is its player (id `chat-note-player`, which `PauseNote`,
+  `ResumeNote` and `SeekNote` find it by). For audio it is the thread's one
+  `<audio>` element, outside the list so a note plays on while its row
+  scrolls out of the virtual window, keyed by the active note and present
+  while `playback` names audio whose media is `Ready`. For a video note it
+  is the `<video>` in its circle, keyed apart from the still one, so the
+  note that comes on gets a fresh element; it stops when its row leaves the
+  virtual window and goes on from where it was when the row comes back.
+  `ClickedPlayNote` starts a note (`Starting`, from 0) in place of
+  any other, or resumes the paused one (`ResumeNote`); `ClickedPauseNote`
+  is `PauseNote`; `UpdatedNotePosition` seeks the active note
+  (`SeekNote`) or starts another from there. The `PlayNote` Mount
+  (`Mount.defineStream`) listens to the element, puts it at `startSeconds`
+  and plays it when `isPlaying` (`Playback.isPlaying` when it entered the
+  page; never in a render time travel installs), and relays
   `playing`, `pause`, `timeupdate`/`durationchange`, `ended` and `error`;
   those Messages, not the clicks, move `playback`. The end leaves the note
   paused at 0; a play the browser refuses leaves the player `Idle`.
@@ -1613,13 +1637,15 @@ task, one dev server port per task.
 - Opening a chat zeroes its unread count in this browser only; no read
   receipt reaches the phone or the sender yet (`client.readMessages` and the
   `MarkRead` app-state change are the next step).
-- Documents are still shown as their kind and caption. The inline
-  thumbnails (`jpegThumbnail`) are not used yet, so a video not downloaded
-  yet is an empty box with its length, and media that cannot be downloaded
-  is an empty box with the reason.
-- A video plays inside its row, so it stops when the row scrolls out of the
-  virtual window. A video note (`ptvMessage`) shows as a plain video, not a
-  round one.
+- Documents are still shown as their kind and caption; their inline
+  thumbnail (the first page) is not used. A photo or video whose message
+  carries no thumbnail is an empty box until its media shows, and the
+  phone sends none with the photos and videos of the history it syncs
+  after linking (video notes keep theirs); only the ones that arrive live
+  have one.
+- A video, or a video note, plays inside its row, so it stops when the row
+  scrolls out of the virtual window. A video note shows no progress ring,
+  only its position.
 - A photo sent in HD shows its standard copy; the HD copy that follows it is
   hidden (`AlternateVersion`) rather than shown in its place, and an HD copy
   whose photo never reached the browser shows nothing.

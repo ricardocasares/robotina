@@ -205,6 +205,7 @@ const design = chatOf({
     MessageContent.Image({
       maybeCaption: Option.some('Mocks'),
       maybeSize: Option.none(),
+      maybeThumbnail: Option.none(),
     }),
   ),
 })
