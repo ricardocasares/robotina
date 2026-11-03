@@ -44,6 +44,7 @@ import {
   DisconnectReason,
   MessageStore,
   Proto,
+  WebVersion,
   WhatsAppClient,
   isLoggedOutCode,
 } from '@robotina/whatsapp'
@@ -417,6 +418,8 @@ const live = (db: string) =>
     Layer.provideMerge(MessageStore.layerSql),
     Layer.provide(SqliteClient.layer({ filename: db })),
     Layer.provide(BunSocket.layerWebSocketConstructor),
+    // Advertises the WhatsApp Web version the site serves today.
+    Layer.provide(WebVersion.layer),
     Layer.provide(FetchHttpClient.layer),
     Layer.provide(BunCrypto.layer),
   )

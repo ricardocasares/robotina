@@ -25,7 +25,9 @@ tested there. Verify a change by running the client against a linked account.
 One file, `src/main.ts`:
 
 - `live(db)` wires `WhatsAppClient.layerWebSocket` with the SQL stores over
-  `@effect/sql-sqlite-bun`, `BunSocket`, `FetchHttpClient` and `BunCrypto`.
+  `@effect/sql-sqlite-bun`, `BunSocket`, `FetchHttpClient` and `BunCrypto`, and
+  `WebVersion.layer` so it advertises the WhatsApp Web version the site serves
+  today (the library's default when the site cannot be reached).
   The `AuthStore` and `MessageStore` are merged into the layer's output,
   because `resync` writes to the one and `history` reads the other.
 - `session` runs one connection: it prints the client's events, handles the
