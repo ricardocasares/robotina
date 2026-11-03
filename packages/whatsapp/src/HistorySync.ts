@@ -838,24 +838,25 @@ export const tcTokenEntries = (
 // ---------------------------------------------------------------------------
 // Requests to the phone
 
-/** `BigInt` of a finite number of milliseconds, 0 ("unknown") for NaN or infinity. */
-const toMilliseconds = (value: number): bigint =>
+/** `BigInt` of a finite number, truncated; 0 ("unknown") for NaN or infinity. */
+const toInt64 = (value: number): bigint =>
   Number.isFinite(value) ? BigInt(Math.trunc(value)) : 0n
 
 /**
  * The peer message that asks the phone for older messages of a chat: a
  * `protocolMessage` of type `PEER_DATA_OPERATION_REQUEST_MESSAGE` whose
  * `HISTORY_SYNC_ON_DEMAND` request names the oldest message the companion
- * has (`oldestMessage`, with its time in milliseconds) and how many messages
- * before it to send (`count`). The phone answers with a
- * `PEER_DATA_OPERATION_REQUEST_RESPONSE_MESSAGE` and then `ON_DEMAND` chunks
- * that carry this request's `peerDataRequestSessionId`. The caller encrypts
- * the message for the phone only and sends it as a `category="peer"` stanza.
+ * has (`oldestMessage`, with its time in seconds) and how many messages
+ * before it to send (`count`). The time goes in `oldestMsgTimestampMs`,
+ * which despite its name holds seconds (whatsmeow; Baileys' callers pass
+ * `messageTimestamp`). The phone answers with `ON_DEMAND` chunks that carry
+ * this request's `peerDataRequestSessionId`. The caller encrypts the message
+ * for the phone only and sends it as a `category="peer"` stanza.
  */
 export const onDemandRequest = (options: {
   readonly chatJid: string
   readonly oldestMessage: MessageKey
-  readonly oldestTimestampMs: number
+  readonly oldestTimestamp: number
   readonly count: number
 }): Message => ({
   protocolMessage: {
@@ -868,7 +869,7 @@ export const onDemandRequest = (options: {
         oldestMsgId: options.oldestMessage.id,
         oldestMsgFromMe: options.oldestMessage.fromMe,
         onDemandMsgCount: options.count,
-        oldestMsgTimestampMs: toMilliseconds(options.oldestTimestampMs),
+        oldestMsgTimestampMs: toInt64(options.oldestTimestamp),
       },
     },
   },

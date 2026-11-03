@@ -1455,7 +1455,7 @@ const requestHistory = Effect.fn('WhatsAppClient.requestHistory')(function* (
     onDemandRequest({
       chatJid: options.chatJid,
       oldestMessage: options.oldestMessage.key,
-      oldestTimestampMs: options.oldestMessage.timestamp * 1000,
+      oldestTimestamp: options.oldestMessage.timestamp,
       count: options.count,
     }),
     { peer: true },

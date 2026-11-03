@@ -3544,7 +3544,7 @@ layer(Fixtures.layer.pipe(Layer.provideMerge(layerTestCrypto)))(
         )
         assert.strictEqual(
           request?.historySyncOnDemandRequest?.oldestMsgTimestampMs,
-          BigInt(NOW_S * 1000),
+          BigInt(NOW_S),
         )
 
         // The request is for the phone, not a message of the chat with

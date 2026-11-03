@@ -1781,7 +1781,7 @@ describe('HistorySync requests and responses', () => {
       const request = History.onDemandRequest({
         chatJid: familyGroup,
         oldestMessage: oldest,
-        oldestTimestampMs: 1700000000123,
+        oldestTimestamp: 1700000000,
         count: 50,
       })
       assert.deepStrictEqual(request, {
@@ -1795,7 +1795,8 @@ describe('HistorySync requests and responses', () => {
               oldestMsgId: '3EB0CAFEBABE0002',
               oldestMsgFromMe: false,
               onDemandMsgCount: 50,
-              oldestMsgTimestampMs: 1700000000123n,
+              // Seconds, whatever the field's name says.
+              oldestMsgTimestampMs: 1700000000n,
             },
           },
         },
@@ -1807,7 +1808,7 @@ describe('HistorySync requests and responses', () => {
       const request = History.onDemandRequest({
         chatJid: bobPn,
         oldestMessage: { remoteJid: bobPn, fromMe: true, id: 'MINE' },
-        oldestTimestampMs: 1,
+        oldestTimestamp: 1,
         count: 1,
       })
       const decoded = roundTrip(request)
@@ -1818,16 +1819,16 @@ describe('HistorySync requests and responses', () => {
       )
     })
 
-    it('sends whole milliseconds, and zero for a time that is not a number', () => {
-      const timestampOf = (oldestTimestampMs: number) =>
+    it('sends whole seconds, and zero for a time that is not a number', () => {
+      const timestampOf = (oldestTimestamp: number) =>
         History.onDemandRequest({
           chatJid: bobPn,
           oldestMessage: oldest,
-          oldestTimestampMs,
+          oldestTimestamp,
           count: 5,
         }).protocolMessage?.peerDataOperationRequestMessage
           ?.historySyncOnDemandRequest?.oldestMsgTimestampMs
-      assert.strictEqual(timestampOf(1700000000123.9), 1700000000123n)
+      assert.strictEqual(timestampOf(1700000000.9), 1700000000n)
       assert.strictEqual(timestampOf(Number.NaN), 0n)
       assert.strictEqual(timestampOf(Number.POSITIVE_INFINITY), 0n)
     })
@@ -1840,7 +1841,8 @@ describe('HistorySync requests and responses', () => {
           fromMe: false,
           id: '3EB0CAFEBABE0002',
         },
-        oldestTimestampMs: 1700000000123,
+        // The vector's value; protobufjs encoded the number, not its unit.
+        oldestTimestamp: 1700000000123,
         count: 50,
       })
       // The media vector also carries `accountLid`, which we do not send.
@@ -1861,7 +1863,7 @@ describe('HistorySync requests and responses', () => {
       const request = History.onDemandRequest({
         chatJid: bobPn,
         oldestMessage: oldest,
-        oldestTimestampMs: 1,
+        oldestTimestamp: 1,
         count: 1,
       })
       assert.isTrue(Option.isNone(History.notificationOf(request)))
