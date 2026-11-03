@@ -57,6 +57,7 @@ export type { ConnectionService, Disconnect, QueryOptions } from './Connection'
 export * as Login from './Login'
 export * as Pairing from './Pairing'
 export * as PreKeys from './PreKeys'
+export * as WebVersion from './WebVersion'
 
 // Messaging
 export * as Groups from './Groups'

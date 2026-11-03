@@ -84,7 +84,7 @@ describe('registrationPayload', () => {
   it('describes the web user agent from the configuration', () => {
     assert.deepStrictEqual(payload.userAgent, {
       platform: Platform.WEB,
-      appVersion: { primary: 2, secondary: 3000, tertiary: 1043857760 },
+      appVersion: { primary: 2, secondary: 3000, tertiary: 1052855845 },
       mcc: '000',
       mnc: '000',
       osVersion: '0.1',
@@ -112,10 +112,10 @@ describe('registrationPayload', () => {
   })
 
   it('hashes the dotted WhatsApp Web version with MD5', () => {
-    // md5("2.3000.1043857760"), computed independently with hashlib.
+    // md5("2.3000.1052855845"), computed independently with hashlib.
     assert.strictEqual(
       hex(payload.devicePairingData?.buildHash),
-      'f6f65c0607a1cdffd8752b051fc95edf',
+      '8194d4d2458c7ae4dcac47db64601509',
     )
     const other = decodePayload(
       registrationPayload(creds, withConfig({ version: [2, 3000, 1] })),

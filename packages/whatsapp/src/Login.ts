@@ -121,7 +121,7 @@ const deviceProps = (config: WhatsAppConfigService): Uint8Array =>
   })
 
 /**
- * MD5 of the dotted WhatsApp Web version (`2.3000.1043857760`), which the
+ * MD5 of the dotted WhatsApp Web version (`2.3000.1052855845`), which the
  * server compares against the versions it still serves.
  */
 const buildHash = (config: WhatsAppConfigService): Uint8Array =>

@@ -55,7 +55,7 @@ export const WA_ROOT_PUBLIC_KEY: Uint8Array = Result.getOrThrow(
 
 export const defaultConfig: WhatsAppConfigService = {
   url: 'wss://web.whatsapp.com/ws/chat',
-  version: [2, 3000, 1043857760],
+  version: [2, 3000, 1052855845],
   browser: ['Mac OS', 'Chrome', '14.4.1'],
   countryCode: 'US',
   connectTimeout: Duration.seconds(20),
