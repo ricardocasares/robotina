@@ -92,6 +92,8 @@ export type RowInputs<Message> = Readonly<{
   chipView: (chip: Chip) => Html
   /** Whether `Next match` last went to this message, so its bubble stands out. */
   isCurrentMatch: (messageId: string) => boolean
+  /** What clicking "Use as test example" on a message asks of the thread; `None` for a message that cannot be a test. */
+  toUseAsTestMessage: (message: ChatMessage) => Option.Option<Message>
   toDownloadMediaMessage: (messageId: string) => Message
   toRetryMediaMessage: (messageId: string) => Message
   toFailedShowMediaMessage: (messageId: string, url: string) => Message
@@ -250,10 +252,38 @@ const chipsLine = <Message>(
       ),
   })
 
+const USE_AS_TEST_LABEL = 'Use as test example'
+
+const USE_AS_TEST_CLASS_NAME =
+  '-my-0.5 opacity-0 group-hover/bubble:opacity-100 hover:bg-background/60 focus-visible:opacity-100'
+
+/** The hover button that turns a message into a test case; nothing for a message that cannot be one. */
+const useAsTestButton = <Message>(
+  message: ChatMessage,
+  inputs: RowInputs<Message>,
+  h: HtmlBuilder<Message>,
+): Html =>
+  Option.match(inputs.toUseAsTestMessage(message), {
+    onNone: () => h.empty,
+    onSome: onClick =>
+      Button.view(
+        {
+          variant: 'ghost',
+          size: 'icon-xs',
+          onClick,
+          className: USE_AS_TEST_CLASS_NAME,
+          attributes: [h.AriaLabel(USE_AS_TEST_LABEL)],
+          children: [Icon.flaskConical('')],
+        },
+        h,
+      ),
+  })
+
 const footerLine = <Message>(
   message: ChatMessage,
   surface: TickSurface,
   h: HtmlBuilder<Message>,
+  trailing: Html = h.empty,
 ): Html =>
   h.span(
     [
@@ -264,6 +294,7 @@ const footerLine = <Message>(
     [
       h.span([h.Class('opacity-70')], [clock(message.timestamp)]),
       message.isFromMe ? statusTicks(message.status, surface, h) : h.empty,
+      trailing,
     ],
   )
 
@@ -1251,6 +1282,7 @@ const bubble = <Message>(
         [
           h.Class(
             cn(
+              'group/bubble',
               BUBBLE_CLASS_NAME[sideOf(message)],
               paddingClassName,
               isCurrentMatch ? CURRENT_MATCH_CLASS_NAME : undefined,
@@ -1295,7 +1327,7 @@ const textBubble = <Message>(
       authorLine(message, inputs, h),
       otherContentView(message.content, h),
       chipsLine(message, inputs, h),
-      footerLine(message, 'Bubble', h),
+      footerLine(message, 'Bubble', h, useAsTestButton(message, inputs, h)),
     ],
     inputs,
     h,
@@ -1317,7 +1349,10 @@ const mediaBubble = <Message>(
       media,
       captionLine(maybeCaption, h),
       h.div([h.Class('px-1.5')], [chipsLine(message, inputs, h)]),
-      h.div([h.Class('px-1.5')], [footerLine(message, 'Bubble', h)]),
+      h.div(
+        [h.Class('px-1.5')],
+        [footerLine(message, 'Bubble', h, useAsTestButton(message, inputs, h))],
+      ),
     ],
     inputs,
     h,

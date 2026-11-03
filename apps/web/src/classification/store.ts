@@ -21,16 +21,27 @@ import { modifyFields } from 'foldkit/struct'
 import { MessageKey } from '@robotina/whatsapp'
 
 import { ChatJid } from '../domain/chatJid'
+import { type ChatMessage, idOf } from '../domain/chatMessage'
+import {
+  type Bucket,
+  Run,
+  type RunId,
+  byStart as byRunStart,
+} from '../domain/classificationRun'
 import { Classifier, type ClassifierId } from '../domain/classifier'
+import { TestCase, type TestCaseId } from '../domain/classifierTest'
 import { Verdict, labelOf, strengthOf } from '../domain/verdict'
 
 /**
  * What classification keeps in the browser's database: the classifiers,
- * the queue of messages waiting to be scored, and the verdicts. The queue
- * is the worker's whole state, so a tab that closes mid-run loses nothing:
- * the rows are still there when the next boot drains them. A job is
- * idempotent (the same message under the same classifier set yields the
- * same verdicts), so settling twice is harmless.
+ * the queue of messages waiting to be scored, the verdicts, the test cases
+ * of each classifier and the runs over history. The queue is the worker's
+ * whole state, so a tab that closes mid-run loses nothing: the rows are
+ * still there when the next boot drains them. A job is idempotent (the
+ * same message under the same classifier set yields the same verdicts), so
+ * settling twice is harmless. A job queued by a run over history carries
+ * the run's id, which is how the run's progress is counted and how a
+ * stopped run takes its jobs back.
  */
 
 export class ClassificationStoreError extends Schema.TaggedError<ClassificationStoreError>()(
@@ -52,6 +63,18 @@ export const Job = Schema.Struct({
   attempts: Schema.Int,
 })
 export type Job = typeof Job.Type
+
+/** The job that scores a message. */
+export const jobOfMessage = (message: ChatMessage): Job => ({
+  chatJid: message.chatJid,
+  messageId: idOf(message.key),
+  key: message.key,
+  timestamp: message.timestamp,
+  attempts: 0,
+})
+
+/** What `enqueue` may say about the jobs: which run over history queued them. */
+export type EnqueueOptions = Readonly<{ runId?: RunId }>
 
 /** A job that failed this many times is left in the queue for the person to see, and never tried again. */
 export const MAX_ATTEMPTS = 3
@@ -122,9 +145,10 @@ export interface ClassificationStoreService {
   requeueStale(
     id: ClassifierId,
   ): Effect.Effect<number, ClassificationStoreError>
-  /** Adds jobs to the queue; a message already queued is left as it is. Wakes a worker waiting in `awaitWork`. */
+  /** Adds jobs to the queue; a message already queued is left as it is (under the run that queued it first, if any). Wakes a worker waiting in `awaitWork`. */
   enqueue(
     jobs: ReadonlyArray<Job>,
+    options?: EnqueueOptions,
   ): Effect.Effect<void, ClassificationStoreError>
   /** The oldest jobs still worth trying, at most `limit`. */
   dequeue(
@@ -147,7 +171,44 @@ export interface ClassificationStoreService {
   readonly verdicts: Stream.Stream<ReadonlyArray<Verdict>>
   /** Returns when a job is enqueued, or when `timeout` passes. */
   awaitWork(timeout: Duration.Duration): Effect.Effect<void>
-  /** Forgets every job and verdict; the classifiers stay. */
+  /** Every test case of every classifier. */
+  readonly tests: Effect.Effect<
+    ReadonlyArray<TestCase>,
+    ClassificationStoreError
+  >
+  /** The test cases of one classifier. */
+  testsOf(
+    classifierId: ClassifierId,
+  ): Effect.Effect<ReadonlyArray<TestCase>, ClassificationStoreError>
+  /** Adds the cases, or replaces the ones with their ids. */
+  saveTests(
+    tests: ReadonlyArray<TestCase>,
+  ): Effect.Effect<void, ClassificationStoreError>
+  /** Forgets a case; an unknown id changes nothing. */
+  deleteTest(id: TestCaseId): Effect.Effect<void, ClassificationStoreError>
+  /** Adds a run, or replaces the one with its id. */
+  saveRun(run: Run): Effect.Effect<void, ClassificationStoreError>
+  /** The latest run started from a classifier's History tab. */
+  latestRunOf(
+    classifierId: ClassifierId,
+  ): Effect.Effect<Option.Option<Run>, ClassificationStoreError>
+  /** How many of a run's jobs are still worth trying. */
+  remainingOf(runId: RunId): Effect.Effect<number, ClassificationStoreError>
+  /** Takes a run's jobs off the queue; the run row stays for `saveRun` to mark. */
+  stopRun(runId: RunId): Effect.Effect<void, ClassificationStoreError>
+  /** How many messages since `since` got each answer of a classifier at a version. */
+  labelCounts(
+    classifierId: ClassifierId,
+    version: number,
+    since: number,
+  ): Effect.Effect<ReadonlyArray<Bucket>, ClassificationStoreError>
+  /** `jobKeyOf` the messages since `since` that hold a verdict of a classifier at a version, so a run skips them. */
+  scoredKeys(
+    classifierId: ClassifierId,
+    version: number,
+    since: number,
+  ): Effect.Effect<ReadonlyArray<string>, ClassificationStoreError>
+  /** Forgets every job, verdict and run; the classifiers and their test cases stay. */
   readonly clear: Effect.Effect<void, ClassificationStoreError>
 }
 
@@ -195,13 +256,24 @@ const staleCountsOf = (
       ),
   )
 
-const jobOf = ({ verdict, key }: StoredVerdict): Job => ({
+const jobOfStored = ({ verdict, key }: StoredVerdict): Job => ({
   chatJid: verdict.chatJid,
   messageId: verdict.messageId,
   key,
   timestamp: verdict.timestamp,
   attempts: 0,
 })
+
+const isInRange = (verdict: Verdict, since: number): boolean =>
+  verdict.timestamp >= since
+
+const bucketsOf = (verdicts: ReadonlyArray<Verdict>): ReadonlyArray<Bucket> =>
+  pipe(
+    verdicts,
+    Array.groupBy(verdict => labelOf(verdict.answer)),
+    Record.toEntries,
+    Array.map(([label, group]) => ({ label, count: group.length })),
+  )
 
 // ---------------------------------------------------------------------------
 // Backends
@@ -233,6 +305,7 @@ interface Backend {
   ) => Effect.Effect<ReadonlyArray<StoredVerdict>, ClassificationStoreError>
   readonly enqueue: (
     jobs: ReadonlyArray<Job>,
+    maybeRunId: Option.Option<RunId>,
   ) => Effect.Effect<void, ClassificationStoreError>
   readonly dequeue: (
     limit: number,
@@ -254,6 +327,35 @@ interface Backend {
   readonly verdictsOf: (
     messageIds: ReadonlyArray<string>,
   ) => Effect.Effect<ReadonlyArray<Verdict>, ClassificationStoreError>
+  readonly loadTests: Effect.Effect<
+    ReadonlyArray<TestCase>,
+    ClassificationStoreError
+  >
+  readonly saveTests: (
+    tests: ReadonlyArray<TestCase>,
+  ) => Effect.Effect<void, ClassificationStoreError>
+  readonly deleteTest: (
+    id: TestCaseId,
+  ) => Effect.Effect<void, ClassificationStoreError>
+  readonly saveRun: (run: Run) => Effect.Effect<void, ClassificationStoreError>
+  /** Every run, in no particular order. */
+  readonly loadRuns: Effect.Effect<ReadonlyArray<Run>, ClassificationStoreError>
+  readonly remainingOf: (
+    runId: RunId,
+  ) => Effect.Effect<number, ClassificationStoreError>
+  readonly stopRun: (
+    runId: RunId,
+  ) => Effect.Effect<void, ClassificationStoreError>
+  readonly labelCounts: (
+    classifierId: ClassifierId,
+    version: number,
+    since: number,
+  ) => Effect.Effect<ReadonlyArray<Bucket>, ClassificationStoreError>
+  readonly scoredKeys: (
+    classifierId: ClassifierId,
+    version: number,
+    since: number,
+  ) => Effect.Effect<ReadonlyArray<string>, ClassificationStoreError>
   readonly clear: Effect.Effect<void, ClassificationStoreError>
 }
 
@@ -277,9 +379,32 @@ const upsertClassifier = (
 const makeMemoryBackend: Effect.Effect<Backend> = Effect.gen(function* () {
   const classifiers = yield* Ref.make<ReadonlyArray<Classifier>>([])
   const queue = yield* Ref.make<Record<string, Job>>({})
+  const runIds = yield* Ref.make<Record<string, RunId>>({})
   const verdicts = yield* Ref.make<Record<string, StoredVerdict>>({})
+  const tests = yield* Ref.make<Record<TestCaseId, TestCase>>({})
+  const runs = yield* Ref.make<Record<RunId, Run>>({})
 
   const isPending = (job: Job): boolean => job.attempts < MAX_ATTEMPTS
+
+  const verdictsAt = (
+    classifierId: ClassifierId,
+    version: number,
+    since: number,
+  ): Effect.Effect<ReadonlyArray<Verdict>> =>
+    Ref.get(verdicts).pipe(
+      Effect.map(current =>
+        pipe(
+          Record.values(current),
+          Array.map(({ verdict }) => verdict),
+          Array.filter(
+            verdict =>
+              verdict.classifierId === classifierId &&
+              verdict.version === version &&
+              isInRange(verdict, since),
+          ),
+        ),
+      ),
+    )
 
   return {
     loadClassifiers: Ref.get(classifiers),
@@ -296,6 +421,16 @@ const makeMemoryBackend: Effect.Effect<Backend> = Effect.gen(function* () {
               current,
               ({ verdict }) => verdict.classifierId !== id,
             ),
+          ),
+        ),
+        Effect.andThen(
+          Ref.update(tests, current =>
+            Record.filter(current, test => test.classifierId !== id),
+          ),
+        ),
+        Effect.andThen(
+          Ref.update(runs, current =>
+            Record.filter(current, run => run.classifierId !== id),
           ),
         ),
       ),
@@ -325,13 +460,32 @@ const makeMemoryBackend: Effect.Effect<Backend> = Effect.gen(function* () {
           ),
         ),
       ),
-    enqueue: jobs =>
-      Ref.update(queue, current =>
-        Array.reduce(jobs, current, (jobs, job) =>
-          Record.has(jobs, jobKeyOf(job))
-            ? jobs
-            : Record.set(jobs, jobKeyOf(job), job),
-        ),
+    enqueue: (jobs, maybeRunId) =>
+      Ref.get(queue).pipe(
+        Effect.flatMap(current => {
+          const fresh = Array.filter(
+            jobs,
+            job => !Record.has(current, jobKeyOf(job)),
+          )
+
+          return Ref.update(queue, queued =>
+            Array.reduce(fresh, queued, (all, job) =>
+              Record.set(all, jobKeyOf(job), job),
+            ),
+          ).pipe(
+            Effect.andThen(
+              Option.match(maybeRunId, {
+                onNone: () => Effect.void,
+                onSome: runId =>
+                  Ref.update(runIds, ids =>
+                    Array.reduce(fresh, ids, (all, job) =>
+                      Record.set(all, jobKeyOf(job), runId),
+                    ),
+                  ),
+              }),
+            ),
+          )
+        }),
       ),
     dequeue: limit =>
       Ref.get(queue).pipe(
@@ -394,7 +548,63 @@ const makeMemoryBackend: Effect.Effect<Backend> = Effect.gen(function* () {
           ),
         ),
       ),
-    clear: Ref.set(queue, {}).pipe(Effect.andThen(Ref.set(verdicts, {}))),
+    loadTests: Ref.get(tests).pipe(Effect.map(Record.values)),
+    saveTests: next =>
+      Ref.update(tests, current =>
+        Array.reduce(next, current, (all, test) =>
+          Record.set(all, test.id, test),
+        ),
+      ),
+    deleteTest: id => Ref.update(tests, current => Record.remove(current, id)),
+    saveRun: run =>
+      Ref.update(runs, current => Record.set(current, run.id, run)),
+    loadRuns: Ref.get(runs).pipe(Effect.map(Record.values)),
+    remainingOf: runId =>
+      Effect.all([Ref.get(queue), Ref.get(runIds)]).pipe(
+        Effect.map(
+          ([current, ids]) =>
+            Array.filter(
+              Record.toEntries(current),
+              ([key, job]) =>
+                isPending(job) && Option.contains(Record.get(ids, key), runId),
+            ).length,
+        ),
+      ),
+    stopRun: runId =>
+      Ref.get(runIds).pipe(
+        Effect.flatMap(ids => {
+          const keys = pipe(
+            Record.toEntries(ids),
+            Array.filter(([, id]) => id === runId),
+            Array.map(([key]) => key),
+          )
+
+          return Ref.update(queue, current =>
+            Array.reduce(keys, current, (all, key) => Record.remove(all, key)),
+          ).pipe(
+            Effect.andThen(
+              Ref.update(runIds, current =>
+                Array.reduce(keys, current, (all, key) =>
+                  Record.remove(all, key),
+                ),
+              ),
+            ),
+          )
+        }),
+      ),
+    labelCounts: (classifierId, version, since) =>
+      verdictsAt(classifierId, version, since).pipe(Effect.map(bucketsOf)),
+    scoredKeys: (classifierId, version, since) =>
+      verdictsAt(classifierId, version, since).pipe(
+        Effect.map(
+          Array.map(verdict => `${verdict.chatJid}/${verdict.messageId}`),
+        ),
+      ),
+    clear: Ref.set(queue, {}).pipe(
+      Effect.andThen(Ref.set(runIds, {})),
+      Effect.andThen(Ref.set(verdicts, {})),
+      Effect.andThen(Ref.set(runs, {})),
+    ),
   }
 })
 
@@ -412,7 +622,20 @@ const batches = <A>(
 
 const classifierCodec = Schema.fromJsonString(Schema.toCodecJson(Classifier))
 const verdictCodec = Schema.fromJsonString(Schema.toCodecJson(Verdict))
+const testCodec = Schema.fromJsonString(Schema.toCodecJson(TestCase))
+const runCodec = Schema.fromJsonString(Schema.toCodecJson(Run))
 const keyCodec = Schema.fromJsonString(MessageKey)
+
+const LabelCountRows = Schema.Array(
+  Schema.Struct({
+    label: Schema.String,
+    count: Schema.Union([Schema.Number, Schema.String]),
+  }),
+)
+
+const KeyRows = Schema.Array(
+  Schema.Struct({ chat_jid: Schema.String, message_id: Schema.String }),
+)
 
 const DataRows = Schema.Array(Schema.Struct({ data: Schema.String }))
 
@@ -474,6 +697,15 @@ const makeSqlBackend: Effect.Effect<
     Effect.andThen(
       sql`ALTER TABLE app_verdicts ADD COLUMN IF NOT EXISTS key TEXT`,
     ),
+    Effect.andThen(
+      sql`ALTER TABLE app_classification_queue ADD COLUMN IF NOT EXISTS run_id TEXT`,
+    ),
+    Effect.andThen(
+      sql`CREATE TABLE IF NOT EXISTS app_classifier_tests (id TEXT PRIMARY KEY, classifier_id TEXT, data TEXT)`,
+    ),
+    Effect.andThen(
+      sql`CREATE TABLE IF NOT EXISTS app_classification_runs (id TEXT PRIMARY KEY, classifier_id TEXT, data TEXT)`,
+    ),
     Effect.mapError(failed('create tables')),
   )
 
@@ -524,6 +756,12 @@ const makeSqlBackend: Effect.Effect<
         sql`DELETE FROM app_classifiers WHERE id = ${id}`.pipe(
           Effect.andThen(
             sql`DELETE FROM app_verdicts WHERE classifier_id = ${id}`,
+          ),
+          Effect.andThen(
+            sql`DELETE FROM app_classifier_tests WHERE classifier_id = ${id}`,
+          ),
+          Effect.andThen(
+            sql`DELETE FROM app_classification_runs WHERE classifier_id = ${id}`,
           ),
         ),
       )
@@ -585,7 +823,7 @@ const makeSqlBackend: Effect.Effect<
       ),
     )
 
-  const encodeJob = (job: Job) =>
+  const encodeJob = (job: Job, maybeRunId: Option.Option<RunId>) =>
     Schema.encodeEffect(keyCodec)(job.key).pipe(
       Effect.map(key => ({
         chat_jid: job.chatJid,
@@ -594,15 +832,19 @@ const makeSqlBackend: Effect.Effect<
         timestamp: job.timestamp,
         attempts: job.attempts,
         maybe_error: null,
+        run_id: Option.getOrNull(maybeRunId),
       })),
       Effect.mapError(failed('encode job')),
     )
 
-  const enqueue = (jobs: ReadonlyArray<Job>) =>
-    Effect.forEach(jobs, encodeJob).pipe(
+  const enqueue = (
+    jobs: ReadonlyArray<Job>,
+    maybeRunId: Option.Option<RunId>,
+  ) =>
+    Effect.forEach(jobs, job => encodeJob(job, maybeRunId)).pipe(
       Effect.flatMap(rows =>
         Effect.forEach(
-          batches(rows, 6),
+          batches(rows, 7),
           batch =>
             sql`INSERT INTO app_classification_queue ${sql.insert(batch)} ON CONFLICT (chat_jid, message_id) DO NOTHING`,
           { discard: true },
@@ -708,10 +950,118 @@ const makeSqlBackend: Effect.Effect<
       ),
     ).pipe(Effect.map(Array.flatten))
 
+  const loadTests = sql`SELECT data FROM app_classifier_tests`.pipe(
+    Effect.mapError(failed('load tests')),
+    Effect.flatMap(rows => decodeRows(testCodec, 'tests', rows)),
+  )
+
+  const encodeTest = (test: TestCase) =>
+    Schema.encodeEffect(testCodec)(test).pipe(
+      Effect.map(data => ({
+        id: test.id,
+        classifier_id: test.classifierId,
+        data,
+      })),
+      Effect.mapError(failed('encode test')),
+    )
+
+  const saveTests = (tests: ReadonlyArray<TestCase>) =>
+    Effect.forEach(tests, encodeTest).pipe(
+      Effect.flatMap(rows =>
+        Effect.forEach(
+          batches(rows, 3),
+          batch =>
+            sql`INSERT INTO app_classifier_tests ${sql.insert(batch)} ON CONFLICT (id) DO UPDATE SET classifier_id = EXCLUDED.classifier_id, data = EXCLUDED.data`,
+          { discard: true },
+        ).pipe(Effect.mapError(failed('save tests'))),
+      ),
+    )
+
+  const deleteTest = (id: TestCaseId) =>
+    sql`DELETE FROM app_classifier_tests WHERE id = ${id}`.pipe(
+      Effect.asVoid,
+      Effect.mapError(failed('delete test')),
+    )
+
+  const saveRun = (run: Run) =>
+    Schema.encodeEffect(runCodec)(run).pipe(
+      Effect.mapError(failed('encode run')),
+      Effect.flatMap(data =>
+        sql`INSERT INTO app_classification_runs ${sql.insert([{ id: run.id, classifier_id: run.classifierId, data }])} ON CONFLICT (id) DO UPDATE SET classifier_id = EXCLUDED.classifier_id, data = EXCLUDED.data`.pipe(
+          Effect.asVoid,
+          Effect.mapError(failed('save run')),
+        ),
+      ),
+    )
+
+  const loadRuns = sql`SELECT data FROM app_classification_runs`.pipe(
+    Effect.mapError(failed('load runs')),
+    Effect.flatMap(rows => decodeRows(runCodec, 'runs', rows)),
+  )
+
+  const countOf = (rows: unknown, label: string) =>
+    Schema.decodeUnknownEffect(CountRows)(rows).pipe(
+      Effect.map(decoded =>
+        Option.match(Array.head(decoded), {
+          onNone: () => 0,
+          onSome: ({ count }) => Number(count),
+        }),
+      ),
+      Effect.mapError(failed(`decode ${label}`)),
+    )
+
+  const remainingOf = (runId: RunId) =>
+    sql`SELECT COUNT(*) AS count FROM app_classification_queue WHERE run_id = ${runId} AND attempts < ${MAX_ATTEMPTS}`.pipe(
+      Effect.mapError(failed('count remaining')),
+      Effect.flatMap(rows => countOf(rows, 'remaining')),
+    )
+
+  const stopRun = (runId: RunId) =>
+    sql`DELETE FROM app_classification_queue WHERE run_id = ${runId}`.pipe(
+      Effect.asVoid,
+      Effect.mapError(failed('stop run')),
+    )
+
+  const labelCounts = (
+    classifierId: ClassifierId,
+    version: number,
+    since: number,
+  ) =>
+    sql`SELECT label, COUNT(*) AS count FROM app_verdicts WHERE classifier_id = ${classifierId} AND version = ${version} AND timestamp >= ${since} GROUP BY label`.pipe(
+      Effect.mapError(failed('count labels')),
+      Effect.flatMap(rows =>
+        Schema.decodeUnknownEffect(LabelCountRows)(rows).pipe(
+          Effect.map(
+            Array.map((row): Bucket => ({
+              label: row.label,
+              count: Number(row.count),
+            })),
+          ),
+          Effect.mapError(failed('decode label counts')),
+        ),
+      ),
+    )
+
+  const scoredKeys = (
+    classifierId: ClassifierId,
+    version: number,
+    since: number,
+  ) =>
+    sql`SELECT chat_jid, message_id FROM app_verdicts WHERE classifier_id = ${classifierId} AND version = ${version} AND timestamp >= ${since}`.pipe(
+      Effect.mapError(failed('load scored keys')),
+      Effect.flatMap(rows =>
+        Schema.decodeUnknownEffect(KeyRows)(rows).pipe(
+          Effect.map(Array.map(row => `${row.chat_jid}/${row.message_id}`)),
+          Effect.mapError(failed('decode scored keys')),
+        ),
+      ),
+    )
+
   const clear = sql
     .withTransaction(
       sql`DELETE FROM app_classification_queue`.pipe(
         Effect.andThen(sql`DELETE FROM app_verdicts`),
+        Effect.andThen(sql`DELETE FROM app_classification_runs`),
       ),
     )
     .pipe(Effect.asVoid, Effect.mapError(failed('clear')))
@@ -730,6 +1080,15 @@ const makeSqlBackend: Effect.Effect<
     pending,
     latestVerdicts,
     verdictsOf,
+    loadTests,
+    saveTests,
+    deleteTest,
+    saveRun,
+    loadRuns,
+    remainingOf,
+    stopRun,
+    labelCounts,
+    scoredKeys,
     clear,
   }
 })
@@ -777,12 +1136,34 @@ const makeStore = Effect.fnUntraced(function* (backend: Backend) {
 
   const enqueue = Effect.fn('ClassificationStore.enqueue')(function* (
     jobs: ReadonlyArray<Job>,
+    options?: EnqueueOptions,
   ) {
     if (Array.isReadonlyArrayEmpty(jobs)) {
       return
     }
-    yield* backend.enqueue(jobs)
+    yield* backend.enqueue(jobs, Option.fromNullishOr(options?.runId))
     yield* PubSub.publish(work, undefined)
+  })
+
+  const testsOf = Effect.fn('ClassificationStore.testsOf')(function* (
+    classifierId: ClassifierId,
+  ) {
+    const all = yield* backend.loadTests
+
+    return Array.filter(all, test => test.classifierId === classifierId)
+  })
+
+  const latestRunOf = Effect.fn('ClassificationStore.latestRunOf')(function* (
+    classifierId: ClassifierId,
+  ) {
+    const all = yield* backend.loadRuns
+
+    return pipe(
+      all,
+      Array.filter(run => run.classifierId === classifierId),
+      Array.sort(byRunStart),
+      Array.head,
+    )
   })
 
   const staleCounts = Effect.fn('ClassificationStore.staleCounts')(
@@ -809,7 +1190,7 @@ const makeStore = Effect.fnUntraced(function* (backend: Backend) {
       id,
       maybeClassifier.value.version,
     )
-    yield* enqueue(Array.map(stale, jobOf))
+    yield* enqueue(Array.map(stale, jobOfStored))
 
     return stale.length
   })
@@ -849,7 +1230,8 @@ const makeStore = Effect.fnUntraced(function* (backend: Backend) {
     deleteClassifier: id => semaphore.withPermits(1)(deleteClassifier(id)),
     staleCounts: semaphore.withPermits(1)(staleCounts()),
     requeueStale: id => semaphore.withPermits(1)(requeueStale(id)),
-    enqueue: jobs => semaphore.withPermits(1)(enqueue(jobs)),
+    enqueue: (jobs, options) =>
+      semaphore.withPermits(1)(enqueue(jobs, options)),
     dequeue: limit => semaphore.withPermits(1)(backend.dequeue(limit)),
     settle: (job, verdicts) => semaphore.withPermits(1)(settle(job, verdicts)),
     fail: (job, reason) => semaphore.withPermits(1)(backend.fail(job, reason)),
@@ -858,6 +1240,23 @@ const makeStore = Effect.fnUntraced(function* (backend: Backend) {
       semaphore.withPermits(1)(backend.verdictsOf(messageIds)),
     verdicts: Stream.fromPubSub(settled),
     awaitWork,
+    tests: semaphore.withPermits(1)(backend.loadTests),
+    testsOf: classifierId => semaphore.withPermits(1)(testsOf(classifierId)),
+    saveTests: tests => semaphore.withPermits(1)(backend.saveTests(tests)),
+    deleteTest: id => semaphore.withPermits(1)(backend.deleteTest(id)),
+    saveRun: run => semaphore.withPermits(1)(backend.saveRun(run)),
+    latestRunOf: classifierId =>
+      semaphore.withPermits(1)(latestRunOf(classifierId)),
+    remainingOf: runId => semaphore.withPermits(1)(backend.remainingOf(runId)),
+    stopRun: runId => semaphore.withPermits(1)(backend.stopRun(runId)),
+    labelCounts: (classifierId, version, since) =>
+      semaphore.withPermits(1)(
+        backend.labelCounts(classifierId, version, since),
+      ),
+    scoredKeys: (classifierId, version, since) =>
+      semaphore.withPermits(1)(
+        backend.scoredKeys(classifierId, version, since),
+      ),
     clear: semaphore.withPermits(1)(clear()),
   } satisfies ClassificationStoreService
 })

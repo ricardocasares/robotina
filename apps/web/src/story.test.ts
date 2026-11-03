@@ -9,8 +9,10 @@ import { Protocol, TransformersError } from '@robotina/ai-transformers'
 import { Menu } from '@robotina/ui'
 
 import { EngineState } from './ai/engine'
+import { FIXTURE_CLASSIFIERS } from './classification/fixture'
 import { decode as decodeJid } from './domain/chatJid'
 import { ClassificationState } from './domain/classificationState'
+import { DEFAULT_MIN_PROBABILITY, Target } from './domain/classifierFilter'
 import { Ownership } from './domain/ownership'
 import { ConnectionSnapshot, Link, SessionState } from './domain/session'
 import * as Shell from './layout/shell'
@@ -1149,12 +1151,20 @@ describe('chat routes', () => {
   const jid = Option.getOrThrow(decodeJid('5491112345678@s.whatsapp.net'))
 
   test('the chat area keeps its Model across visits', () => {
-    const firstVisit = enterRoute(startingModel, AppRoute.Chat())
+    const firstVisit = enterRoute(
+      startingModel,
+      AppRoute.Chat({ classifier: Option.none(), target: Option.none() }),
+    )
     const awayVisit = enterRoute(firstVisit.model, AppRoute.Home())
-    const secondVisit = enterRoute(awayVisit.model, AppRoute.Chat())
+    const secondVisit = enterRoute(
+      awayVisit.model,
+      AppRoute.Chat({ classifier: Option.none(), target: Option.none() }),
+    )
 
     expect(secondVisit.model.chat).toBe(firstVisit.model.chat)
-    expect(secondVisit.model.route).toStrictEqual(AppRoute.Chat())
+    expect(secondVisit.model.route).toStrictEqual(
+      AppRoute.Chat({ classifier: Option.none(), target: Option.none() }),
+    )
   })
 
   const readyModel: Model = modifyFields(startingModel, {
@@ -1170,7 +1180,10 @@ describe('chat routes', () => {
     ).toStrictEqual(Option.some(jid))
     expect(commandNames(opened.commands)).toContain('MarkChatRead')
 
-    const closed = enterRoute(opened.model, AppRoute.Chat())
+    const closed = enterRoute(
+      opened.model,
+      AppRoute.Chat({ classifier: Option.none(), target: Option.none() }),
+    )
 
     expect(closed.model.chat.maybeThread).toStrictEqual(Option.none())
   })
@@ -1270,6 +1283,56 @@ describe('chat routes', () => {
         )
       }),
       Command.expectNone(),
+    )
+  })
+})
+
+describe('the chat list filter in the address', () => {
+  const area = Option.getOrThrow(Array.get(FIXTURE_CLASSIFIERS, 0))
+
+  const knowing: Model = modifyFields(startingModel, {
+    chat: chat => modifyFields(chat, { classifiers: () => [area] }),
+  })
+
+  test('/chat?classifier=<id>&target=<key> filters the list to that answer', () => {
+    const entered = enterRoute(
+      knowing,
+      AppRoute.Chat({
+        classifier: Option.some('area'),
+        target: Option.some('label:ventas'),
+      }),
+    )
+
+    expect(entered.model.chat.list.maybeClassifierFilter).toStrictEqual(
+      Option.some({
+        classifierId: 'area',
+        target: Target.Label({ label: 'ventas' }),
+        minProbability: DEFAULT_MIN_PROBABILITY,
+      }),
+    )
+  })
+
+  test('an unknown classifier or target leaves the list as it is', () => {
+    const unknownClassifier = enterRoute(
+      knowing,
+      AppRoute.Chat({
+        classifier: Option.some('ghost'),
+        target: Option.some('label:ventas'),
+      }),
+    )
+    const unknownTarget = enterRoute(
+      knowing,
+      AppRoute.Chat({
+        classifier: Option.some('area'),
+        target: Option.some('label:otro'),
+      }),
+    )
+
+    expect(unknownClassifier.model.chat.list.maybeClassifierFilter).toEqual(
+      Option.none(),
+    )
+    expect(unknownTarget.model.chat.list.maybeClassifierFilter).toEqual(
+      Option.none(),
     )
   })
 })

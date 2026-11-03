@@ -25,7 +25,7 @@ import { DEFAULT_KIND } from '../domain/modelCatalogue'
 import {
   type AppRoute,
   SettingsRoute,
-  chatRouter,
+  chatListHref,
   homeRouter,
   settingsModelsRouter,
 } from '../route'
@@ -251,7 +251,7 @@ const NAV_ITEM_CLASS_NAME =
 
 const destinationHref = (destination: Destination): string =>
   Match.value(destination).pipe(
-    Match.when('Chat', () => chatRouter()),
+    Match.when('Chat', () => chatListHref()),
     Match.when('Home', () => homeRouter()),
     Match.when('Settings', () => settingsModelsRouter({ kind: DEFAULT_KIND })),
     Match.exhaustive,

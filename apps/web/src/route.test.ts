@@ -3,15 +3,19 @@ import type { Url } from 'foldkit/url'
 import { describe, expect, test } from 'vitest'
 
 import { decode as decodeJid } from './domain/chatJid'
+import { Target } from './domain/classifierFilter'
 import { DEFAULT_KIND, MODEL_KINDS } from './domain/modelCatalogue'
 import {
   AppRoute,
-  chatRouter,
+  chatFilteredHref,
+  chatListHref,
   chatThreadRouter,
   defaultSettingsHref,
   homeRouter,
+  settingsClassifierHistoryRouter,
   settingsClassifierNewRouter,
   settingsClassifierRouter,
+  settingsClassifierTestsRouter,
   settingsClassifiersRouter,
   settingsModelsRouter,
   settingsRouter,
@@ -248,6 +252,8 @@ describe('AppRoute', () => {
         SettingsClassifiers: () => 'classifiers',
         SettingsClassifierNew: () => 'classifiers:new',
         SettingsClassifier: ({ id }) => `classifiers:${id}`,
+        SettingsClassifierTests: ({ id }) => `classifiers:${id}:tests`,
+        SettingsClassifierHistory: ({ id }) => `classifiers:${id}:history`,
         Chat: () => 'chat',
         ChatThread: ({ jid }) => `chat:${jid}`,
         NotFound: ({ path }) => `not found:${path}`,
@@ -295,11 +301,26 @@ describe('classifier routes', () => {
     ).toStrictEqual(AppRoute.SettingsClassifier({ id: 'area' }))
   })
 
-  test('a path below a classifier is NotFound', () => {
+  test('/settings/classifiers/<id>/tests and /history are the classifier`s other tabs', () => {
     expect(
       urlToAppRoute(makeUrl('/settings/classifiers/area/tests')),
+    ).toStrictEqual(AppRoute.SettingsClassifierTests({ id: 'area' }))
+    expect(
+      urlToAppRoute(makeUrl('/settings/classifiers/area/history')),
+    ).toStrictEqual(AppRoute.SettingsClassifierHistory({ id: 'area' }))
+    expect(settingsClassifierTestsRouter({ id: 'area' })).toBe(
+      '/settings/classifiers/area/tests',
+    )
+    expect(settingsClassifierHistoryRouter({ id: 'area' })).toBe(
+      '/settings/classifiers/area/history',
+    )
+  })
+
+  test('any other path below a classifier is NotFound', () => {
+    expect(
+      urlToAppRoute(makeUrl('/settings/classifiers/area/other')),
     ).toStrictEqual(
-      AppRoute.NotFound({ path: '/settings/classifiers/area/tests' }),
+      AppRoute.NotFound({ path: '/settings/classifiers/area/other' }),
     )
   })
 })
@@ -309,8 +330,27 @@ describe('chat routes', () => {
   const groupJid = Option.getOrThrow(decodeJid('120363001234567890@g.us'))
 
   test('/chat is the chat area with no chat open', () => {
-    expect(urlToAppRoute(makeUrl('/chat'))).toStrictEqual(AppRoute.Chat())
-    expect(chatRouter()).toBe('/chat')
+    expect(urlToAppRoute(makeUrl('/chat'))).toStrictEqual(
+      AppRoute.Chat({ classifier: Option.none(), target: Option.none() }),
+    )
+    expect(chatListHref()).toBe('/chat')
+  })
+
+  test('/chat?classifier=<id>&target=<key> is the list filtered to an answer', () => {
+    const href = chatFilteredHref('area', Target.Label({ label: 'ventas' }))
+
+    expect(href).toBe('/chat?classifier=area&target=label%3Aventas')
+    expect(
+      urlToAppRoute(makeUrl('/chat', '?classifier=area&target=label%3Aventas')),
+    ).toStrictEqual(
+      AppRoute.Chat({
+        classifier: Option.some('area'),
+        target: Option.some('label:ventas'),
+      }),
+    )
+    expect(urlToAppRoute(makeUrl('/chat', '?classifier=area'))).toStrictEqual(
+      AppRoute.Chat({ classifier: Option.some('area'), target: Option.none() }),
+    )
   })
 
   test('/chat/<jid> opens that chat, for a person and for a group', () => {

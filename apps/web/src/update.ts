@@ -493,6 +493,8 @@ const isSettingsRoute = (route: AppRoute): boolean =>
       'SettingsClassifiers',
       'SettingsClassifierNew',
       'SettingsClassifier',
+      'SettingsClassifierTests',
+      'SettingsClassifierHistory',
       () => true,
     ),
     Match.orElse(() => false),
@@ -504,6 +506,8 @@ const isClassifiersRoute = (route: AppRoute): boolean =>
       'SettingsClassifiers',
       'SettingsClassifierNew',
       'SettingsClassifier',
+      'SettingsClassifierTests',
+      'SettingsClassifierHistory',
       () => true,
     ),
     Match.orElse(() => false),
@@ -575,6 +579,8 @@ export const enterRoute = (model: Model, route: AppRoute): UpdateReturn => {
       'SettingsClassifiers',
       'SettingsClassifierNew',
       'SettingsClassifier',
+      'SettingsClassifierTests',
+      'SettingsClassifierHistory',
       classifiersRoute =>
         Update.combine(model, [
           setRoute(route),

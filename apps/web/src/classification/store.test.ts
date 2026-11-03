@@ -18,7 +18,10 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PgliteClient } from '@effect/sql-pglite'
 
 import { type ChatJid, decode } from '../domain/chatJid'
+import { Range, type Run, finish, start } from '../domain/classificationRun'
 import { type Classifier, Kind } from '../domain/classifier'
+import { Target } from '../domain/classifierFilter'
+import { Outcome, type TestCase, make } from '../domain/classifierTest'
 import { Answer, type Verdict } from '../domain/verdict'
 import { FIXTURE_CLASSIFIERS } from './fixture'
 import {
@@ -75,10 +78,30 @@ const classifierOf = (
 const yes = Answer.YesNo({ probability: 0.9 })
 
 const choice = Answer.Choice({
-  label: 'soporte',
-  probabilities: { soporte: 0.7, ventas: 0.3 },
+  label: 'ventas',
+  probabilities: { soporte: 0.3, ventas: 0.7 },
   confidence: 0.4,
 })
+
+const testOf = (id: string, classifierId: string): TestCase =>
+  make({
+    id,
+    classifierId,
+    text: `mensaje ${id}`,
+    context: '',
+    expected: Target.Label({ label: 'ventas' }),
+    source: 'Typed',
+    createdAt: 100,
+  })
+
+const runOf = (id: string, classifierId: string, startedAt: number): Run =>
+  start({
+    id,
+    classifierId,
+    range: Range.Days({ days: 7 }),
+    nowSeconds: startedAt,
+    total: 3,
+  })
 
 // ---------------------------------------------------------------------------
 // The behaviour both layers share
@@ -328,6 +351,162 @@ const behaviour = (
         }),
       ))
 
+    it('keeps test cases per classifier, replaces one by its id and forgets one', () =>
+      withStore(
+        Effect.gen(function* () {
+          const store = yield* ClassificationStore
+          const a = testOf('a', 'area')
+          const b = testOf('b', 'urgent')
+          yield* store.saveTests([a, b])
+          const judged = {
+            ...a,
+            maybeOutcome: Option.some(
+              Outcome.Passed({ version: 1, answer: choice }),
+            ),
+          }
+
+          yield* store.saveTests([judged])
+
+          expect(yield* store.testsOf('area')).toEqual([judged])
+          expect(yield* store.tests).toEqual(
+            expect.arrayContaining([judged, b]),
+          )
+
+          yield* store.deleteTest('a')
+          yield* store.deleteTest('ghost')
+
+          expect(yield* store.tests).toEqual([b])
+        }),
+      ))
+
+    it('deletes a classifier`s test cases and runs with it', () =>
+      withStore(
+        Effect.gen(function* () {
+          const store = yield* ClassificationStore
+          yield* store.saveClassifiers([
+            classifierOf('area', 1),
+            classifierOf('urgent', 1),
+          ])
+          yield* store.saveTests([testOf('a', 'area'), testOf('b', 'urgent')])
+          yield* store.saveRun(runOf('r1', 'area', 100))
+          yield* store.saveRun(runOf('r2', 'urgent', 100))
+
+          yield* store.deleteClassifier('area')
+
+          expect(yield* store.tests).toEqual([testOf('b', 'urgent')])
+          expect(yield* store.latestRunOf('area')).toEqual(Option.none())
+          expect(yield* store.latestRunOf('urgent')).toEqual(
+            Option.some(runOf('r2', 'urgent', 100)),
+          )
+        }),
+      ))
+
+    it('keeps the test cases when it clears, and forgets the runs', () =>
+      withStore(
+        Effect.gen(function* () {
+          const store = yield* ClassificationStore
+          yield* store.saveTests([testOf('a', 'area')])
+          yield* store.saveRun(runOf('r1', 'area', 100))
+
+          yield* store.clear
+
+          expect(yield* store.tests).toEqual([testOf('a', 'area')])
+          expect(yield* store.latestRunOf('area')).toEqual(Option.none())
+        }),
+      ))
+
+    it('hands back the latest run of a classifier', () =>
+      withStore(
+        Effect.gen(function* () {
+          const store = yield* ClassificationStore
+          yield* store.saveRun(runOf('r1', 'area', 100))
+          yield* store.saveRun(runOf('r2', 'area', 300))
+          yield* store.saveRun(runOf('r3', 'area', 200))
+          const finished = finish(runOf('r2', 'area', 300), 400)
+
+          yield* store.saveRun(finished)
+
+          expect(yield* store.latestRunOf('area')).toEqual(
+            Option.some(finished),
+          )
+          expect(yield* store.latestRunOf('urgent')).toEqual(Option.none())
+        }),
+      ))
+
+    it('counts a run`s jobs as they settle or fail for good, and stopping takes the rest off the queue', () =>
+      withStore(
+        Effect.gen(function* () {
+          const store = yield* ClassificationStore
+          const [a, b, c, live] = [
+            jobOf('a', 100),
+            jobOf('b', 200),
+            jobOf('c', 300),
+            jobOf('live', 400),
+          ]
+          yield* store.enqueue([live])
+          yield* store.enqueue([a, b, c, live], { runId: 'r1' })
+          expect(yield* store.remainingOf('r1')).toBe(3)
+
+          yield* store.settle(a, [verdictOf(a, 'area', choice)])
+          yield* Effect.forEach(Array.range(1, MAX_ATTEMPTS), () =>
+            store.fail(b, 'down'),
+          )
+          expect(yield* store.remainingOf('r1')).toBe(1)
+          expect(yield* store.pending).toBe(2)
+
+          yield* store.stopRun('r1')
+
+          expect(yield* store.remainingOf('r1')).toBe(0)
+          expect(yield* store.dequeue(10)).toEqual([live])
+        }),
+      ))
+
+    it('counts the answers of a classifier at a version since a time, and names the messages it scored', () =>
+      withStore(
+        Effect.gen(function* () {
+          const store = yield* ClassificationStore
+          const [a, b, c, d] = [
+            jobOf('a', 100),
+            jobOf('b', 200),
+            jobOf('c', 300),
+            jobOf('d', 400),
+          ]
+          const support = Answer.Choice({
+            label: 'soporte',
+            probabilities: { soporte: 0.8, ventas: 0.2 },
+            confidence: 0.6,
+          })
+          yield* store.settle(a, [verdictOf(a, 'area', choice, 2)])
+          yield* store.settle(b, [verdictOf(b, 'area', choice, 2)])
+          yield* store.settle(c, [verdictOf(c, 'area', support, 2)])
+          yield* store.settle(d, [
+            verdictOf(d, 'area', support, 1),
+            verdictOf(d, 'urgent', yes, 2),
+          ])
+
+          expect(yield* store.labelCounts('area', 2, 200)).toEqual(
+            expect.arrayContaining([
+              { label: 'soporte', count: 1 },
+              { label: 'ventas', count: 1 },
+            ]),
+          )
+          expect(yield* store.labelCounts('area', 2, 200)).toHaveLength(2)
+          expect(yield* store.labelCounts('area', 2, 0)).toEqual(
+            expect.arrayContaining([
+              { label: 'soporte', count: 1 },
+              { label: 'ventas', count: 2 },
+            ]),
+          )
+          expect(yield* store.scoredKeys('area', 2, 200)).toEqual(
+            expect.arrayContaining([
+              `${ANN}/${b.messageId}`,
+              `${ANN}/${c.messageId}`,
+            ]),
+          )
+          expect(yield* store.scoredKeys('area', 2, 200)).toHaveLength(2)
+        }),
+      ))
+
     it('queues the messages with a stale verdict for a classifier, as they were, and says how many', () =>
       withStore(
         Effect.gen(function* () {
@@ -545,6 +724,8 @@ describe('the SQL layer', () => {
           sql`DROP TABLE IF EXISTS app_classifiers`.pipe(
             Effect.andThen(sql`DROP TABLE IF EXISTS app_classification_queue`),
             Effect.andThen(sql`DROP TABLE IF EXISTS app_verdicts`),
+            Effect.andThen(sql`DROP TABLE IF EXISTS app_classifier_tests`),
+            Effect.andThen(sql`DROP TABLE IF EXISTS app_classification_runs`),
             Effect.andThen(
               Effect.provide(
                 effect,

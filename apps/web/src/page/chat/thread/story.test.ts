@@ -15,7 +15,7 @@ import { Command, given, message, model, story } from 'foldkit/story'
 import { modifyFields } from 'foldkit/struct'
 import { describe, expect, test } from 'vitest'
 
-import { Tooltip, VirtualList } from '@robotina/ui'
+import { Animation, Dialog, Tooltip, VirtualList } from '@robotina/ui'
 import {
   AuthStore,
   ConnectionState,
@@ -41,6 +41,7 @@ import {
   idOf,
 } from '../../../domain/chatMessage'
 import * as ClassifierFilter from '../../../domain/classifierFilter'
+import * as ClassifierTest from '../../../domain/classifierTest'
 import { MediaState } from '../../../domain/mediaState'
 import { Playback } from '../../../domain/playback'
 import { Link } from '../../../domain/session'
@@ -63,9 +64,11 @@ import {
   PauseNote,
   RequestHistory,
   ResumeNote,
+  SaveTest,
   SeekNote,
   SendState,
   SendText,
+  TestSave,
   WaitForHistoryAnswer,
   applyStatus,
   boot,
@@ -2485,6 +2488,423 @@ describe('next match', () => {
           expect(Object.keys(current.chipTips)).toEqual([KEY])
           expect(current.chipTips[KEY]?.isOpen).toBe(false)
         }),
+      )
+    })
+  })
+})
+
+describe('using a message as a test example', () => {
+  const [area, urgent] = FIXTURE_CLASSIFIERS
+  const classifier = Option.getOrThrow(Option.fromNullishOr(area))
+  const yesNo = Option.getOrThrow(Option.fromNullishOr(urgent))
+
+  const TEXT = 'Quiero un presupuesto'
+
+  const CONTEXT = 'You: Hola\nAna: ¿En qué te ayudo?'
+
+  const clickUseAsTest = message(
+    Message.ClickedUseAsTest({
+      messageId: 'them-m1',
+      text: TEXT,
+      context: CONTEXT,
+    }),
+  )
+
+  const showTestDialog = Dialog.ShowDialog({
+    id: 'chat-test-dialog',
+    focusSelector: '[data-foldkit-dialog-initial-focus]',
+  })
+
+  const settledOpening = Command.resolveAll(
+    [Dialog.ShowDialog, Dialog.Message.SucceededShowDialog()],
+    [
+      Animation.WaitForPaint,
+      Animation.Message.CompletedWaitForPaint({ generation: 1 }),
+    ],
+    [
+      Animation.WaitForAnimationSettled,
+      Animation.Message.EndedAnimation({ generation: 1 }),
+    ],
+  )
+
+  const settledClosing = Command.resolveAll(
+    [
+      Animation.WaitForPaint,
+      Animation.Message.CompletedWaitForPaint({ generation: 2 }),
+    ],
+    [
+      Animation.WaitForAnimationSettled,
+      Animation.Message.EndedAnimation({ generation: 2 }),
+    ],
+    [Dialog.CloseDialog, Dialog.Message.CompletedCloseDialog()],
+  )
+
+  const toDialog = (dialogMessage: Dialog.Message): Message =>
+    Message.GotTestDialogMessage({ message: dialogMessage })
+
+  const opened = (): Model =>
+    update(
+      init(CHAT),
+      Message.ClickedUseAsTest({
+        messageId: 'them-m1',
+        text: TEXT,
+        context: CONTEXT,
+      }),
+    ).model
+
+  const choosing = (): Model =>
+    update(
+      opened(),
+      Message.SelectedTestClassifier({
+        maybeClassifier: Option.some(classifier),
+      }),
+    ).model
+
+  const draftOf = (current: Model) => Option.getOrThrow(current.maybeTestDraft)
+
+  test('starts without a draft and with the dialog closed', () => {
+    const initial = init(CHAT)
+
+    expect(initial.maybeTestDraft).toEqual(Option.none())
+    expect(initial.testDialog.id).toBe('chat-test-dialog')
+    expect(initial.testDialog.isOpen).toBe(false)
+  })
+
+  test('ClickedUseAsTest opens the dialog on a draft of the message with nothing chosen', () => {
+    story(
+      update,
+      given(init(CHAT)),
+      clickUseAsTest,
+      model(current => {
+        expect(current.testDialog.isOpen).toBe(true)
+        expect(current.maybeTestDraft).toEqual(
+          Option.some({
+            messageId: 'them-m1',
+            text: TEXT,
+            context: CONTEXT,
+            maybeClassifier: Option.none(),
+            targetKey: '',
+            save: TestSave.Idle(),
+            isContextOpen: false,
+          }),
+        )
+      }),
+      Command.expectHas(showTestDialog),
+      settledOpening,
+    )
+  })
+
+  test('SelectedTestClassifier picks the classifier and its first answer', () => {
+    story(
+      update,
+      given(opened()),
+      message(
+        Message.SelectedTestClassifier({
+          maybeClassifier: Option.some(classifier),
+        }),
+      ),
+      model(current => {
+        expect(draftOf(current).maybeClassifier).toEqual(
+          Option.some(classifier),
+        )
+        expect(draftOf(current).targetKey).toBe('label:contabilidad')
+      }),
+      Command.expectNone(),
+    )
+  })
+
+  test('SelectedTestClassifier takes the first answer of a yes or no question', () => {
+    story(
+      update,
+      given(opened()),
+      message(
+        Message.SelectedTestClassifier({ maybeClassifier: Option.some(yesNo) }),
+      ),
+      model(current => {
+        expect(draftOf(current).targetKey).toBe('label:yes')
+      }),
+    )
+  })
+
+  test('SelectedTestClassifier with none clears the classifier and the answer', () => {
+    story(
+      update,
+      given(choosing()),
+      message(
+        Message.SelectedTestClassifier({ maybeClassifier: Option.none() }),
+      ),
+      model(current => {
+        expect(draftOf(current).maybeClassifier).toEqual(Option.none())
+        expect(draftOf(current).targetKey).toBe('')
+      }),
+    )
+  })
+
+  test('SelectedTestTarget picks another answer', () => {
+    story(
+      update,
+      given(choosing()),
+      message(Message.SelectedTestTarget({ key: 'label:ventas' })),
+      model(current => {
+        expect(draftOf(current).targetKey).toBe('label:ventas')
+        expect(draftOf(current).maybeClassifier).toEqual(
+          Option.some(classifier),
+        )
+      }),
+    )
+  })
+
+  test('ToggledTestContext opens and closes the earlier messages', () => {
+    story(
+      update,
+      given(opened()),
+      message(Message.ToggledTestContext({ isOpen: true })),
+      model(current => {
+        expect(draftOf(current).isContextOpen).toBe(true)
+      }),
+      message(Message.ToggledTestContext({ isOpen: false })),
+      model(current => {
+        expect(draftOf(current).isContextOpen).toBe(false)
+      }),
+    )
+  })
+
+  test('ClickedSaveTest without a classifier does nothing', () => {
+    story(
+      update,
+      given(opened()),
+      message(Message.ClickedSaveTest()),
+      model(current => {
+        expect(draftOf(current).save).toEqual(TestSave.Idle())
+      }),
+      Command.expectNone(),
+    )
+  })
+
+  test('ClickedSaveTest without a draft does nothing', () => {
+    story(
+      update,
+      given(init(CHAT)),
+      message(Message.ClickedSaveTest()),
+      Command.expectNone(),
+    )
+  })
+
+  test('ClickedSaveTest with a classifier starts saving and issues SaveTest', () => {
+    const chosen = choosing()
+
+    story(
+      update,
+      given(chosen),
+      message(Message.ClickedSaveTest()),
+      model(current => {
+        expect(draftOf(current).save).toEqual(TestSave.Saving())
+      }),
+      Command.expectHas(SaveTest({ classifier, draft: draftOf(chosen) })),
+      Command.resolve(
+        SaveTest,
+        Message.FailedSaveTest({ reason: 'disk full' }),
+      ),
+    )
+  })
+
+  test('ClickedSaveTest while saving does nothing more', () => {
+    story(
+      update,
+      given(
+        modifyFields(choosing(), {
+          maybeTestDraft: draft =>
+            Option.map(draft, current =>
+              modifyFields(current, { save: () => TestSave.Saving() }),
+            ),
+        }),
+      ),
+      message(Message.ClickedSaveTest()),
+      Command.expectNone(),
+    )
+  })
+
+  test('ClickedSaveTest without an answer chosen does nothing', () => {
+    story(
+      update,
+      given(
+        modifyFields(choosing(), {
+          maybeTestDraft: draft =>
+            Option.map(draft, current =>
+              modifyFields(current, { targetKey: () => '' }),
+            ),
+        }),
+      ),
+      message(Message.ClickedSaveTest()),
+      Command.expectNone(),
+    )
+  })
+
+  const savedTest = ClassifierTest.make({
+    id: 'test-1',
+    classifierId: classifier.id,
+    text: TEXT,
+    context: CONTEXT,
+    expected: ClassifierFilter.Target.Label({ label: 'contabilidad' }),
+    source: 'FromChat',
+    createdAt: BASE_SECONDS,
+  })
+
+  test('CompletedSaveTest marks the draft saved under its classifier', () => {
+    story(
+      update,
+      given(choosing()),
+      message(Message.ClickedSaveTest()),
+      Command.resolve(SaveTest, Message.CompletedSaveTest({ test: savedTest })),
+      model(current => {
+        expect(draftOf(current).save).toEqual(TestSave.Saved({ classifier }))
+      }),
+    )
+  })
+
+  test('FailedSaveTest says why and lets the person try again', () => {
+    story(
+      update,
+      given(choosing()),
+      message(Message.ClickedSaveTest()),
+      Command.resolve(
+        SaveTest,
+        Message.FailedSaveTest({ reason: 'disk full' }),
+      ),
+      model(current => {
+        expect(draftOf(current).save).toEqual(
+          TestSave.Failed({ reason: 'disk full' }),
+        )
+      }),
+      message(Message.ClickedSaveTest()),
+      model(current => {
+        expect(draftOf(current).save).toEqual(TestSave.Saving())
+      }),
+      Command.resolve(
+        SaveTest,
+        Message.FailedSaveTest({ reason: 'disk full' }),
+      ),
+    )
+  })
+
+  test('a result with no draft open changes nothing', () => {
+    story(
+      update,
+      given(init(CHAT)),
+      message(Message.CompletedSaveTest({ test: savedTest })),
+      message(Message.FailedSaveTest({ reason: 'disk full' })),
+      model(current => {
+        expect(current.maybeTestDraft).toEqual(Option.none())
+      }),
+      Command.expectNone(),
+    )
+  })
+
+  test('closing the dialog clears the draft', () => {
+    story(
+      update,
+      given(choosing()),
+      message(toDialog(Dialog.Message.RequestedClose())),
+      model(current => {
+        expect(current.testDialog.isOpen).toBe(false)
+        expect(current.maybeTestDraft).toEqual(Option.none())
+      }),
+      settledClosing,
+    )
+  })
+
+  describe('SaveTest', () => {
+    const makeDatabase = Effect.gen(function* () {
+      const context = yield* Layer.build(
+        Layer.mergeAll(
+          AuthStore.layerMemory,
+          MessageStore.layerMemory,
+          ChatStore.layerMemory,
+          ClassificationStore.layerMemory,
+        ),
+      )
+
+      return {
+        auth: Context.get(context, AuthStore),
+        messages: Context.get(context, MessageStore),
+        chats: Context.get(context, ChatStore),
+        classification: Context.get(context, ClassificationStore),
+        link: Link.Unlinked(),
+      }
+    })
+
+    const draft = (targetKey: string) =>
+      modifyFields(draftOf(choosing()), { targetKey: () => targetKey })
+
+    test('stores the message and its context as a case taken from the chat', async () => {
+      const { result, tests } = await Effect.runPromise(
+        Effect.gen(function* () {
+          const database = yield* makeDatabase
+          const outcome = yield* SaveTest({
+            classifier,
+            draft: draft('label:ventas'),
+          }).effect.pipe(
+            Effect.provideService(
+              Database._tag,
+              Ref.makeUnsafe(Option.some(database)),
+            ),
+          )
+
+          return {
+            result: outcome,
+            tests: yield* database.classification.tests,
+          }
+        }).pipe(Effect.scoped),
+      )
+
+      expect(tests).toHaveLength(1)
+      expect(result).toEqual(Message.CompletedSaveTest({ test: tests[0]! }))
+      expect(tests[0]).toMatchObject({
+        classifierId: 'area',
+        text: TEXT,
+        context: CONTEXT,
+        expected: ClassifierFilter.Target.Label({ label: 'ventas' }),
+        source: 'FromChat',
+        maybeOutcome: Option.none(),
+      })
+      expect(tests[0]?.id).toMatch(/\S+/)
+      expect(Number.isInteger(tests[0]?.createdAt)).toBe(true)
+    })
+
+    test('fails when the answer is not one the classifier offers', async () => {
+      const { result, tests } = await Effect.runPromise(
+        Effect.gen(function* () {
+          const database = yield* makeDatabase
+          const outcome = yield* SaveTest({
+            classifier,
+            draft: draft('label:nope'),
+          }).effect.pipe(
+            Effect.provideService(
+              Database._tag,
+              Ref.makeUnsafe(Option.some(database)),
+            ),
+          )
+
+          return {
+            result: outcome,
+            tests: yield* database.classification.tests,
+          }
+        }).pipe(Effect.scoped),
+      )
+
+      expect(result._tag).toBe('FailedSaveTest')
+      expect(tests).toEqual([])
+    })
+
+    test('says the chats are not open yet without a database', async () => {
+      const result = await Effect.runPromise(
+        SaveTest({ classifier, draft: draft('label:ventas') }).effect.pipe(
+          Effect.provideService(Database._tag, Ref.makeUnsafe(Option.none())),
+        ),
+      )
+
+      expect(result).toEqual(
+        Message.FailedSaveTest({ reason: 'The chats are not open yet' }),
       )
     })
   })

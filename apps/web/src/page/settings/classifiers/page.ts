@@ -7,7 +7,13 @@ import {
   Schema,
   SubscriptionRef,
 } from 'effect'
-import { Command, ManagedResource, Submodel, Update } from 'foldkit'
+import {
+  Command,
+  ManagedResource,
+  Submodel,
+  Subscription,
+  Update,
+} from 'foldkit'
 import type { Html, HtmlBuilder } from 'foldkit/html'
 import { defineMessageUnion } from 'foldkit/message'
 import { defineTaggedUnion } from 'foldkit/schema'
@@ -23,6 +29,7 @@ import {
   Skeleton,
   Spinner,
   Switch,
+  Tabs,
   Typography,
 } from '@robotina/ui'
 
@@ -38,34 +45,52 @@ import {
   kindLabel,
 } from '../../../domain/classifier'
 import {
+  TestCase,
+  describePassRate,
+  passRate,
+} from '../../../domain/classifierTest'
+import {
   type ClassifiersRoute,
+  chatFilteredHref,
+  settingsClassifierHistoryRouter,
   settingsClassifierNewRouter,
   settingsClassifierRouter,
+  settingsClassifierTestsRouter,
   settingsClassifiersRouter,
   settingsModelsRouter,
 } from '../../../route'
 import { Database, type DatabaseService } from '../../../whatsapp/database'
 import * as Editor from './editor'
+import * as History from './history'
+import * as Tests from './tests'
 
 /**
  * The Classifiers section of the settings area: the list of the person's
- * classifiers (name, kind, the enabled switch, a stale notice with Re-run
- * when verdicts lag the version), the worker's status line, and the editor
- * for the classifier the route names. The list is read from the store on
- * entry and after every change the page makes; the editor is a Submodel
+ * classifiers (name, kind, the enabled switch, the pass rate of its tests,
+ * a stale notice with Re-run when verdicts lag the version), the worker's
+ * status line, and for the classifier the route names its three tabs:
+ * Define (the editor), Tests and History. The list is read from the store
+ * on entry and after every change the page makes; the tabs are Submodels
  * built from the route's target once the list is loaded.
  *
- * The editor is synced from the target and the list after every entry and
- * every load: a reload never discards an editor that is already open for
- * the same target, so edits survive the list being read again.
+ * The editor and the tab models are synced from the target and the list
+ * after every entry and every load: a reload never discards an editor that
+ * is already open for the same target, so edits survive the list being
+ * read again, and a tab model only lives while its tab is shown.
  */
 
 // MODEL
 
-/** What the route asks the editor to open. */
+/** The three tabs of a stored classifier; a fresh one has only the Define form. */
+export const Tab = Schema.Literals(['Define', 'Tests', 'History'])
+export type Tab = typeof Tab.Type
+
+export const TABS: ReadonlyArray<Tab> = Tab.literals
+
+/** What the route asks the section to open. */
 export const Target = defineTaggedUnion({
   New: {},
-  Existing: { id: ClassifierId },
+  Existing: { id: ClassifierId, tab: Tab },
 })
 export type Target = typeof Target.Type
 
@@ -91,18 +116,29 @@ export type Notice = typeof Notice.Type
 
 export const Model = Schema.Struct({
   loaded: Loaded,
+  /** Every classifier's test cases, as last read with the list, for the pass rates. */
+  tests: Schema.Array(TestCase),
   maybeTarget: Schema.Option(Target),
   maybeEditor: Schema.Option(Editor.Model),
+  maybeTests: Schema.Option(Tests.Model),
+  maybeHistory: Schema.Option(History.Model),
+  tabs: Tabs.Model,
   /** Classifiers with an enable toggle or a re-run in flight. */
   busy: Schema.Array(ClassifierId),
   maybeNotice: Schema.Option(Notice),
 })
 export type Model = typeof Model.Type
 
+export const TABS_ID = 'classifier-tabs'
+
 export const init = (): Model => ({
   loaded: Loaded.Idle(),
+  tests: [],
   maybeTarget: Option.none(),
   maybeEditor: Option.none(),
+  maybeTests: Option.none(),
+  maybeHistory: Option.none(),
+  tabs: Tabs.init({ id: TABS_ID }),
   busy: [],
   maybeNotice: Option.none(),
 })
@@ -111,6 +147,9 @@ export const init = (): Model => ({
 
 export const Message = defineMessageUnion({
   GotEditorMessage: { message: Editor.Message },
+  GotTestsMessage: { message: Tests.Message },
+  GotHistoryMessage: { message: History.Message },
+  GotTabsMessage: { message: Tabs.Message },
   ToggledEnabled: { id: ClassifierId, isEnabled: Schema.Boolean },
   ClickedRerun: { id: ClassifierId },
   ClickedRetryLoad: {},
@@ -118,6 +157,7 @@ export const Message = defineMessageUnion({
   CompletedLoadClassifiers: {
     classifiers: Schema.Array(Classifier),
     staleCounts: Schema.Record(Schema.String, Schema.Int),
+    tests: Schema.Array(TestCase),
   },
   FailedLoadClassifiers: { reason: Schema.String },
   CompletedUpdateClassifier: { classifier: Classifier },
@@ -127,7 +167,7 @@ export const Message = defineMessageUnion({
 })
 export type Message = typeof Message.Type
 
-/** What the root must act on: the page wants another address shown (the list after a save or a delete). */
+/** What the root must act on: the page wants another address shown (the list after a save or a delete, a tab). */
 export const OutMessage = defineTaggedUnion({
   RequestedNavigate: { href: Schema.String },
 })
@@ -160,7 +200,7 @@ const recoverWith =
       Effect.catchDefect(defect => Effect.succeed(onFailure(String(defect)))),
     )
 
-/** Reads the classifiers and how many verdicts of each lag its version. */
+/** Reads the classifiers, how many verdicts of each lag its version, and every test case. */
 export const LoadClassifiers = Command.define('LoadClassifiers', {
   messages: [Message.CompletedLoadClassifiers, Message.FailedLoadClassifiers],
   execute: Database.get.pipe(
@@ -168,10 +208,11 @@ export const LoadClassifiers = Command.define('LoadClassifiers', {
       Effect.all({
         classifiers: SubscriptionRef.get(classification.classifiers),
         staleCounts: classification.staleCounts,
+        tests: classification.tests,
       }),
     ),
-    Effect.map(({ classifiers, staleCounts }) =>
-      Message.CompletedLoadClassifiers({ classifiers, staleCounts }),
+    Effect.map(({ classifiers, staleCounts, tests }) =>
+      Message.CompletedLoadClassifiers({ classifiers, staleCounts, tests }),
     ),
     recoverWith(reason => Message.FailedLoadClassifiers({ reason })),
   ),
@@ -224,7 +265,13 @@ const targetOf = (route: ClassifiersRoute): Option.Option<Target> =>
     Match.tag('SettingsClassifiers', () => Option.none()),
     Match.tag('SettingsClassifierNew', () => Option.some(Target.New())),
     Match.tag('SettingsClassifier', ({ id }) =>
-      Option.some(Target.Existing({ id })),
+      Option.some(Target.Existing({ id, tab: 'Define' })),
+    ),
+    Match.tag('SettingsClassifierTests', ({ id }) =>
+      Option.some(Target.Existing({ id, tab: 'Tests' })),
+    ),
+    Match.tag('SettingsClassifierHistory', ({ id }) =>
+      Option.some(Target.Existing({ id, tab: 'History' })),
     ),
     Match.exhaustive,
   )
@@ -241,6 +288,18 @@ const findClassifier = (
   model: Model,
   id: ClassifierId,
 ): Option.Option<Classifier> => findById(classifiersOf(model), id)
+
+/** The stored classifier the target names and the tab it wants, when the list holds it. */
+const maybeOpened = (
+  model: Model,
+): Option.Option<Readonly<{ id: ClassifierId; tab: Tab }>> =>
+  Option.flatMap(model.maybeTarget, target =>
+    Target.matchOrElse<Option.Option<Readonly<{ id: ClassifierId; tab: Tab }>>>(
+      target,
+      { Existing: ({ id, tab }) => Option.some({ id, tab }) },
+      () => Option.none(),
+    ),
+  )
 
 const modifyLoaded = (
   model: Model,
@@ -349,6 +408,109 @@ const syncEditor: UpdateStep = model => ({
   model: modifyFields(model, { maybeEditor: () => editorFor(model) }),
 })
 
+const toTestsMessage = (message: Tests.Message): Message =>
+  Message.GotTestsMessage({ message })
+
+const toHistoryMessage = (message: History.Message): Message =>
+  Message.GotHistoryMessage({ message })
+
+/**
+ * The Tests tab's Model for the target: the open one when it is already
+ * for that classifier (given the classifier again, since the list may have
+ * changed it), one built from the list when the target names the tab, and
+ * none when another tab or the list is shown.
+ */
+const syncTests: UpdateStep = model =>
+  Option.match(
+    Option.filter(maybeOpened(model), ({ tab }) => tab === 'Tests'),
+    {
+      onNone: () => ({
+        model: modifyFields(model, { maybeTests: () => Option.none() }),
+      }),
+      onSome: ({ id }) =>
+        Option.match(findClassifier(model, id), {
+          onNone: () => ({
+            model: modifyFields(model, { maybeTests: () => Option.none() }),
+          }),
+          onSome: classifier =>
+            Option.match(
+              Option.filter(
+                model.maybeTests,
+                tests => tests.classifier.id === id,
+              ),
+              {
+                onNone: () => {
+                  const testsInit = Tests.init(classifier)
+
+                  return {
+                    model: modifyFields(model, {
+                      maybeTests: () => Option.some(testsInit.model),
+                    }),
+                    commands: Command.mapMessages(
+                      testsInit.commands,
+                      toTestsMessage,
+                    ),
+                  }
+                },
+                onSome: tests => ({
+                  model: modifyFields(model, {
+                    maybeTests: () =>
+                      Option.some(Tests.receiveClassifier(tests, classifier)),
+                  }),
+                }),
+              },
+            ),
+        }),
+    },
+  )
+
+/** The History tab's Model for the target, as `syncTests` keeps the Tests tab's. */
+const syncHistory: UpdateStep = model =>
+  Option.match(
+    Option.filter(maybeOpened(model), ({ tab }) => tab === 'History'),
+    {
+      onNone: () => ({
+        model: modifyFields(model, { maybeHistory: () => Option.none() }),
+      }),
+      onSome: ({ id }) =>
+        Option.match(findClassifier(model, id), {
+          onNone: () => ({
+            model: modifyFields(model, { maybeHistory: () => Option.none() }),
+          }),
+          onSome: classifier =>
+            Option.match(
+              Option.filter(
+                model.maybeHistory,
+                history => history.classifier.id === id,
+              ),
+              {
+                onNone: () => {
+                  const historyInit = History.init(classifier)
+
+                  return {
+                    model: modifyFields(model, {
+                      maybeHistory: () => Option.some(historyInit.model),
+                    }),
+                    commands: Command.mapMessages(
+                      historyInit.commands,
+                      toHistoryMessage,
+                    ),
+                  }
+                },
+                onSome: history => ({
+                  model: modifyFields(model, {
+                    maybeHistory: () =>
+                      Option.some(
+                        History.receiveClassifier(history, classifier),
+                      ),
+                  }),
+                }),
+              },
+            ),
+        }),
+    },
+  )
+
 /** What the list shows while it is read again: what it holds stays, an unread or failed list reads as loading. */
 const reading = (loaded: Loaded): Loaded =>
   Loaded.matchOrElse<Loaded>(loaded, { Loaded: () => loaded }, () =>
@@ -365,6 +527,14 @@ const setTarget =
   model => ({ model: modifyFields(model, { maybeTarget: () => maybeTarget }) })
 
 const listAddress = settingsClassifiersRouter()
+
+const tabHref = (id: ClassifierId, tab: Tab): string =>
+  Match.value(tab).pipe(
+    Match.when('Define', () => settingsClassifierRouter({ id })),
+    Match.when('Tests', () => settingsClassifierTestsRouter({ id })),
+    Match.when('History', () => settingsClassifierHistoryRouter({ id })),
+    Match.exhaustive,
+  )
 
 const savedClassifier =
   (
@@ -407,6 +577,51 @@ const foldEditor = Update.foldChild({
   }),
 })
 
+const foldTests = Update.foldChild({
+  update: Tests.update,
+  read: (model: Model) => model.maybeTests,
+  write: (model: Model, nextTests: Tests.Model): Model =>
+    modifyFields(model, { maybeTests: () => Option.some(nextTests) }),
+  toParentMessage: toTestsMessage,
+})
+
+const foldHistory = Update.foldChild({
+  update: History.update,
+  read: (model: Model) => model.maybeHistory,
+  write: (model: Model, nextHistory: History.Model): Model =>
+    modifyFields(model, { maybeHistory: () => Option.some(nextHistory) }),
+  toParentMessage: toHistoryMessage,
+})
+
+const ClassifierTabs = Tabs.create<Tab>()
+
+/** A chosen tab is a navigation: the route then says which tab is shown. */
+const foldTabs = Update.foldChild({
+  update: ClassifierTabs.update,
+  read: (model: Model) => Option.some(model.tabs),
+  write: (model: Model, nextTabs: Tabs.Model): Model =>
+    modifyFields(model, { tabs: () => nextTabs }),
+  toParentMessage: (message: Tabs.Message): Message =>
+    Message.GotTabsMessage({ message }),
+  foldOutMessage: Tabs.OutMessage.match<
+    Update.StepWithOutMessage<Model, Message, OutMessage, Requirements>,
+    Tabs.OutMessage<Tab>
+  >({
+    Selected:
+      ({ value }) =>
+      stepModel =>
+        Option.match(maybeOpened(stepModel), {
+          onNone: () => ({ model: stepModel }),
+          onSome: ({ id }) => ({
+            model: stepModel,
+            outMessage: OutMessage.RequestedNavigate({
+              href: tabHref(id, value),
+            }),
+          }),
+        }),
+  }),
+})
+
 const toggleEnabled = (
   model: Model,
   classifier: Classifier,
@@ -439,6 +654,14 @@ export const update = (model: Model, message: Message) =>
     GotEditorMessage: ({ message: editorMessage }) =>
       foldEditor(model, editorMessage),
 
+    GotTestsMessage: ({ message: testsMessage }) =>
+      foldTests(model, testsMessage),
+
+    GotHistoryMessage: ({ message: historyMessage }) =>
+      foldHistory(model, historyMessage),
+
+    GotTabsMessage: ({ message: tabsMessage }) => foldTabs(model, tabsMessage),
+
     ToggledEnabled: ({ id, isEnabled }) =>
       Option.match(findClassifier(model, id), {
         onNone: () => ({ model }),
@@ -459,11 +682,13 @@ export const update = (model: Model, message: Message) =>
       model: modifyFields(model, { maybeNotice: () => Option.none() }),
     }),
 
-    CompletedLoadClassifiers: ({ classifiers, staleCounts }) =>
-      syncEditor(
+    CompletedLoadClassifiers: ({ classifiers, staleCounts, tests }) =>
+      Update.combine(
         modifyFields(model, {
           loaded: () => Loaded.Loaded({ classifiers, staleCounts }),
+          tests: () => tests,
         }),
+        [syncEditor, syncTests, syncHistory],
       ),
 
     FailedLoadClassifiers: ({ reason }) => ({
@@ -511,9 +736,9 @@ export const update = (model: Model, message: Message) =>
   })
 
 /**
- * The route named one of the section's addresses: the editor opens on the
- * classifier it names (once the list is loaded) or closes, and the list is
- * read again. The root calls it on every entry.
+ * The route named one of the section's addresses: the editor and the tab
+ * models open on the classifier it names (once the list is loaded) or
+ * close, and the list is read again. The root calls it on every entry.
  */
 export const enterRoute = (
   model: Model,
@@ -522,6 +747,8 @@ export const enterRoute = (
   Update.combine(model, [
     setTarget(targetOf(route)),
     syncEditor,
+    syncTests,
+    syncHistory,
     loadClassifiers,
   ])
 
@@ -529,6 +756,17 @@ export const enterRoute = (
 export const refresh = (
   model: Model,
 ): Update.Return<Model, Message, Requirements> => loadClassifiers(model)
+
+// SUBSCRIPTION
+
+/** The History tab's run progress, while that tab is shown. */
+export const subscriptions = Subscription.lift(History.subscriptions)<
+  Model,
+  Message
+>({
+  read: model => model.maybeHistory,
+  toParentMessage: toHistoryMessage,
+})
 
 // VIEW
 
@@ -551,6 +789,8 @@ const ROW_LINK_CLASS_NAME =
   'group/row-link flex min-w-0 flex-col gap-1 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/30'
 
 const ROW_TITLE_CLASS_NAME = 'group-hover/row-link:underline'
+
+const PASS_RATE_CLASS_NAME = 'text-xs font-normal text-muted-foreground'
 
 const ACTIONS_CLASS_NAME = 'max-sm:basis-full max-sm:justify-end'
 
@@ -750,7 +990,27 @@ const enabledSwitch = (
     h,
   )
 
+/** The pass rate of the classifier's tests, as a link to its Tests tab; nothing without a case. */
+const passRateLine = (
+  model: Model,
+  classifier: Classifier,
+  h: HtmlBuilder<Message>,
+): Html =>
+  Option.match(describePassRate(passRate(model.tests, classifier)), {
+    onNone: () => h.empty,
+    onSome: text =>
+      h.a(
+        [
+          h.Href(settingsClassifierTestsRouter({ id: classifier.id })),
+          h.Class(`${PASS_RATE_CLASS_NAME} underline-offset-4 hover:underline`),
+          h.AriaLabel(`${classifier.name} tests: ${text}`),
+        ],
+        [Icon.flaskConical('size-3 shrink-0'), text],
+      ),
+  })
+
 const row = (
+  model: Model,
   classifier: Classifier,
   staleCounts: Record<string, number>,
   isRunning: boolean,
@@ -791,6 +1051,14 @@ const row = (
                   Item.description({ children: [classifier.question] }, h),
                 ],
               ),
+              h.div(
+                [
+                  h.Class(
+                    'flex items-center gap-1 [&_a]:inline-flex [&_a]:items-center [&_a]:gap-1',
+                  ),
+                ],
+                [passRateLine(model, classifier, h)],
+              ),
             ],
           },
           h,
@@ -820,7 +1088,7 @@ const rows = (
   Item.group(
     {
       children: Array.map(Array.sort(classifiers, byName), classifier =>
-        row(classifier, staleCounts, isBusy(model, classifier.id), h),
+        row(model, classifier, staleCounts, isBusy(model, classifier.id), h),
       ),
     },
     h,
@@ -939,11 +1207,15 @@ const headingOf = (model: Model, route: ClassifiersRoute): string =>
     Match.withReturnType<string>(),
     Match.tag('SettingsClassifiers', () => 'Classifiers'),
     Match.tag('SettingsClassifierNew', () => 'New classifier'),
-    Match.tag('SettingsClassifier', ({ id }) =>
-      Option.match(findClassifier(model, id), {
-        onNone: () => 'Classifier',
-        onSome: ({ name }) => name,
-      }),
+    Match.tag(
+      'SettingsClassifier',
+      'SettingsClassifierTests',
+      'SettingsClassifierHistory',
+      ({ id }) =>
+        Option.match(findClassifier(model, id), {
+          onNone: () => 'Classifier',
+          onSome: ({ name }) => name,
+        }),
     ),
     Match.exhaustive,
   )
@@ -977,6 +1249,45 @@ const editorSlot = (
     toParentMessage: message => Message.GotEditorMessage({ message }),
   })
 
+const testsSlot = (
+  tests: Tests.Model,
+  inputs: ViewInputs,
+  h: HtmlBuilder<Message>,
+): Html =>
+  h.submodel({
+    slotId: 'classifier-tests',
+    model: tests,
+    view: Tests.view,
+    viewInputs: { engine: inputs.engine },
+    toParentMessage: toTestsMessage,
+  })
+
+const historySlot = (
+  history: History.Model,
+  inputs: ViewInputs,
+  h: HtmlBuilder<Message>,
+): Html =>
+  h.submodel({
+    slotId: 'classifier-history',
+    model: history,
+    view: History.view,
+    viewInputs: {
+      engine: inputs.engine,
+      classification: inputs.classification,
+      toChatHref: target => chatFilteredHref(history.classifier.id, target),
+    },
+    toParentMessage: toHistoryMessage,
+  })
+
+/** What the list's state says while a tab's model is not there: loading, the classifier is gone, or the read failed. */
+const missingContent = (model: Model, h: HtmlBuilder<Message>): Html =>
+  Loaded.match<Html>(model.loaded, {
+    Idle: () => loadingList(h),
+    Loading: () => loadingList(h),
+    Loaded: () => notFound(h),
+    Failed: ({ reason }) => loadFailure(reason, h),
+  })
+
 const editorContent = (
   model: Model,
   inputs: ViewInputs,
@@ -984,13 +1295,63 @@ const editorContent = (
 ): Html =>
   Option.match(model.maybeEditor, {
     onSome: editor => editorSlot(editor, inputs, h),
-    onNone: () =>
-      Loaded.match<Html>(model.loaded, {
-        Idle: () => loadingList(h),
-        Loading: () => loadingList(h),
-        Loaded: () => notFound(h),
-        Failed: ({ reason }) => loadFailure(reason, h),
+    onNone: () => missingContent(model, h),
+  })
+
+const tabContent = (
+  model: Model,
+  inputs: ViewInputs,
+  tab: Tab,
+  h: HtmlBuilder<Message>,
+): Html =>
+  Match.value(tab).pipe(
+    Match.withReturnType<Html>(),
+    Match.when('Define', () => editorContent(model, inputs, h)),
+    Match.when('Tests', () =>
+      Option.match(model.maybeTests, {
+        onSome: tests => testsSlot(tests, inputs, h),
+        onNone: () => missingContent(model, h),
       }),
+    ),
+    Match.when('History', () =>
+      Option.match(model.maybeHistory, {
+        onSome: history => historySlot(history, inputs, h),
+        onNone: () => missingContent(model, h),
+      }),
+    ),
+    Match.exhaustive,
+  )
+
+const tabLabel = (tab: Tab): ReadonlyArray<Html | string> =>
+  Match.value(tab).pipe(
+    Match.withReturnType<ReadonlyArray<Html | string>>(),
+    Match.when('Define', () => [Icon.settings(''), 'Define']),
+    Match.when('Tests', () => [Icon.flaskConical(''), 'Tests']),
+    Match.when('History', () => [Icon.clock(''), 'History']),
+    Match.exhaustive,
+  )
+
+/** The three tabs of a stored classifier: each a link, the route says which is current. */
+const tabStrip = (
+  model: Model,
+  inputs: ViewInputs,
+  tab: Tab,
+  h: HtmlBuilder<Message>,
+): Html =>
+  h.submodel({
+    slotId: model.tabs.id,
+    model: model.tabs,
+    view: ClassifierTabs.view,
+    viewInputs: {
+      tabs: TABS,
+      selectedValue: tab,
+      ariaLabel: 'Classifier tabs',
+      variant: 'line',
+      tabToContent: tabLabel,
+      panelToContent: () => [tabContent(model, inputs, tab, h)],
+      panelClassName: 'pt-2',
+    },
+    toParentMessage: message => Message.GotTabsMessage({ message }),
   })
 
 const editorPage = (
@@ -1003,7 +1364,10 @@ const editorPage = (
     [
       backLink(h),
       h.h2([h.Class(Typography.large)], [headingOf(model, inputs.route)]),
-      editorContent(model, inputs, h),
+      Option.match(maybeOpened(model), {
+        onNone: () => editorContent(model, inputs, h),
+        onSome: ({ tab }) => tabStrip(model, inputs, tab, h),
+      }),
     ],
   )
 
@@ -1012,8 +1376,12 @@ export const view = Submodel.defineView<Model, Message, ViewInputs>(
     Match.value(inputs.route).pipe(
       Match.withReturnType<Html>(),
       Match.tag('SettingsClassifiers', () => listPage(model, inputs, h)),
-      Match.tag('SettingsClassifierNew', 'SettingsClassifier', () =>
-        editorPage(model, inputs, h),
+      Match.tag(
+        'SettingsClassifierNew',
+        'SettingsClassifier',
+        'SettingsClassifierTests',
+        'SettingsClassifierHistory',
+        () => editorPage(model, inputs, h),
       ),
       Match.exhaustive,
     ),

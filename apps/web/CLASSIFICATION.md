@@ -585,8 +585,30 @@ Each one is usable on its own and lands as its own branch.
    "2 of 5" count beside it. Verified in the browser with a directory,
    classifiers and verdicts staged through the devtools (the pane has no
    linked account): the filter, the badges, the stepping and the ring.
-4. **Tests and history**: the Tests tab with typed and from-chat cases,
-   `Run all`, the History tab with the run and the distribution.
+4. **Tests and history**: done. The editor of a stored classifier gains a
+   tab strip: Define, Tests (`/tests`) and History (`/history`), each tab
+   an address. The Tests tab keeps cases (the text, optional earlier lines,
+   the expected answer, where it came from) in `app_classifier_tests`,
+   adds typed ones, and `Run all` scores every case with one load of kev
+   through the worker's `decide`; an outcome remembers the version it ran
+   under, so an edited question reads as not run until the next run, and
+   the list shows the pass rate (`14 of 16 pass`). A thread's incoming
+   message gets `Use as test example` (a hover button on the bubble, a
+   dialog for the classifier and the answer), with the last twelve lines
+   of the thread as its context. The History tab counts the eligible
+   messages of a range (7 days, 30 days, everything) that the classifier
+   has not scored at its current version, queues them under a run id (a
+   `run_id` column on the queue, so progress is the run's rows left and
+   Stop deletes them), polls the progress every second, and once the run
+   is over reads the distribution of the answers over the range, each row
+   a link to `/chat?classifier=<id>&target=<key>`, which opens the chat
+   list with that filter at the default 60%. Where it departs from the
+   text above: a run queues messages for every enabled classifier (the
+   worker scores them all), but skips the ones the tab's classifier has
+   already scored; the time estimate is a constant half a second a
+   message, since the worker does not measure its passes yet; the model
+   picker is still not there (milestone 5 brings the settings store it
+   needs); the Generate with AI way of adding cases waits for milestone 5.
 5. **Synthetic examples**: the Generate with AI dialog, the business
    description setting.
 

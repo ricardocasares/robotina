@@ -22,7 +22,8 @@ import { MessageKey } from '@robotina/whatsapp'
 
 import { ChatJid } from '../../domain/chatJid'
 import { ChatMessage, DeliveryStatus } from '../../domain/chatMessage'
-import { Classifier, ClassifierId } from '../../domain/classifier'
+import { Classifier, ClassifierId, findById } from '../../domain/classifier'
+import { findTarget } from '../../domain/classifierFilter'
 import {
   Directory,
   aliasesOf,
@@ -34,7 +35,7 @@ import {
 } from '../../domain/directory'
 import { Link, SessionState } from '../../domain/session'
 import { Verdict } from '../../domain/verdict'
-import { type ChatRoute, chatRouter } from '../../route'
+import { type ChatRoute, chatListHref } from '../../route'
 import {
   Database,
   type DatabaseService,
@@ -381,10 +382,36 @@ export const enterRoute = (
 ): UpdateReturn =>
   Match.value(route).pipe(
     Match.tagsExhaustive({
-      Chat: (): UpdateReturn => closeThread(model),
+      Chat: ({ classifier, target }): UpdateReturn =>
+        closeThread(applyFilterFromRoute(model, classifier, target)),
       ChatThread: ({ jid }): UpdateReturn =>
         openThread(model, jid, isDatabaseReady),
     }),
+  )
+
+/** The list filtered as the address asks, when it names a classifier the area knows and one of its targets; otherwise the list as it is. */
+const applyFilterFromRoute = (
+  model: Model,
+  maybeClassifierId: Option.Option<ClassifierId>,
+  maybeTargetKey: Option.Option<string>,
+): Model =>
+  Option.match(
+    Option.flatMap(maybeClassifierId, id =>
+      Option.flatMap(findById(model.classifiers, id), classifier =>
+        Option.map(
+          Option.flatMap(maybeTargetKey, key => findTarget(classifier, key)),
+          target => ({ classifier, target }),
+        ),
+      ),
+    ),
+    {
+      onNone: () => model,
+      onSome: ({ classifier, target }) =>
+        modifyFields(model, {
+          list: list =>
+            ListPage.applyClassifierFilter(list, classifier, target),
+        }),
+    },
   )
 
 /** The root calls it when the database becomes ready: a thread opened before then reads its first page and is marked read in the store. */
@@ -962,7 +989,7 @@ const unknownChat = (h: HtmlBuilder<Message>): Html =>
                 children: [
                   h.a(
                     [
-                      h.Href(chatRouter()),
+                      h.Href(chatListHref()),
                       h.Class(
                         Button.className({ variant: 'outline', size: 'sm' }),
                       ),

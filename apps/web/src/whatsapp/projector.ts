@@ -16,7 +16,10 @@ import type {
   WhatsAppEvent,
 } from '@robotina/whatsapp'
 
-import type { ClassificationStoreService, Job } from '../classification/store'
+import {
+  type ClassificationStoreService,
+  jobOfMessage,
+} from '../classification/store'
 import { type ChatJid, decode, isLid, userOf } from '../domain/chatJid'
 import * as ChatMessage from '../domain/chatMessage'
 import { isEligible } from '../domain/classificationInput'
@@ -101,14 +104,6 @@ const handle = (chats: ChatStoreService, event: WhatsAppEvent) =>
     ),
   )
 
-const toJob = (message: ChatMessage.ChatMessage): Job => ({
-  chatJid: message.chatJid,
-  messageId: ChatMessage.idOf(message.key),
-  key: message.key,
-  timestamp: message.timestamp,
-  attempts: 0,
-})
-
 /** The live messages a decision model should read go on the classification queue; a store failure is logged and the next event is processed. */
 const enqueue = (
   classification: ClassificationStoreService,
@@ -124,7 +119,7 @@ const enqueue = (
             Array.map(ChatMessage.fromStored),
             Array.getSomes,
             Array.filter(isEligible),
-            Array.map(toJob),
+            Array.map(jobOfMessage),
           ),
         )
         .pipe(

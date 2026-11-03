@@ -50,6 +50,8 @@ const sectionOf = (route: SettingsRoute): Section =>
       'SettingsClassifiers',
       'SettingsClassifierNew',
       'SettingsClassifier',
+      'SettingsClassifierTests',
+      'SettingsClassifierHistory',
       () => 'Classifiers',
     ),
     Match.tag('SettingsWhatsApp', () => 'WhatsApp'),
@@ -204,13 +206,28 @@ export const refreshClassifiers = (
 
 // SUBSCRIPTION
 
-export const subscriptions = Subscription.lift(Models.subscriptions)<
+/** The Models page's download progress. */
+const modelsSubscriptions = Subscription.lift(Models.subscriptions)<
   Model,
   Message
 >({
   read: model => Option.some(model.models),
   toParentMessage: message => Message.GotModelsMessage({ message }),
 })
+
+/** The Classifiers section's run progress, while a History tab is shown. */
+const classifiersSubscriptions = Subscription.lift(Classifiers.subscriptions)<
+  Model,
+  Message
+>({
+  read: model => Option.some(model.classifiers),
+  toParentMessage: message => Message.GotClassifiersMessage({ message }),
+})
+
+export const subscriptions = Subscription.aggregate(
+  modelsSubscriptions,
+  classifiersSubscriptions,
+)
 
 // VIEW
 
@@ -284,6 +301,8 @@ const sectionPage = (
       'SettingsClassifiers',
       'SettingsClassifierNew',
       'SettingsClassifier',
+      'SettingsClassifierTests',
+      'SettingsClassifierHistory',
       route => classifiersPage(model, inputs, route, h),
     ),
     Match.tag('SettingsWhatsApp', () =>

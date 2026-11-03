@@ -1,5 +1,6 @@
 import {
   Array,
+  Clock,
   Data,
   Duration,
   Effect,
@@ -23,10 +24,14 @@ import { defineTaggedUnion } from 'foldkit/schema'
 import { modifyFields } from 'foldkit/struct'
 
 import {
+  Alert,
   Avatar,
   Badge,
   Button,
+  Dialog,
+  Disclosure,
   Icon,
+  Select,
   Spinner,
   Textarea,
   Tooltip,
@@ -47,6 +52,7 @@ import type {
 } from '@robotina/whatsapp'
 
 import type { ClassificationStoreError } from '../../../classification/store'
+import { CONTEXT_MESSAGES } from '../../../classification/worker'
 import type { Chat } from '../../../domain/chat'
 import { ChatJid } from '../../../domain/chatJid'
 import {
@@ -58,8 +64,10 @@ import {
   idOf,
   showsMedia,
 } from '../../../domain/chatMessage'
-import { Classifier, findById } from '../../../domain/classifier'
+import { YOU, isEligible, textOf } from '../../../domain/classificationInput'
+import { Classifier, byName, findById } from '../../../domain/classifier'
 import * as ClassifierFilter from '../../../domain/classifierFilter'
+import * as ClassifierTest from '../../../domain/classifierTest'
 import * as Directory from '../../../domain/directory'
 import {
   MediaState,
@@ -81,7 +89,7 @@ import {
   labelOf,
   strengthOf,
 } from '../../../domain/verdict'
-import { chatRouter } from '../../../route'
+import { chatListHref, settingsClassifierTestsRouter } from '../../../route'
 import { Database, type DatabaseService } from '../../../whatsapp/database'
 import {
   type BrokenMedia,
@@ -131,6 +139,18 @@ const listId = (chatJid: ChatJid): string => `chat-thread-${chatJid}`
 const isSending = (send: SendState): boolean =>
   SendState.matchOrElse<boolean>(send, { Sending: () => true }, () => false)
 
+const TEST_DIALOG_ID = 'chat-test-dialog'
+
+const TEST_CONTEXT_ID = 'chat-test-context'
+
+const TEST_CLASSIFIER_SELECT_ID = 'chat-test-classifier'
+
+const TEST_TARGET_SELECT_ID = 'chat-test-target'
+
+const NO_TEST_CLASSIFIER = ''
+
+const MILLIS_PER_SECOND = 1000
+
 const ThreadListView = VirtualList.view<Thread.ThreadRow>()
 
 const chipKeyOf = (messageId: string, classifierId: string): string =>
@@ -140,6 +160,29 @@ const chipTipOf = (model: Model, key: string): Tooltip.Model =>
   Option.getOrElse(Record.get(model.chipTips, key), () =>
     Tooltip.init({ id: `chip-tip-${key}` }),
   )
+
+export const TestSave = defineTaggedUnion({
+  Idle: {},
+  Saving: {},
+  Saved: { classifier: Classifier },
+  Failed: { reason: Schema.String },
+})
+export type TestSave = typeof TestSave.Type
+
+const isSavingTest = (save: TestSave): boolean =>
+  TestSave.matchOrElse<boolean>(save, { Saving: () => true }, () => false)
+
+/** A message on its way to becoming a test case: the classifier and the answer being picked, and where the save stands. */
+export const TestDraft = Schema.Struct({
+  messageId: Schema.String,
+  text: Schema.String,
+  context: Schema.String, // the earlier lines of the thread as `from: text`
+  maybeClassifier: Schema.Option(Classifier),
+  targetKey: Schema.String,
+  save: TestSave,
+  isContextOpen: Schema.Boolean,
+})
+export type TestDraft = typeof TestDraft.Type
 
 // MODEL
 
@@ -153,6 +196,8 @@ export const Model = Schema.Struct({
   verdicts: Schema.Record(Schema.String, Schema.Array(Verdict)), // by `idOf(key)`
   maybeMatchId: Schema.Option(Schema.String), // the message `Next match` last went to
   chipTips: Schema.Record(Schema.String, Tooltip.Model), // by `chipKeyOf`
+  testDialog: Dialog.Model,
+  maybeTestDraft: Schema.Option(TestDraft),
 })
 export type Model = typeof Model.Type
 
@@ -175,6 +220,8 @@ export const init = (
   verdicts: {},
   maybeMatchId: Option.none(),
   chipTips: {},
+  testDialog: Dialog.init({ id: TEST_DIALOG_ID, isAnimated: true }),
+  maybeTestDraft: Option.none(),
 })
 
 // MESSAGE
@@ -237,6 +284,18 @@ export const Message = defineMessageUnion({
     classifier: Classifier,
   },
   GotChipTipMessage: { chipId: Schema.String, message: Tooltip.Message },
+  ClickedUseAsTest: {
+    messageId: Schema.String,
+    text: Schema.String,
+    context: Schema.String,
+  },
+  GotTestDialogMessage: { message: Dialog.Message },
+  ToggledTestContext: { isOpen: Schema.Boolean },
+  SelectedTestClassifier: { maybeClassifier: Schema.Option(Classifier) },
+  SelectedTestTarget: { key: Schema.String },
+  ClickedSaveTest: {},
+  CompletedSaveTest: { test: ClassifierTest.TestCase },
+  FailedSaveTest: { reason: Schema.String },
 })
 export type Message = typeof Message.Type
 
@@ -663,6 +722,47 @@ export const SeekNote = Command.define('SeekNote', {
     ).pipe(Effect.as(Message.CompletedSeekNote())),
 })
 
+const nowSeconds: Effect.Effect<number> = Clock.currentTimeMillis.pipe(
+  Effect.map(millis => Math.floor(millis / MILLIS_PER_SECOND)),
+)
+
+const newId: Effect.Effect<string> = Effect.sync(() => crypto.randomUUID())
+
+const ANSWER_NOT_OFFERED =
+  "That answer is no longer one of the classifier's options. Pick another and save again."
+
+/** Stores the message and its context as a test case of the classifier, expecting the answer the draft picked. */
+export const SaveTest = Command.define('SaveTest', {
+  args: { classifier: Classifier, draft: TestDraft },
+  messages: [Message.CompletedSaveTest, Message.FailedSaveTest],
+  execute: ({ classifier, draft }) =>
+    Effect.gen(function* () {
+      const maybeExpected = ClassifierFilter.findTarget(
+        classifier,
+        draft.targetKey,
+      )
+      if (Option.isNone(maybeExpected)) {
+        return Message.FailedSaveTest({ reason: ANSWER_NOT_OFFERED })
+      }
+
+      const id = yield* newId
+      const createdAt = yield* nowSeconds
+      const test = ClassifierTest.make({
+        id,
+        classifierId: classifier.id,
+        text: draft.text,
+        context: draft.context,
+        expected: maybeExpected.value,
+        source: 'FromChat',
+        createdAt,
+      })
+      const { classification } = yield* Database.get
+      yield* classification.saveTests([test])
+
+      return Message.CompletedSaveTest({ test })
+    }).pipe(recoverWith(reason => Message.FailedSaveTest({ reason }))),
+})
+
 type NoteMessage =
   | typeof Message.StartedNotePlayback.Type
   | typeof Message.PausedNotePlayback.Type
@@ -868,6 +968,102 @@ const foldChipTip = Update.foldChildAt({
   toParentMessage: (chipId, message) =>
     Message.GotChipTipMessage({ chipId, message }),
   foldOutMessage: () => ignoreChipTipOutMessage,
+})
+
+const testDialogFold = {
+  read: (model: Model) => Option.some(model.testDialog),
+  write: (model: Model, nextTestDialog: Dialog.Model): Model =>
+    modifyFields(model, { testDialog: () => nextTestDialog }),
+  toParentMessage: (message: Dialog.Message): Message =>
+    Message.GotTestDialogMessage({ message }),
+  foldOutMessage: Dialog.OutMessage.match<UpdateStep>({
+    Opened: () => stepModel => ({ model: stepModel }),
+    Closed: () => stepModel => ({
+      model: modifyFields(stepModel, { maybeTestDraft: () => Option.none() }),
+    }),
+  }),
+}
+
+const foldTestDialog = Update.foldChild({
+  update: Dialog.update,
+  ...testDialogFold,
+})
+
+const openTestDialog = Update.foldChildStep({
+  update: Dialog.open,
+  ...testDialogFold,
+})
+
+const editTestDraft =
+  (edit: (draft: TestDraft) => TestDraft) =>
+  (model: Model): Model =>
+    modifyFields(model, {
+      maybeTestDraft: maybeDraft => Option.map(maybeDraft, edit),
+    })
+
+const firstTargetKeyOf = (classifier: Classifier): string =>
+  pipe(
+    ClassifierFilter.targetsOf(classifier),
+    Array.head,
+    Option.match({
+      onNone: () => '',
+      onSome: ClassifierFilter.targetKey,
+    }),
+  )
+
+const startTestDraft = (
+  messageId: string,
+  text: string,
+  context: string,
+): TestDraft => ({
+  messageId,
+  text,
+  context,
+  maybeClassifier: Option.none(),
+  targetKey: '',
+  save: TestSave.Idle(),
+  isContextOpen: false,
+})
+
+const selectTestClassifier =
+  (
+    maybeClassifier: Option.Option<Classifier>,
+  ): ((draft: TestDraft) => TestDraft) =>
+  draft =>
+    modifyFields(draft, {
+      maybeClassifier: () => maybeClassifier,
+      targetKey: () =>
+        Option.match(maybeClassifier, {
+          onNone: () => '',
+          onSome: firstTargetKeyOf,
+        }),
+    })
+
+const saveTest = (model: Model): UpdateReturn =>
+  Option.match(model.maybeTestDraft, {
+    onNone: () => ({ model }),
+    onSome: draft =>
+      Option.match(draft.maybeClassifier, {
+        onNone: () => ({ model }),
+        onSome: classifier =>
+          String.isNonEmpty(draft.targetKey) && !isSavingTest(draft.save)
+            ? {
+                model: editTestDraft(current =>
+                  modifyFields(current, { save: () => TestSave.Saving() }),
+                )(model),
+                commands: [SaveTest({ classifier, draft })],
+              }
+            : { model },
+      }),
+  })
+
+const settleTestSave = (
+  model: Model,
+  settle: (draft: TestDraft) => TestSave,
+): UpdateReturn => ({
+  model: editTestDraft(draft =>
+    modifyFields(draft, { save: () => settle(draft) }),
+  )(model),
 })
 
 const verdictsOf = (model: Model, messageId: string): ReadonlyArray<Verdict> =>
@@ -1478,6 +1674,46 @@ export const update = (model: Model, message: Message) =>
 
     GotChipTipMessage: ({ chipId, message: chipTipMessage }) =>
       foldChipTip(model, chipId, chipTipMessage),
+
+    ClickedUseAsTest: ({ messageId, text, context }) =>
+      openTestDialog(
+        modifyFields(model, {
+          maybeTestDraft: () =>
+            Option.some(startTestDraft(messageId, text, context)),
+        }),
+      ),
+
+    GotTestDialogMessage: ({ message: dialogMessage }) =>
+      foldTestDialog(model, dialogMessage),
+
+    ToggledTestContext: ({ isOpen }) => ({
+      model: editTestDraft(draft =>
+        modifyFields(draft, { isContextOpen: () => isOpen }),
+      )(model),
+    }),
+
+    SelectedTestClassifier: ({ maybeClassifier }) => ({
+      model: editTestDraft(selectTestClassifier(maybeClassifier))(model),
+    }),
+
+    SelectedTestTarget: ({ key }) => ({
+      model: editTestDraft(draft =>
+        modifyFields(draft, { targetKey: () => key }),
+      )(model),
+    }),
+
+    ClickedSaveTest: () => saveTest(model),
+
+    CompletedSaveTest: () =>
+      settleTestSave(model, draft =>
+        Option.match(draft.maybeClassifier, {
+          onNone: () => draft.save,
+          onSome: classifier => TestSave.Saved({ classifier }),
+        }),
+      ),
+
+    FailedSaveTest: ({ reason }) =>
+      settleTestSave(model, () => TestSave.Failed({ reason })),
   })
 
 /** A fresh thread for `chatJid` (and the aliases its messages are stored under, and whether the phone holds anything older) with its first page on the way. */
@@ -1796,7 +2032,7 @@ const header = (
     [
       h.a(
         [
-          h.Href(chatRouter()),
+          h.Href(chatListHref()),
           h.AriaLabel('Back to chats'),
           h.Class(
             Button.className({
@@ -1909,6 +2145,58 @@ const emptyBody = (thread: Thread.Thread, h: HtmlBuilder<Message>): Html =>
     Failed: () => h.div([h.Class('min-h-0 flex-1')]),
   })
 
+const contextLineOf = (
+  directory: Directory.Directory,
+  message: ChatMessage,
+): Option.Option<string> =>
+  Option.map(textOf(message.content), text => {
+    const from = message.isFromMe
+      ? YOU
+      : Directory.senderName(
+          directory,
+          Option.getOrElse(message.maybeSender, () => message.chatJid),
+          message.maybePushName,
+        )
+
+    return `${from}: ${text}`
+  })
+
+/** The lines a test case keeps of the thread before `message`: the last `CONTEXT_MESSAGES` with text, oldest first, one per line as `from: text`. */
+const contextBefore = (
+  model: Model,
+  directory: Directory.Directory,
+  message: ChatMessage,
+): string =>
+  pipe(
+    Array.findFirstIndex(
+      model.thread.messages,
+      candidate => idOf(candidate.key) === idOf(message.key),
+    ),
+    Option.match({
+      onNone: () => [],
+      onSome: index => Array.take(model.thread.messages, index),
+    }),
+    Array.map(earlier => contextLineOf(directory, earlier)),
+    Array.getSomes,
+    Array.takeRight(CONTEXT_MESSAGES),
+    Array.join('\n'),
+  )
+
+const useAsTestMessageOf = (
+  model: Model,
+  inputs: ViewInputs,
+  message: ChatMessage,
+): Option.Option<Message> =>
+  isEligible(message) && Array.isReadonlyArrayNonEmpty(inputs.classifiers)
+    ? Option.map(textOf(message.content), text =>
+        Message.ClickedUseAsTest({
+          messageId: idOf(message.key),
+          text,
+          context: contextBefore(model, inputs.directory, message),
+        }),
+      )
+    : Option.none()
+
 const messageList = (
   model: Model,
   inputs: ViewInputs,
@@ -1920,6 +2208,7 @@ const messageList = (
     isGroup: inputs.chat.kind === 'Group',
     media: model.media,
     playback: model.playback,
+    toUseAsTestMessage: message => useAsTestMessageOf(model, inputs, message),
     toDownloadMediaMessage: messageId =>
       Message.ClickedDownloadMedia({ messageId }),
     toRetryMediaMessage: messageId => Message.ClickedRetryMedia({ messageId }),
@@ -2085,6 +2374,266 @@ const composer = (
   )
 }
 
+// THE TEST DIALOG
+
+const TEST_QUOTE_CLASS_NAME =
+  'border-l-2 border-border pl-3 text-xs/relaxed break-words whitespace-pre-wrap text-muted-foreground'
+
+const TEST_CONTEXT_CLASS_NAME =
+  'max-h-48 overflow-auto rounded-md bg-muted p-2 font-mono text-[0.6875rem] leading-relaxed whitespace-pre-wrap'
+
+const LINK_CLASS_NAME = 'underline underline-offset-3 hover:text-foreground'
+
+const testContextDisclosure = (
+  draft: TestDraft,
+  h: HtmlBuilder<Message>,
+): Html =>
+  String.isEmpty(draft.context)
+    ? h.empty
+    : Disclosure.accordion(
+        {
+          children: [
+            Disclosure.view(
+              {
+                id: TEST_CONTEXT_ID,
+                isOpen: draft.isContextOpen,
+                onToggle: isOpen => Message.ToggledTestContext({ isOpen }),
+                label: ['Earlier messages'],
+                children: [
+                  h.pre([h.Class(TEST_CONTEXT_CLASS_NAME)], [draft.context]),
+                ],
+              },
+              h,
+            ),
+          ],
+        },
+        h,
+      )
+
+const testClassifierSelect = (
+  draft: TestDraft,
+  classifiers: ReadonlyArray<Classifier>,
+  h: HtmlBuilder<Message>,
+): Html =>
+  Select.view(
+    {
+      id: TEST_CLASSIFIER_SELECT_ID,
+      label: ['Classifier'],
+      value: Option.match(draft.maybeClassifier, {
+        onNone: () => NO_TEST_CLASSIFIER,
+        onSome: classifier => classifier.id,
+      }),
+      onChange: value =>
+        Message.SelectedTestClassifier({
+          maybeClassifier: findById(classifiers, value),
+        }),
+      children: [
+        Select.option(
+          { value: NO_TEST_CLASSIFIER, children: ['Choose a classifier'] },
+          h,
+        ),
+        ...pipe(
+          classifiers,
+          Array.sort(byName),
+          Array.map(classifier =>
+            Select.option(
+              { value: classifier.id, children: [classifier.name] },
+              h,
+            ),
+          ),
+        ),
+      ],
+    },
+    h,
+  )
+
+const testTargetSelect = (
+  draft: TestDraft,
+  classifier: Classifier,
+  h: HtmlBuilder<Message>,
+): Html =>
+  Select.view(
+    {
+      id: TEST_TARGET_SELECT_ID,
+      label: ['Expected answer'],
+      value: draft.targetKey,
+      onChange: key => Message.SelectedTestTarget({ key }),
+      children: Array.map(ClassifierFilter.targetsOf(classifier), target =>
+        Select.option(
+          {
+            value: ClassifierFilter.targetKey(target),
+            children: [ClassifierFilter.targetLabel(target)],
+          },
+          h,
+        ),
+      ),
+    },
+    h,
+  )
+
+const testSaveFailure = (save: TestSave, h: HtmlBuilder<Message>): Html =>
+  TestSave.matchOrElse<Html>(
+    save,
+    {
+      Failed: ({ reason }) =>
+        Alert.view(
+          {
+            variant: 'destructive',
+            icon: Icon.triangleAlert(''),
+            title: ['The example could not be saved'],
+            description: [reason],
+          },
+          h,
+        ),
+    },
+    () => h.empty,
+  )
+
+const testSaveButton = (draft: TestDraft, h: HtmlBuilder<Message>): Html => {
+  const isBusy = isSavingTest(draft.save)
+  const isDisabled = isBusy || Option.isNone(draft.maybeClassifier)
+
+  return Button.view(
+    {
+      isDisabled,
+      ...(isDisabled ? {} : { onClick: Message.ClickedSaveTest() }),
+      children: isBusy
+        ? [Spinner.view({ size: 'sm', label: 'Saving' }, h), 'Saving…']
+        : ['Save'],
+    },
+    h,
+  )
+}
+
+const testFormBody = (
+  draft: TestDraft,
+  classifiers: ReadonlyArray<Classifier>,
+  h: HtmlBuilder<Message>,
+): ReadonlyArray<Html> => [
+  h.blockquote([h.Class(TEST_QUOTE_CLASS_NAME)], [draft.text]),
+  testContextDisclosure(draft, h),
+  testClassifierSelect(draft, classifiers, h),
+  Option.match(draft.maybeClassifier, {
+    onNone: () => h.empty,
+    onSome: classifier => testTargetSelect(draft, classifier, h),
+  }),
+  testSaveFailure(draft.save, h),
+]
+
+const testSavedBody = (
+  classifier: Classifier,
+  h: HtmlBuilder<Message>,
+): ReadonlyArray<Html> => [
+  h.p(
+    [],
+    [
+      'Added to ',
+      h.em([], [classifier.name]),
+      "'s tests. ",
+      h.a(
+        [
+          h.Href(settingsClassifierTestsRouter({ id: classifier.id })),
+          h.Class(LINK_CLASS_NAME),
+        ],
+        ['Open tests'],
+      ),
+    ],
+  ),
+]
+
+const testDialogBody = (
+  draft: TestDraft,
+  classifiers: ReadonlyArray<Classifier>,
+  h: HtmlBuilder<Message>,
+): ReadonlyArray<Html> =>
+  TestSave.matchOrElse<ReadonlyArray<Html>>(
+    draft.save,
+    { Saved: ({ classifier }) => testSavedBody(classifier, h) },
+    () => testFormBody(draft, classifiers, h),
+  )
+
+const testDialogDescription = (draft: TestDraft): string =>
+  TestSave.matchOrElse<string>(
+    draft.save,
+    { Saved: () => 'The message is now an example.' },
+    () =>
+      'Save this message, with the lines before it, as an example the classifier should answer a certain way.',
+  )
+
+const testDialogActions = (
+  draft: TestDraft,
+  content: Dialog.Content,
+  h: HtmlBuilder<Message>,
+): ReadonlyArray<Html> =>
+  TestSave.matchOrElse<ReadonlyArray<Html>>(
+    draft.save,
+    {
+      Saved: () => [
+        Dialog.closeButton(
+          {
+            attributes: [...content.closeButton, ...content.initialFocus],
+            children: ['Close'],
+          },
+          h,
+        ),
+      ],
+    },
+    () => [
+      Dialog.closeButton(
+        { attributes: [...content.closeButton], children: ['Cancel'] },
+        h,
+      ),
+      testSaveButton(draft, h),
+    ],
+  )
+
+const testDialog = (
+  model: Model,
+  { classifiers }: ViewInputs,
+  h: HtmlBuilder<Message>,
+): Html =>
+  Option.match(model.maybeTestDraft, {
+    onNone: () => h.empty,
+    onSome: draft =>
+      h.submodel({
+        slotId: model.testDialog.id,
+        model: model.testDialog,
+        view: Dialog.view,
+        viewInputs: {
+          hasDescription: true,
+          toContent: content => [
+            Dialog.header(
+              {
+                children: [
+                  Dialog.title(
+                    {
+                      attributes: content.title,
+                      children: ['Use as test example'],
+                    },
+                    h,
+                  ),
+                  Dialog.description(
+                    {
+                      attributes: content.description,
+                      children: [testDialogDescription(draft)],
+                    },
+                    h,
+                  ),
+                ],
+              },
+              h,
+            ),
+            ...testDialogBody(draft, classifiers, h),
+            Dialog.footer(
+              { children: testDialogActions(draft, content, h) },
+              h,
+            ),
+          ],
+        },
+        toParentMessage: message => Message.GotTestDialogMessage({ message }),
+      }),
+  })
+
 export const view = Submodel.defineView<Model, Message, ViewInputs>(
   (model, inputs, h) => {
     const rows = Thread.rows(model.thread, seconds =>
@@ -2102,6 +2651,7 @@ export const view = Submodel.defineView<Model, Message, ViewInputs>(
           : emptyBody(model.thread, h),
         composer(model, inputs, h),
         audioPlayer(model, h),
+        testDialog(model, inputs, h),
       ],
     )
   },

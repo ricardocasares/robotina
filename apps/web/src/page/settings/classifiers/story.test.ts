@@ -11,6 +11,7 @@ import {
 import { modifyFields } from 'foldkit/struct'
 import { describe, expect, test } from 'vitest'
 
+import { Tabs } from '@robotina/ui'
 import { AuthStore, MessageStore } from '@robotina/whatsapp'
 
 import {
@@ -39,6 +40,7 @@ import {
   refresh,
   update,
 } from './page'
+import * as Tests from './tests'
 
 const option = (label: string) => ({
   label,
@@ -138,7 +140,7 @@ describe('entering the section', () => {
       ),
       model(current => {
         expect(current.maybeTarget).toEqual(
-          Option.some(Target.Existing({ id: 'area' })),
+          Option.some(Target.Existing({ id: 'area', tab: 'Define' })),
         )
         expect(current.maybeEditor).toEqual(Option.none())
         expect(current.loaded).toEqual(Loaded.Loading())
@@ -147,6 +149,7 @@ describe('entering the section', () => {
         Message.CompletedLoadClassifiers({
           classifiers: [area, urgent],
           staleCounts: {},
+          tests: [],
         }),
       ),
       model(current => {
@@ -179,6 +182,7 @@ describe('entering the section', () => {
         Message.CompletedLoadClassifiers({
           classifiers: [area],
           staleCounts: {},
+          tests: [],
         }),
       ),
       model(current => {
@@ -267,6 +271,7 @@ describe('reading the list', () => {
         Message.CompletedLoadClassifiers({
           classifiers: [area, urgent],
           staleCounts: { area: 312 },
+          tests: [],
         }),
       ),
       model(current => {
@@ -311,6 +316,7 @@ describe('reading the list', () => {
         Message.CompletedLoadClassifiers({
           classifiers: [area],
           staleCounts: {},
+          tests: [],
         }),
       ),
       model(current => {
@@ -335,6 +341,7 @@ describe('reading the list', () => {
             modifyFields(area, { name: () => 'Área (otra pestaña)' }),
           ],
           staleCounts: { area: 4 },
+          tests: [],
         }),
       ),
       model(current => {
@@ -355,6 +362,7 @@ describe('reading the list', () => {
         Message.CompletedLoadClassifiers({
           classifiers: [area],
           staleCounts: {},
+          tests: [],
         }),
       ),
       model(current => {
@@ -372,6 +380,7 @@ describe('reading the list', () => {
         Message.CompletedLoadClassifiers({
           classifiers: [area],
           staleCounts: {},
+          tests: [],
         }),
       ),
       model(current => {
@@ -681,6 +690,7 @@ describe('the editor', () => {
         Message.CompletedLoadClassifiers({
           classifiers: [saved, urgent],
           staleCounts: { area: 312 },
+          tests: [],
         }),
       ),
     )
@@ -714,6 +724,7 @@ describe('the editor', () => {
         Message.CompletedLoadClassifiers({
           classifiers: [area, fresh],
           staleCounts: {},
+          tests: [],
         }),
       ),
     )
@@ -790,6 +801,7 @@ describe('the Commands', () => {
         Message.CompletedLoadClassifiers({
           classifiers: [area, urgent],
           staleCounts: {},
+          tests: [],
         }),
       )
     })
@@ -804,7 +816,11 @@ describe('the Commands', () => {
       )
 
       expect(result).toEqual(
-        Message.CompletedLoadClassifiers({ classifiers: [], staleCounts: {} }),
+        Message.CompletedLoadClassifiers({
+          classifiers: [],
+          staleCounts: {},
+          tests: [],
+        }),
       )
     })
 
@@ -869,6 +885,7 @@ describe('the Commands', () => {
         Message.CompletedLoadClassifiers({
           classifiers: [toggled],
           staleCounts: {},
+          tests: [],
         }),
       )
     })
@@ -950,5 +967,123 @@ describe('the Commands', () => {
         }),
       )
     })
+  })
+})
+
+describe('the tabs', () => {
+  const testsRoute = { _tag: 'SettingsClassifierTests', id: 'area' } as const
+
+  const historyRoute = {
+    _tag: 'SettingsClassifierHistory',
+    id: 'area',
+  } as const
+
+  const defineRoute = { _tag: 'SettingsClassifier', id: 'area' } as const
+
+  test('the tests route builds the Tests tab for the classifier and reads its cases', () => {
+    const entered = enterRoute(withLoaded([area]), testsRoute)
+
+    expect(entered.model.maybeTarget).toEqual(
+      Option.some(Target.Existing({ id: 'area', tab: 'Tests' })),
+    )
+    expect(
+      Option.map(entered.model.maybeTests, tests => tests.classifier.id),
+    ).toEqual(Option.some('area'))
+    expect(entered.model.maybeHistory).toEqual(Option.none())
+    expect(entered.commands?.map(({ name }) => name)).toEqual([
+      'LoadTests',
+      'LoadClassifiers',
+    ])
+  })
+
+  test('the history route builds the History tab and drops the Tests one', () => {
+    const onTests = enterRoute(withLoaded([area]), testsRoute).model
+    const entered = enterRoute(onTests, historyRoute)
+
+    expect(entered.model.maybeTests).toEqual(Option.none())
+    expect(
+      Option.map(entered.model.maybeHistory, history => history.classifier.id),
+    ).toEqual(Option.some('area'))
+    expect(entered.commands?.map(({ name }) => name)).toEqual([
+      'LoadRun',
+      'CountEligible',
+      'LoadClassifiers',
+    ])
+  })
+
+  test('the define route keeps the editor and drops the tab models', () => {
+    const onHistory = enterRoute(withLoaded([area]), historyRoute).model
+    const entered = enterRoute(onHistory, defineRoute)
+
+    expect(entered.model.maybeHistory).toEqual(Option.none())
+    expect(idInEditor(entered.model)).toEqual(Option.some('area'))
+  })
+
+  test('a tab is built once the list is loaded, and a reload hands it the classifier again', () => {
+    const renamed = modifyFields(area, {
+      name: () => 'Área 2',
+      version: () => 3,
+    })
+
+    story(
+      update,
+      given(enterRoute(init(), testsRoute).model),
+      model(current => {
+        expect(current.maybeTests).toEqual(Option.none())
+      }),
+      message(
+        Message.CompletedLoadClassifiers({
+          classifiers: [area],
+          staleCounts: {},
+          tests: [],
+        }),
+      ),
+      model(current => {
+        expect(
+          Option.map(current.maybeTests, tests => tests.classifier),
+        ).toEqual(Option.some(area))
+      }),
+      Command.expectExact(Tests.LoadTests({ classifierId: 'area' })),
+      Command.resolve(
+        Tests.LoadTests,
+        Tests.Message.CompletedLoadTests({ tests: [] }),
+      ),
+      message(
+        Message.CompletedLoadClassifiers({
+          classifiers: [renamed],
+          staleCounts: {},
+          tests: [],
+        }),
+      ),
+      model(current => {
+        expect(
+          Option.map(current.maybeTests, tests => tests.classifier),
+        ).toEqual(Option.some(renamed))
+      }),
+    )
+  })
+
+  test('a classifier the list no longer holds has no tab model', () => {
+    const entered = enterRoute(withLoaded([urgent]), testsRoute)
+
+    expect(entered.model.maybeTests).toEqual(Option.none())
+  })
+
+  test('choosing a tab asks for its address', () => {
+    story(
+      update,
+      given(enterRoute(withLoaded([area]), defineRoute).model),
+      message(
+        Message.GotTabsMessage({
+          message: Tabs.Message.SelectedTab({ index: 2, value: 'History' }),
+        }),
+      ),
+      expectOutMessage(
+        OutMessage.RequestedNavigate({
+          href: '/settings/classifiers/area/history',
+        }),
+      ),
+      Command.resolve(Tabs.FocusTab, Tabs.Message.CompletedFocusTab()),
+    )
   })
 })

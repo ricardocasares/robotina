@@ -108,19 +108,21 @@ integrator.
 
 ## Routes
 
-| URL                          | Route                       | Shows                                                                        |
-| ---------------------------- | --------------------------- | ---------------------------------------------------------------------------- |
-| `/`                          | `Home`                      | A welcome card that points at the models.                                    |
-| `/settings`                  | `Settings`                  | The settings landing: the root replaces the URL with the default Models tab. |
-| `/settings/models/language`  | `SettingsModels { kind }`   | The Models page, language tab.                                               |
-| `/settings/models/decision`  | `SettingsModels { kind }`   | The Models page, decision tab.                                               |
-| `/settings/whatsapp`         | `SettingsWhatsApp`          | The WhatsApp settings page: link the account, or its details and unlink.     |
-| `/settings/classifiers`      | `SettingsClassifiers`       | The Classifiers section: the list, the status line, the stale notices.       |
-| `/settings/classifiers/new`  | `SettingsClassifierNew`     | The editor for a fresh classifier.                                           |
-| `/settings/classifiers/<id>` | `SettingsClassifier { id }` | The editor for a stored classifier.                                          |
-| `/chat`                      | `Chat`                      | The chat area: the link page, or the chat list with no chat open.            |
-| `/chat/<jid>`                | `ChatThread { jid }`        | The chat area with that chat open beside the list.                           |
-| anything else                | `NotFound { path }`         | The fallback with a link home.                                               |
+| URL                                  | Route                              | Shows                                                                                                                              |
+| ------------------------------------ | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `/`                                  | `Home`                             | A welcome card that points at the models.                                                                                          |
+| `/settings`                          | `Settings`                         | The settings landing: the root replaces the URL with the default Models tab.                                                       |
+| `/settings/models/language`          | `SettingsModels { kind }`          | The Models page, language tab.                                                                                                     |
+| `/settings/models/decision`          | `SettingsModels { kind }`          | The Models page, decision tab.                                                                                                     |
+| `/settings/whatsapp`                 | `SettingsWhatsApp`                 | The WhatsApp settings page: link the account, or its details and unlink.                                                           |
+| `/settings/classifiers`              | `SettingsClassifiers`              | The Classifiers section: the list, the status line, the stale notices.                                                             |
+| `/settings/classifiers/new`          | `SettingsClassifierNew`            | The editor for a fresh classifier.                                                                                                 |
+| `/settings/classifiers/<id>`         | `SettingsClassifier { id }`        | The editor for a stored classifier: its Define tab.                                                                                |
+| `/settings/classifiers/<id>/tests`   | `SettingsClassifierTests { id }`   | The classifier's Tests tab.                                                                                                        |
+| `/settings/classifiers/<id>/history` | `SettingsClassifierHistory { id }` | The classifier's History tab.                                                                                                      |
+| `/chat`                              | `Chat { classifier, target }`      | The chat area: the link page, or the chat list with no chat open; `?classifier=<id>&target=<key>` filters the list to that answer. |
+| `/chat/<jid>`                        | `ChatThread { jid }`               | The chat area with that chat open beside the list.                                                                                 |
+| anything else                        | `NotFound { path }`                | The fallback with a link home.                                                                                                     |
 
 `kind` is a `schemaSegment` over `ModelKind`, so a misspelt kind is
 `NotFound`, not a page with an empty tab. `settingsModelsRouter({ kind })`
@@ -1912,6 +1914,426 @@ DESC` in SQL; the memory backend folds its verdicts) and then kept in step:
   `Row.Chip` is `{ key, name, label, strength, bars }` and `RowInputs`
   takes `chipView: (chip) => Html` in place of a title, plus
   `isCurrentMatch`.
+
+### Tests and history
+
+The fourth slice (`CLASSIFICATION.md`, milestone 4) gives the editor two
+more tabs. **Tests** keeps examples with the answer the person expects and
+runs them all against the saved classifier, so the pass rate says whether
+the question works on their messages before they rely on it. **History**
+scores a range of the stored messages (the backfill) and reads the
+distribution of the answers. An incoming message in a thread can be kept
+as a test case from the chat, which is also how a wrong verdict is
+corrected. What it adds:
+
+- **Routes**: `SettingsClassifierTests { id }`
+  (`/settings/classifiers/<id>/tests`) and `SettingsClassifierHistory { id }`
+  (`/settings/classifiers/<id>/history`), in `SettingsRoute` and
+  `ClassifiersRoute`; `SettingsClassifier` is the Define tab. A tab is a
+  link, so a reload keeps it.
+- **`ClassifierTest`** (`src/domain/classifierTest.ts`):
+
+  ```ts
+  export const TestCaseId = Schema.String
+  export const Source = Schema.Literals(['Typed', 'FromChat', 'Generated'])
+  export const Expected = ClassifierFilter.Target // Label { label } | AtLeast { level }
+  export const Outcome = defineTaggedUnion({
+    Passed: { version, answer },
+    Failed: { version, answer },
+    Unanswered: { version }, // the model read the case but could not score the question
+    Errored: { version, reason },
+  })
+  export const TestCase = Schema.Struct({
+    id,
+    classifierId,
+    text,
+    context, // the earlier lines, one per line as `from: text`; '' when none
+    expected,
+    source,
+    maybeOutcome: Schema.Option(Outcome), // from the last run
+    createdAt, // seconds
+  })
+  export const make: (fields: {
+    id
+    classifierId
+    text
+    context
+    expected
+    source
+    createdAt
+  }) => TestCase // trimmed, no outcome
+  export const hasText: (text) => boolean
+  export const toSample: (test) => ClassifierSample.Sample
+  export const byCreation: Order // oldest first, then id
+  export const testsOf: (tests, classifierId) => ReadonlyArray<TestCase>
+  export const passes: (expected, answer, kind) => boolean // Label: labelOf(answer) is it; AtLeast: the answer's level is at or above it
+  export const judge: (test, classifier, maybeAnswer) => TestCase // Passed / Failed / Unanswered at classifier.version
+  export const markErrored: (test, classifier, reason) => TestCase
+  export const currentOutcome: (test, classifier) => Option<Outcome> // None once the version moved on
+  export const isPassed: (outcome) => boolean
+  export type PassRate = { passed; ran; total }
+  export const passRate: (tests, classifier) => PassRate // over the classifier's own cases, at its version
+  export const describePassRate: (rate) => Option<string> // '14 of 16 pass', '3 tests, not run'; None without a case
+  ```
+
+- **`ClassificationRun`** (`src/domain/classificationRun.ts`):
+
+  ```ts
+  export const RunId = Schema.String
+  export const Range = defineTaggedUnion({ Days: { days }, All: {} })
+  export const RANGES // 7 days, 30 days, everything
+  export const DEFAULT_RANGE // 7 days
+  export const rangeKey, findRange, rangeLabel // 'days:7' / 'all'; 'Last 7 days', 'Everything'
+  export const sinceOf: (range, nowSeconds) => number // 0 for All
+  export const Status = defineTaggedUnion({ Running: {}, Done: { finishedAt }, Stopped: { stoppedAt } })
+  export const Run = Schema.Struct({ id, classifierId, range, since, startedAt, total, status })
+  export const start: (fields: { id, classifierId, range, nowSeconds, total }) => Run
+  export const isRunning, finish(run, now), stop(run, now), doneOf(run, remaining), byStart // latest first
+  export const Bucket = Schema.Struct({ label, count })
+  export const distribution: (counts, kind) => ReadonlyArray<Bucket> // the kind's labels in order, zero when unseen, unknown ones appended by count
+  export const totalOf: (buckets) => number
+  export const SECONDS_PER_MESSAGE, estimateSeconds(count), describeDuration(seconds) // 'under a minute', 'about 3 minutes', 'about 2 hours'
+  ```
+
+- **The store** gains `app_classifier_tests(id, classifier_id, data)`,
+  `app_classification_runs(id, classifier_id, data)` and a `run_id` column
+  on the queue (the run that queued a job, `NULL` for a live one; a message
+  already queued keeps what it had). The service: `tests`, `testsOf(id)`,
+  `saveTests(tests)` (upsert by id), `deleteTest(id)`, `saveRun(run)`
+  (upsert), `latestRunOf(classifierId)`, `remainingOf(runId)` (its jobs
+  under `MAX_ATTEMPTS`), `stopRun(runId)` (its jobs leave the queue; the
+  caller marks the run), `labelCounts(classifierId, version, since)` (a
+  `Bucket` per label of the verdicts at that version since that time) and
+  `scoredKeys(classifierId, version, since)` (`chatJid/messageId` of those
+  verdicts' messages, so a run skips them); `enqueue(jobs, { runId })`;
+  `jobOfMessage(message)` (the projector's job, now shared).
+  `deleteClassifier` takes the tests and runs with it; `clear` forgets the
+  runs and keeps the tests.
+- **The worker** exports `withDecide(engine, modelId, use)`: `use` gets a
+  `Decide` over the model held resident until it returns, so a Run all
+  scores every case with one load; `decideOnce` is `withDecide` for one
+  input.
+- **`History`** (`src/classification/history.ts`): `jobsSince(messages,
+directory, since)`, every eligible message (`isEligible`) stored since
+  `since` as jobs, paged out of `MessageStore.list` (`PAGE_SIZE`, 200) for
+  every person or group chat of the directory and its `aliasesOf`, newest
+  first until a page reaches back past `since`.
+
+#### The Tests tab (`src/page/settings/classifiers/tests.ts`, tests task)
+
+```ts
+export const Loaded = defineTaggedUnion({
+  Loading: {},
+  Loaded: { tests: Schema.Array(TestCase) },
+  Failed: { reason },
+})
+export const Draft = Schema.Struct({ text, context, targetKey }) // the "Type one" form; targetKey is ClassifierFilter.targetKey of one of targetsOf(classifier)
+export const AddState = defineTaggedUnion({ Idle, Saving, Failed: { reason } })
+export const RunFailure = defineTaggedUnion({
+  ModelNotDownloaded: {},
+  EngineUnavailable: {},
+  Other: { reason },
+})
+export const RunState = defineTaggedUnion({
+  Idle: {},
+  Running: { total },
+  Failed: { failure: RunFailure },
+})
+export const Model = Schema.Struct({
+  classifier: Classifier,
+  loaded: Loaded,
+  draft: Draft,
+  isContextOpen: Schema.Boolean, // the "Earlier messages" disclosure of the form
+  add: AddState,
+  run: RunState,
+  deleting: Schema.Array(TestCaseId),
+})
+export const init: (classifier) => Update.Return<Model, Message, Requirements> // Loading, the draft on the first target, LoadTests issued
+export const receiveClassifier: (model, classifier) => Model // the list read it again (a save bumped the version); outcomes read as not run by themselves
+export const Message = defineMessageUnion({
+  CompletedLoadTests: { tests },
+  FailedLoadTests: { reason },
+  ClickedRetryLoad: {},
+  UpdatedDraftText: { value },
+  UpdatedDraftContext: { value },
+  ToggledContext: { isOpen },
+  SelectedExpected: { key },
+  ClickedAdd: {},
+  CompletedSaveTest: { test },
+  FailedSaveTest: { reason },
+  ClickedDelete: { id },
+  CompletedDeleteTest: { id },
+  FailedDeleteTest: { id, reason },
+  ClickedRunAll: {},
+  CompletedRunTests: { tests },
+  FailedRunTests: { failure: RunFailure },
+})
+export const update: (
+  model,
+  message,
+) => Update.Return<Model, Message, DatabaseService | EngineService> // no OutMessage
+export type ViewInputs = Readonly<{ engine: EngineState }>
+export const view: Submodel.View<Model, Message, ViewInputs>
+```
+
+- **Commands**: `LoadTests { classifierId }` (`Database.get` → `testsOf`
+  → `CompletedLoadTests` / `FailedLoadTests`; `ResourceNotAvailable` reads
+  "The database is not open yet."). `SaveTest { classifier, draft }`: in
+  `execute` the id is `crypto.randomUUID()` and `createdAt` comes from
+  `Clock`; `findTarget(classifier, draft.targetKey)` (none → `FailedSaveTest`),
+  `ClassifierTest.make` with source `Typed`, `saveTests([test])` →
+  `CompletedSaveTest { test }`. `DeleteTest { id }` → `deleteTest`.
+  `RunTests { classifier, tests }`: `Engine.get` (→ `EngineUnavailable`),
+  `isModelCached(engine, DECISION_MODEL_ID)` (→ `ModelNotDownloaded`),
+  then `withDecide(engine, DECISION_MODEL_ID, decide => …)` scoring each
+  case in order: `sentAt` from `Clock` as the editor formats it (`dayKey`
+  and `clock`), `ClassifierSample.toInput(toSample(test), sentAt)`,
+  `decide(input, [classifier])`, the answer under `classifier.id`, `judge`;
+  a case whose `decide` fails is `markErrored` with the error's message and
+  the run goes on; then `saveTests` the judged cases →
+  `CompletedRunTests { tests }`. A failure before or after the scoring is
+  `FailedRunTests { failure: Other }`.
+- **Update**: `ClickedAdd` with a draft without text (`hasText`) or while
+  `Saving` issues nothing; `CompletedSaveTest` appends the case and clears
+  the draft's text and context (the target stays); `ClickedDelete` adds the
+  id to `deleting` and issues `DeleteTest`, `CompletedDeleteTest` removes
+  it; `ClickedRunAll` with no case, while `Running`, or while `Loaded` is
+  not `Loaded` issues nothing, else sets `Running { total }` and issues
+  `RunTests` with the loaded cases; `CompletedRunTests` replaces the cases
+  by id. `FailedDeleteTest` takes the id out of `deleting` and, unless an
+  add is in flight, shows the reason through `AddState.Failed` (the form's
+  alert reads "The change could not be saved"). `receiveClassifier` only
+  replaces `classifier` and, when the draft's target is not among the new
+  `targetsOf`, moves the draft to the first target.
+- **The view**: a header row with the pass rate (`describePassRate(passRate(tests, classifier))`
+  in `Typography.muted`, nothing when none) and `Run all` (`Icon.play`, a
+  `Spinner` and "Running 12 tests…" while running; disabled without cases,
+  while running, while a delete or add is in flight, or while the engine
+  is not `Ready`); under it the engine notice as the editor shows it
+  ("The engine is starting." / "The engine is not running."); the run
+  failure as an `Alert` (`ModelNotDownloaded` with the "Download kev 0.6B"
+  link to `/settings/models/decision`, as the editor's). The cases as a
+  `Table` (`Loading` → a `Skeleton` list; `Failed` → a destructive `Alert`
+  with `Try again`): columns **Message** (the text; a case with context
+  shows `Icon.messageSquare` before it with a `title` of "With earlier
+  messages"), **Expected** (`targetLabel(expected)`), **Last run**
+  (`currentOutcome`: `Passed` → `Icon.circleCheck` and the probability,
+  `strengthOf(answer)` as a percentage; `Failed` → `Icon.circleX` in
+  `text-destructive` and "said _label_ · 71%" with `labelOf(answer)`;
+  `Unanswered` → "No answer"; `Errored` → the reason; none → an en dash
+  with a `title` "Not run with this version"), and a last cell with a
+  ghost `icon-sm` button `Icon.trash` ("Delete test", a spinner while in
+  `deleting`); rows keyed by id, sorted `byCreation`. An empty list is an
+  `Empty` ("No tests yet", "Type an example below, or pick a message in a
+  chat and choose _Use as test example_."). Below, a `Card` "Add a test":
+  a `Textarea` "Message" (3 rows), a `Disclosure` "Earlier messages" with
+  a `Textarea` (one per line, as the editor's hint), a `Select` "Expected
+  answer" over `targetsOf(classifier)` (value `targetKey`, text
+  `targetLabel`), and `Add` (`Icon.plus`; disabled without text or while
+  saving) with the add failure as an `Alert`.
+
+#### The History tab (`src/page/settings/classifiers/history.ts`, history task)
+
+```ts
+export const Count = defineTaggedUnion({
+  Idle: {},
+  Counting: {},
+  Counted: { count },
+  Failed: { reason },
+})
+export const Distribution = defineTaggedUnion({
+  Idle: {},
+  Loading: {},
+  Loaded: { buckets: Schema.Array(Bucket) },
+  Failed: { reason },
+})
+export const Model = Schema.Struct({
+  classifier: Classifier,
+  range: Range,
+  count: Count, // eligible messages in `range`, counted on entry and on every range change
+  maybeRun: Schema.Option(Run), // the classifier's latest run, once read
+  remaining: Schema.Int, // the run's jobs still queued, as last polled
+  isStarting: Schema.Boolean,
+  isStopping: Schema.Boolean,
+  distribution: Distribution, // of the latest run's range, once the run is over
+  maybeNotice: Schema.Option(Schema.String), // a failure to start, stop or finish
+})
+export const init: (classifier) => Update.Return<…> // LoadRun and CountEligible for DEFAULT_RANGE
+export const receiveClassifier: (model, classifier) => Model
+export const Message = defineMessageUnion({
+  SelectedRange: { key },
+  ClickedRun: {},
+  ClickedStop: {},
+  ClickedDismissNotice: {},
+  CompletedLoadRun: { maybeRun },
+  FailedLoadRun: { reason },
+  CompletedCountEligible: { range, count },
+  FailedCountEligible: { range, reason },
+  CompletedStartRun: { run },
+  FailedStartRun: { reason },
+  CompletedStopRun: { run },
+  FailedStopRun: { reason },
+  ChangedRemaining: { runId, remaining },
+  CompletedFinishRun: { run },
+  FailedFinishRun: { reason },
+  CompletedLoadDistribution: { buckets },
+  FailedLoadDistribution: { reason },
+})
+export const subscriptions // `runProgress`: while `maybeRun` is a running run, `remainingOf(run.id)` every second (`Stream.tick`) → ChangedRemaining; the run's id is the dependency
+export const update: (model, message) => Update.Return<Model, Message, DatabaseService>
+export type ViewInputs = Readonly<{
+  engine: EngineState
+  classification: ClassificationState
+  toChatHref: (target: Target) => string // the chat list, filtered to this answer
+}>
+export const view: Submodel.View<Model, Message, ViewInputs>
+```
+
+- **Commands** (all over `Database.get`, failures described as the page's):
+  `LoadRun { classifierId }` → `latestRunOf` → `CompletedLoadRun`.
+  `CountEligible { range }`: `since` from `sinceOf(range, now)` with `now`
+  from `Clock`, `jobsSince(messages, directory, since)` with the directory
+  from `SubscriptionRef.get(chats.directory)`, the count of jobs whose
+  `jobKeyOf` is not in `scoredKeys(classifier.id, classifier.version, since)`
+  → `CompletedCountEligible { range, count }`; carries `classifier` as an
+  arg. `StartRun { classifier, range }`: the same jobs, an id from
+  `crypto.randomUUID()`, `ClassificationRun.start`, `saveRun`, then
+  `enqueue(jobs, { runId })` → `CompletedStartRun { run }`. `StopRun { run }`:
+  `stopRun(run.id)`, then `saveRun(stop(run, now))` → `CompletedStopRun`.
+  `FinishRun { run }`: `saveRun(finish(run, now))` → `CompletedFinishRun`.
+  `LoadDistribution { classifier, since }`: `labelCounts(classifier.id,
+classifier.version, since)` → `distribution(counts, classifier.kind)` →
+  `CompletedLoadDistribution { buckets }`.
+- **Update**: `SelectedRange` with an unknown key changes nothing, else
+  sets the range, `Counting`, and issues `CountEligible`; a
+  `CompletedCountEligible` for another range than the current one is
+  ignored. `ClickedRun` issues nothing while starting, while the count is
+  not `Counted` with a count above 0, or while `maybeRun` is a running run;
+  else `isStarting` and `StartRun`. `CompletedStartRun` sets `maybeRun`,
+  `remaining` to `run.total`, `Distribution.Idle`. `ClickedStop` while a
+  run is running and not stopping → `isStopping`, `StopRun`;
+  `CompletedStopRun` sets the run and issues `LoadDistribution` for its
+  `since`. `ChangedRemaining` for the current run sets `remaining`; at 0 it
+  issues `FinishRun`, unless a stop is in flight (whose `stopRun` also
+  empties the count). `CompletedFinishRun` sets the run and issues
+  `LoadDistribution`. `CompletedLoadRun` with a finished or stopped run
+  issues `LoadDistribution` for it; with a running one sets `remaining` to
+  its total (the poll corrects it); the count is also re-read after a run
+  finishes or stops (`CountEligible` for the current range), since the
+  scored messages drop out of it. The failure messages set `maybeNotice`
+  (start, stop, finish) or the tagged `Failed` states.
+- **The view**: a `Select` "Range" over `RANGES` (`rangeKey`, `rangeLabel`),
+  the count line (`Counting` → a `Spinner` and "Counting…"; `Counted` →
+  "128 messages to score · about 1 minute" from `estimateSeconds` and
+  `describeDuration`, or "Nothing to score in this range" at 0; `Failed` → the reason in
+  `text-destructive`), `Run` (`Icon.play`; disabled as `ClickedRun` would
+  ignore it, while the engine is not `Ready`, or while the classifier is
+  not `isEnabled`, with a note "Enable the classifier to score it"), and
+  the worker's status as the list page shows it (`Off` with the
+  `MODEL_NOT_DOWNLOADED` link). While the run is running: a `Progress`
+  ("Scoring", `doneOf(run, remaining)` of `run.total`, the value label
+  "42 of 128") and `Stop` (outline; a spinner while stopping). Once over
+  (`Done` or `Stopped`, with when): "Last run: last 7 days, 128 messages,
+  finished 3 November 2026 10:14" (`longDate` and `clock` of
+  `messageTime`) and the distribution: `Loading` → a `Skeleton`; `Loaded` → one
+  row per bucket, a link (`toChatHref(Target.Label({ label }))`; for a
+  scale `Target.AtLeast` only when the level is not the highest, as
+  `targetsOf` lists them) around the label, the count, and a `Progress`
+  bar of `count / totalOf(buckets)` with the percentage as its value
+  label; an empty total reads "No verdicts in this range yet." The notice
+  as a dismissable destructive `Alert`.
+
+#### Use as test example (`src/page/chat/thread/page.ts` and `row.ts`, thread task)
+
+```ts
+// thread/page.ts
+export const TestSave = defineTaggedUnion({
+  Idle: {},
+  Saving: {},
+  Saved: { classifier: Classifier },
+  Failed: { reason },
+})
+export const TestDraft = Schema.Struct({
+  messageId,
+  text,
+  context, // the earlier lines of the thread as `from: text`
+  maybeClassifier: Schema.Option(Classifier),
+  targetKey,
+  save: TestSave,
+  isContextOpen: Schema.Boolean, // the "Earlier messages" disclosure
+})
+// Model gains
+testDialog: Dialog.Model, // id 'chat-test-dialog', animated
+maybeTestDraft: Schema.Option(TestDraft),
+// Message gains
+ClickedUseAsTest: { messageId, text, context },
+GotTestDialogMessage: { message: Dialog.Message },
+ToggledTestContext: { isOpen },
+SelectedTestClassifier: { maybeClassifier: Schema.Option(Classifier) },
+SelectedTestTarget: { key },
+ClickedSaveTest: {},
+CompletedSaveTest: { test: TestCase },
+FailedSaveTest: { reason },
+// row.ts: RowInputs gains
+toUseAsTestMessage: (message: ChatMessage) => Option<Message> // None when the message cannot be a test
+```
+
+- **The context** is computed in the view (`messageList`, where the thread
+  and the directory are at hand): the messages of `model.thread.messages`
+  before the one clicked, the last `CONTEXT_MESSAGES` (12, from the
+  worker) that have text (`ClassificationInput.textOf`), oldest first, one
+  line each as `${from}: ${text}` with `from` = `YOU` for an own message
+  and `Directory.senderName(directory, sender or chatJid, pushName)`
+  otherwise. A message can be a test when `isEligible` and at least one
+  classifier is given.
+- **Update**: `ClickedUseAsTest` opens the dialog (`Dialog.open`) with a
+  draft on the first classifier by `byName` of `ViewInputs.classifiers`;
+  since `update` has no inputs, the draft starts with `maybeClassifier`
+  `None` and the view's first `SelectedTestClassifier` is dispatched by the
+  select; so: `maybeClassifier: None`, `targetKey: ''`.
+  `SelectedTestClassifier` sets the classifier and the target to its first
+  `targetsOf` key (None clears both). `SelectedTestTarget` sets the key.
+  `ClickedSaveTest` with a classifier and a key issues `SaveTest`
+  (`Saving`); `CompletedSaveTest` sets `Saved { classifier }`;
+  `FailedSaveTest` sets `Failed`. Closing the dialog (`Dialog.OutMessage.Closed`)
+  clears `maybeTestDraft`.
+- **`SaveTest { classifier, draft }`**: id from `crypto.randomUUID()` and
+  `createdAt` from `Clock` in `execute`, `findTarget(classifier,
+draft.targetKey)` (none → `FailedSaveTest`), `ClassifierTest.make` with
+  source `FromChat`, `Database.get` → `classification.saveTests([test])`
+  → `CompletedSaveTest { test }`.
+- **The view**: an incoming bubble that can be a test gets a ghost
+  `icon-xs` button (`Icon.flaskConical`, `aria-label` "Use as test
+  example") at the end of its footer line, shown on hover and focus
+  (`opacity-0 group-hover/bubble:opacity-100 focus-visible:opacity-100`,
+  with `group/bubble` on the bubble); the dialog ("Use as test example"):
+  the message's text quoted (`blockquote`, muted), a `Disclosure` "Earlier
+  messages" with the context in a `pre` when there is any, a `Select`
+  "Classifier" (an empty "Choose a classifier" option, then the
+  classifiers by `byName`), a `Select` "Expected answer" over the chosen
+  one's `targetsOf` (shown once a classifier is chosen), the failure as a
+  destructive `Alert`, and the footer: `Cancel` (the close button) and
+  `Save` (disabled without a classifier or while saving; a spinner while
+  saving). Once `Saved`, the body reads "Added to _Área_'s tests." with a
+  link "Open tests" to `settingsClassifierTestsRouter({ id })` and the
+  footer only `Close`.
+
+#### The page (`src/page/settings/classifiers/page.ts`, integrator)
+
+`Target.Existing` gains `tab: Tab` (`Tab = Literals(['Define', 'Tests',
+'History'])`); `Model` gains `tests: Schema.Array(TestCase)` (every
+classifier's, read with the list for the pass rates), `maybeTests:
+Option<Tests.Model>`, `maybeHistory: Option<History.Model>` and `tabs:
+Tabs.Model`; `CompletedLoadClassifiers` carries `tests`. The tab models are
+synced from the target like the editor: entering `Existing { id, Tests }`
+builds `Tests.init(classifier)` unless one for that id is open, and every
+load hands the open tab models the classifier again through
+`receiveClassifier`. The editor pages show a `Tabs` strip (`line`) under
+the heading for a stored classifier, each tab a navigation
+(`RequestedNavigate`), and the tab's Submodel below. The list row shows the
+pass rate (`describePassRate`) after the kind badge. `subscriptions` lifts
+`History.subscriptions` over `maybeHistory`; the settings page lifts it
+beside the Models page's, and the root gates it on the database.
 
 ## The WhatsApp settings page
 

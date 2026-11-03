@@ -358,10 +358,22 @@ export const isModelCached = (
     .pipe(Effect.catch(() => Effect.succeed(false)))
 
 /**
+ * Runs `use` with a `decide` over the model loaded on the engine, held
+ * resident until `use` returns: the way to score several inputs (a Tests
+ * tab's Run all) without loading the model for each. The engine keeps the
+ * model resident for a while after, so a later call does not load it again.
+ */
+export const withDecide = <A, E>(
+  engine: Engine,
+  modelId: string,
+  use: (decide: Decide) => Effect.Effect<A, E>,
+): Effect.Effect<A, E | AiError.AiError> =>
+  Effect.scoped(makeDecide(engine, modelId).pipe(Effect.flatMap(use)))
+
+/**
  * Scores the classifiers given (enabled or not) for one input, loading the
  * model on the engine for the call: the try-it panel's way to run a
- * definition that is not saved. The engine keeps the model resident for a
- * while after, so a second try does not load it again.
+ * definition that is not saved.
  */
 export const decideOnce = (
   engine: Engine,
@@ -369,11 +381,7 @@ export const decideOnce = (
   input: ClassificationInput.Input,
   classifiers: ReadonlyArray<Classifier>,
 ): Effect.Effect<Record<string, Option.Option<Answer>>, AiError.AiError> =>
-  Effect.scoped(
-    makeDecide(engine, modelId).pipe(
-      Effect.flatMap(decide => decide(input, classifiers)),
-    ),
-  )
+  withDecide(engine, modelId, decide => decide(input, classifiers))
 
 /**
  * The worker bound to the app's engine and database: waits (checking every

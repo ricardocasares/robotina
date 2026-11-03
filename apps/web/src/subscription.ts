@@ -51,14 +51,17 @@ const connectivity = Subscription.make<Model, Message>()(entry => ({
   ),
 }))
 
-/** The Models page's `progress` stream, which reads the engine, so it runs only while the engine is `Ready`. */
+/** The Models page's `progress` stream reads the engine, so it runs only while the engine is `Ready`; a History tab's `runProgress` reads the database, so only while that is. */
 const settingsSubscriptions = Subscription.lift(Settings.subscriptions)<
   Model,
   Message
 >({
   read: model => model.maybeSettings,
   toParentMessage: message => Message.GotSettingsMessage({ message }),
-  when: { progress: model => model.engine._tag === 'Ready' },
+  when: {
+    progress: model => model.engine._tag === 'Ready',
+    runProgress: model => model.database._tag === 'Ready',
+  },
 })
 
 /** One `LostTabLock` once another tab takes over the lock this tab holds. */

@@ -5,14 +5,17 @@ import {
   Command,
   Mount as SceneMount,
   all,
+  change,
   click,
   expect,
   expectAll,
   expectHandled,
   expectIgnored,
+  first,
   focus,
   given,
   keydown,
+  last,
   role,
   scene,
   selector,
@@ -25,7 +28,7 @@ import { modifyFields } from 'foldkit/struct'
 import { describe, test } from 'vitest'
 
 import { AnchorTooltip } from '@foldkit/ui/tooltip'
-import { Tooltip, VirtualList } from '@robotina/ui'
+import { Animation, Dialog, Tooltip, VirtualList } from '@robotina/ui'
 
 import { FIXTURE_CLASSIFIERS } from '../../../classification/fixture'
 import { type Chat, Mute } from '../../../domain/chat'
@@ -38,6 +41,7 @@ import {
 } from '../../../domain/chatMessage'
 import type { DeliveryStatus } from '../../../domain/chatMessage'
 import * as ClassifierFilter from '../../../domain/classifierFilter'
+import * as ClassifierTest from '../../../domain/classifierTest'
 import type { Contact } from '../../../domain/contact'
 import * as Directory from '../../../domain/directory'
 import { MediaState } from '../../../domain/mediaState'
@@ -54,6 +58,7 @@ import {
   PauseNote,
   PlayNote,
   RequestHistory,
+  SaveTest,
   SendText,
   WaitForHistoryAnswer,
   init,
@@ -1315,5 +1320,337 @@ describe('the chips', () => {
         within(selector('[role="tooltip"]'), text('ventas 80%')),
       ).toExist(),
     )
+  })
+})
+
+describe('using a message as a test example', () => {
+  const area = Option.getOrThrow(
+    Array.findFirst(FIXTURE_CLASSIFIERS, ({ id }) => id === 'area'),
+  )
+
+  const greeting = theirs('Hola', 0)
+  const reply = mine('Buenas', MINUTE)
+  const request = theirs('Quiero un presupuesto', 2 * MINUTE)
+
+  const conversation = open([greeting, reply, request])
+
+  const classified = { classifiers: FIXTURE_CLASSIFIERS }
+
+  const useAsTest = role('button', { name: 'Use as test example' })
+
+  const CONTEXT = 'Ana Souza: Hola\nYou: Buenas'
+
+  const shown = Command.resolve(
+    Dialog.ShowDialog,
+    Dialog.Message.SucceededShowDialog(),
+  )
+
+  const acquired = SceneMount.resolve(
+    Dialog.AcquireResources,
+    Dialog.Message.SucceededAcquireResources(),
+  )
+
+  const painted = Command.resolveAll(
+    [
+      Animation.WaitForPaint,
+      Animation.Message.CompletedWaitForPaint({ generation: 1 }),
+    ],
+    [
+      Animation.WaitForPaint,
+      Animation.Message.CompletedWaitForPaint({ generation: 1 }),
+    ],
+  )
+
+  const settled = Command.resolve(
+    Animation.WaitForAnimationSettled,
+    Animation.Message.EndedAnimation({ generation: 1 }),
+  )
+
+  const animated = Command.resolveAll(
+    [
+      Animation.WaitForPaint,
+      Animation.Message.CompletedWaitForPaint({ generation: 1 }),
+    ],
+    [
+      Animation.WaitForAnimationSettled,
+      Animation.Message.EndedAnimation({ generation: 1 }),
+    ],
+  )
+
+  const showTestDialog = Dialog.ShowDialog({
+    id: 'chat-test-dialog',
+    focusSelector: '[data-foldkit-dialog-initial-focus]',
+  })
+
+  const withDialog = update(
+    conversation,
+    Message.ClickedUseAsTest({
+      messageId: idOf(request.key),
+      text: 'Quiero un presupuesto',
+      context: CONTEXT,
+    }),
+  ).model
+
+  const classifierSelect = role('combobox', { name: 'Classifier' })
+  const targetSelect = role('combobox', { name: 'Expected answer' })
+  const save = role('button', { name: 'Save' })
+
+  describe('the button', () => {
+    test('is on every incoming message when there are classifiers, and not on an own one', () => {
+      scene(
+        { update, view: sceneView(classified) },
+        given(conversation),
+        measured(),
+        scrolledOnce,
+        expectAll(
+          all.role('button', { name: 'Use as test example' }),
+        ).toHaveCount(2),
+      )
+    })
+
+    test('is absent without classifiers', () => {
+      scene(
+        { update, view: sceneView() },
+        given(conversation),
+        measured(),
+        scrolledOnce,
+        expect(useAsTest).not.toExist(),
+      )
+    })
+
+    test('shows on hover and focus only, from the bubble', () => {
+      scene(
+        { update, view: sceneView(classified) },
+        given(open([request])),
+        measured(),
+        scrolledOnce,
+        expect(useAsTest).toHaveClass('opacity-0'),
+        expect(useAsTest).toHaveClass('group-hover/bubble:opacity-100'),
+        expect(useAsTest).toHaveClass('focus-visible:opacity-100'),
+      )
+    })
+
+    test('is not on a message without text', () => {
+      scene(
+        { update, view: sceneView(classified) },
+        given(
+          open([
+            theirs('', 0, {
+              content: MessageContent.Image({
+                maybeCaption: Option.none(),
+                maybeSize: Option.none(),
+                maybeThumbnail: Option.none(),
+              }),
+            }),
+          ]),
+        ),
+        measured(),
+        scrolledOnce,
+        expect(useAsTest).not.toExist(),
+      )
+    })
+
+    test('opens the dialog with the text of the message', () => {
+      scene(
+        { update, view: sceneView(classified) },
+        given(conversation),
+        measured(),
+        scrolledOnce,
+        click(last(all.role('button', { name: 'Use as test example' }))),
+        Command.expectHas(showTestDialog),
+        shown,
+        acquired,
+        painted,
+        settled,
+        expect(role('heading', { name: 'Use as test example' })).toExist(),
+        expect(
+          within(selector('blockquote'), text('Quiero un presupuesto')),
+        ).toExist(),
+      )
+    })
+
+    test('hands the dialog the lines before the message as its context', () => {
+      scene(
+        { update, view: sceneView(classified) },
+        given(conversation),
+        measured(),
+        scrolledOnce,
+        click(last(all.role('button', { name: 'Use as test example' }))),
+        shown,
+        acquired,
+        painted,
+        settled,
+        expect(selector('pre')).toHaveText(CONTEXT),
+      )
+    })
+
+    test('hands the first message an empty context, so no earlier messages are offered', () => {
+      scene(
+        { update, view: sceneView(classified) },
+        given(conversation),
+        measured(),
+        scrolledOnce,
+        click(first(all.role('button', { name: 'Use as test example' }))),
+        shown,
+        acquired,
+        painted,
+        settled,
+        expect(selector('blockquote')).toHaveText('Hola'),
+        expect(text('Earlier messages')).not.toExist(),
+        expect(selector('pre')).not.toExist(),
+      )
+    })
+  })
+
+  describe('the dialog', () => {
+    test('quotes the message and offers the earlier messages', () => {
+      scene(
+        { update, view: sceneView(classified) },
+        given(withDialog),
+        measured(),
+        scrolledOnce,
+        acquired,
+        animated,
+        expect(role('heading', { name: 'Use as test example' })).toExist(),
+        expect(selector('blockquote')).toHaveText('Quiero un presupuesto'),
+        expect(text('Earlier messages')).toExist(),
+        expect(selector('pre')).toHaveText(CONTEXT),
+      )
+    })
+
+    test('offers the classifiers by name and no answer before one is chosen', () => {
+      scene(
+        { update, view: sceneView(classified) },
+        given(withDialog),
+        measured(),
+        scrolledOnce,
+        acquired,
+        animated,
+        expect(classifierSelect).toHaveValue(''),
+        expect(within(classifierSelect, text('Choose a classifier'))).toExist(),
+        expect(within(classifierSelect, text('Área'))).toExist(),
+        expect(within(classifierSelect, text('Urgente'))).toExist(),
+        expect(targetSelect).not.toExist(),
+        expect(save).toBeDisabled(),
+        expect(role('button', { name: 'Cancel' })).toExist(),
+      )
+    })
+
+    test('offers the answers of the chosen classifier, on its first', () => {
+      scene(
+        { update, view: sceneView(classified) },
+        given(withDialog),
+        measured(),
+        scrolledOnce,
+        acquired,
+        animated,
+        change(classifierSelect, area.id),
+        expectHandled(),
+        expect(classifierSelect).toHaveValue(area.id),
+        expect(targetSelect).toHaveValue('label:contabilidad'),
+        expect(within(targetSelect, text('ventas'))).toExist(),
+        expect(save).toBeEnabled(),
+      )
+    })
+
+    test('changes the answer', () => {
+      scene(
+        { update, view: sceneView(classified) },
+        given(withDialog),
+        measured(),
+        scrolledOnce,
+        acquired,
+        animated,
+        change(classifierSelect, area.id),
+        change(targetSelect, 'label:ventas'),
+        expect(targetSelect).toHaveValue('label:ventas'),
+      )
+    })
+
+    test('hides the answers again when no classifier is chosen', () => {
+      scene(
+        { update, view: sceneView(classified) },
+        given(withDialog),
+        measured(),
+        scrolledOnce,
+        acquired,
+        animated,
+        change(classifierSelect, area.id),
+        change(classifierSelect, ''),
+        expect(targetSelect).not.toExist(),
+        expect(save).toBeDisabled(),
+      )
+    })
+
+    test('saves the case and then links to the classifier tests', () => {
+      const saved = ClassifierTest.make({
+        id: 'test-1',
+        classifierId: area.id,
+        text: 'Quiero un presupuesto',
+        context: CONTEXT,
+        expected: ClassifierFilter.Target.Label({ label: 'ventas' }),
+        source: 'FromChat',
+        createdAt: BASE_SECONDS,
+      })
+
+      scene(
+        { update, view: sceneView(classified) },
+        given(withDialog),
+        measured(),
+        scrolledOnce,
+        acquired,
+        animated,
+        change(classifierSelect, area.id),
+        change(targetSelect, 'label:ventas'),
+        click(save),
+        expectHandled(),
+        Command.expectHas(
+          SaveTest({
+            classifier: area,
+            draft: {
+              messageId: idOf(request.key),
+              text: 'Quiero un presupuesto',
+              context: CONTEXT,
+              maybeClassifier: Option.some(area),
+              targetKey: 'label:ventas',
+              save: { _tag: 'Idle' },
+              isContextOpen: false,
+            },
+          }),
+        ),
+        expect(role('button', { name: 'Saving…' })).toBeDisabled(),
+        Command.resolve(SaveTest, Message.CompletedSaveTest({ test: saved })),
+        expect(last(all.selector('dialog p'))).toContainText(
+          "Added to Área's tests.",
+        ),
+        expect(role('link', { name: 'Open tests' })).toHaveAttr(
+          'href',
+          '/settings/classifiers/area/tests',
+        ),
+        expect(save).not.toExist(),
+        expect(role('button', { name: 'Cancel' })).not.toExist(),
+        expectAll(all.role('button', { name: 'Close' })).toHaveCount(2),
+      )
+    })
+
+    test('says why the case could not be saved and lets the person try again', () => {
+      scene(
+        { update, view: sceneView(classified) },
+        given(withDialog),
+        measured(),
+        scrolledOnce,
+        acquired,
+        animated,
+        change(classifierSelect, area.id),
+        click(save),
+        Command.resolve(
+          SaveTest,
+          Message.FailedSaveTest({ reason: 'disk full' }),
+        ),
+        expect(role('alert')).toExist(),
+        expect(text('disk full')).toExist(),
+        expect(save).toBeEnabled(),
+      )
+    })
   })
 })

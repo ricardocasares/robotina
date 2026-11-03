@@ -619,7 +619,10 @@ describe('one tab at a time', () => {
 describe('chat area', () => {
   const me = { id: '5491112345678@s.whatsapp.net', name: 'Rick' }
 
-  const chatModel: Model = enterRoute(startingModel, AppRoute.Chat()).model
+  const chatModel: Model = enterRoute(
+    startingModel,
+    AppRoute.Chat({ classifier: Option.none(), target: Option.none() }),
+  ).model
 
   const withDatabase =
     (link: Link) =>

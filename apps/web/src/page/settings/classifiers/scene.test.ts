@@ -267,6 +267,7 @@ describe('a list that is not loaded', () => {
         Message.CompletedLoadClassifiers({
           classifiers: [area],
           staleCounts: {},
+          tests: [],
         }),
       ),
       expect(rowOf('Área')).toExist(),
@@ -550,7 +551,11 @@ describe('the editor routes', () => {
       Command.expectExact(LoadClassifiers()),
       Command.resolve(
         LoadClassifiers,
-        Message.CompletedLoadClassifiers({ classifiers: [], staleCounts: {} }),
+        Message.CompletedLoadClassifiers({
+          classifiers: [],
+          staleCounts: {},
+          tests: [],
+        }),
       ),
       expect(text('This classifier no longer exists')).toExist(),
     )

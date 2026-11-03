@@ -225,6 +225,19 @@ export const focusSearch = (model: Model): Update.Return<Model, Message> => ({
   commands: [FocusSearch()],
 })
 
+/** Filters the list to a classifier's answer at the default minimum: the chat area applies the one the address names. */
+export const applyClassifierFilter = (
+  model: Model,
+  classifier: Classifier,
+  target: ClassifierFilter.Target,
+): Model =>
+  modifyFields(model, {
+    maybeClassifierFilter: () =>
+      Option.some(
+        ClassifierFilter.withTarget(ClassifierFilter.fresh(classifier), target),
+      ),
+  })
+
 // SUBSCRIPTION
 
 /** The probability slider's drag, which gates itself on the slider's own state. */
