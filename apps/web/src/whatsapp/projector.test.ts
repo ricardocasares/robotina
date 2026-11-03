@@ -18,6 +18,7 @@ import type {
   WhatsAppClient,
 } from '@robotina/whatsapp'
 
+import { ClassificationStore } from '../classification/store'
 import { type ChatJid, decode } from '../domain/chatJid'
 import * as ChatMessage from '../domain/chatMessage'
 import * as Directory from '../domain/directory'
@@ -169,12 +170,16 @@ const instrumented = (
 const noFailure = () => Option.none<Effect.Effect<never, ChatStoreError>>()
 
 const provided = <A, E>(
-  effect: Effect.Effect<A, E, ChatStore | AuthStore>,
+  effect: Effect.Effect<A, E, ChatStore | AuthStore | ClassificationStore>,
 ): Promise<A> =>
   Effect.runPromise(
     Effect.provide(
       effect,
-      Layer.mergeAll(ChatStore.layerMemory, AuthStore.layerMemory),
+      Layer.mergeAll(
+        ChatStore.layerMemory,
+        AuthStore.layerMemory,
+        ClassificationStore.layerMemory,
+      ),
     ),
   )
 
@@ -185,12 +190,14 @@ describe('Projector.run', () => {
     provided(
       Effect.gen(function* () {
         const auth = yield* AuthStore
+        const classification = yield* ClassificationStore
         const store = yield* ChatStore
 
         yield* run(
           clientOf([history, upsert, status, appState, pairing]),
           store,
           auth,
+          classification,
         )
 
         expect(yield* SubscriptionRef.get(store.directory)).toEqual(
@@ -199,10 +206,53 @@ describe('Projector.run', () => {
       }),
     ))
 
+  it('queues the live messages a decision model should read', () =>
+    provided(
+      Effect.gen(function* () {
+        const auth = yield* AuthStore
+        const store = yield* ChatStore
+        const classification = yield* ClassificationStore
+        const text = new TextEncoder().encode('hola')
+        const incoming: StoredMessage = {
+          key: { remoteJid: ANN, fromMe: false, id: 'T1' },
+          timestamp: 1_700_000_100,
+          status: 2,
+          message: new Uint8Array([0x0a, text.length, ...text]),
+        }
+        const mine: StoredMessage = {
+          ...incoming,
+          key: { remoteJid: ANN, fromMe: true, id: 'T2' },
+        }
+
+        yield* run(
+          clientOf([
+            WhatsAppEvent.MessagesUpsert({
+              messages: [stored, incoming, mine],
+              type: 'notify',
+            }),
+          ]),
+          store,
+          auth,
+          classification,
+        )
+
+        expect(yield* classification.dequeue(10)).toEqual([
+          {
+            chatJid: ANN,
+            messageId: 'them-T1',
+            key: incoming.key,
+            timestamp: 1_700_000_100,
+            attempts: 0,
+          },
+        ])
+      }),
+    ))
+
   it('applies each event after the one before it', () =>
     provided(
       Effect.gen(function* () {
         const auth = yield* AuthStore
+        const classification = yield* ClassificationStore
         const store = yield* ChatStore
         const first = WhatsAppEvent.PairingSuccess({
           me: { id: ANN, lid: undefined, name: 'First' },
@@ -211,7 +261,12 @@ describe('Projector.run', () => {
           me: { id: ANN, lid: undefined, name: 'Second' },
         })
 
-        yield* run(clientOf([first, qrCode, second]), store, auth)
+        yield* run(
+          clientOf([first, qrCode, second]),
+          store,
+          auth,
+          classification,
+        )
 
         expect((yield* SubscriptionRef.get(store.directory)).maybeMe).toEqual(
           Option.some(toMe({ id: ANN, name: 'Second' })),
@@ -223,6 +278,7 @@ describe('Projector.run', () => {
     provided(
       Effect.gen(function* () {
         const auth = yield* AuthStore
+        const classification = yield* ClassificationStore
         const { service, calls } = yield* instrumented(noFailure)
 
         yield* run(
@@ -237,6 +293,7 @@ describe('Projector.run', () => {
           ]),
           service,
           auth,
+          classification,
         )
 
         expect(yield* Ref.get(calls)).toBe(5)
@@ -247,6 +304,7 @@ describe('Projector.run', () => {
     provided(
       Effect.gen(function* () {
         const auth = yield* AuthStore
+        const classification = yield* ClassificationStore
         const { service, calls } = yield* instrumented(call =>
           call === 1
             ? Option.some(
@@ -260,6 +318,7 @@ describe('Projector.run', () => {
           clientOf([pairing, status, pairing]),
           service,
           auth,
+          classification,
         )
 
         expect(finished).toBeUndefined()
@@ -274,12 +333,13 @@ describe('Projector.run', () => {
     provided(
       Effect.gen(function* () {
         const auth = yield* AuthStore
+        const classification = yield* ClassificationStore
         const { service, calls } = yield* instrumented(call =>
           call === 1 ? Option.some(Effect.die('boom')) : Option.none(),
         )
         const store = yield* ChatStore
 
-        yield* run(clientOf([history, pairing]), service, auth)
+        yield* run(clientOf([history, pairing]), service, auth, classification)
 
         expect(yield* Ref.get(calls)).toBe(3)
         expect((yield* SubscriptionRef.get(store.directory)).maybeMe).toEqual(
@@ -292,9 +352,10 @@ describe('Projector.run', () => {
     provided(
       Effect.gen(function* () {
         const auth = yield* AuthStore
+        const classification = yield* ClassificationStore
         const store = yield* ChatStore
 
-        yield* run(clientOf([]), store, auth)
+        yield* run(clientOf([]), store, auth, classification)
 
         expect(yield* SubscriptionRef.get(store.directory)).toEqual(
           Directory.empty(),
@@ -306,6 +367,7 @@ describe('Projector.run', () => {
     provided(
       Effect.gen(function* () {
         const auth = yield* AuthStore
+        const classification = yield* ClassificationStore
         const store = yield* ChatStore
         const lid = Option.getOrThrow(decode('98765432109876@lid'))
         const kept: Directory.Directory = {
@@ -334,7 +396,7 @@ describe('Projector.run', () => {
             '98765432109876_reverse': '5491112345678',
           },
         })
-        yield* run(clientOf([]), store, auth)
+        yield* run(clientOf([]), store, auth, classification)
 
         const directory = yield* SubscriptionRef.get(store.directory)
 

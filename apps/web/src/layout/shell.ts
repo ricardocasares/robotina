@@ -19,6 +19,7 @@ import {
 } from '@robotina/ui'
 
 import { EngineState, describeRuntime } from '../ai/engine'
+import * as Classification from '../domain/classificationState'
 import * as Connectivity from '../domain/connectivity'
 import { DEFAULT_KIND } from '../domain/modelCatalogue'
 import {
@@ -66,6 +67,7 @@ export const Model = Schema.Struct({
   sheet: Dialog.Model,
   connectivityTip: Tooltip.Model,
   engineTip: Tooltip.Model,
+  classificationTip: Tooltip.Model,
 })
 export type Model = typeof Model.Type
 
@@ -98,6 +100,7 @@ export const init = (flags: Flags): Model => ({
   sheet: Dialog.init({ id: 'shell-sheet', isAnimated: true }),
   connectivityTip: Tooltip.init({ id: 'shell-connectivity-tip' }),
   engineTip: Tooltip.init({ id: 'shell-engine-tip' }),
+  classificationTip: Tooltip.init({ id: 'shell-classification-tip' }),
 })
 
 // MESSAGE
@@ -111,6 +114,7 @@ export const Message = defineMessageUnion({
   GotSheetMessage: { message: Dialog.Message },
   GotConnectivityTipMessage: { message: Tooltip.Message },
   GotEngineTipMessage: { message: Tooltip.Message },
+  GotClassificationTipMessage: { message: Tooltip.Message },
 })
 export type Message = typeof Message.Type
 
@@ -187,6 +191,15 @@ const foldEngineTip = Update.foldChild({
   foldOutMessage: ignoreTooltipOutMessage,
 })
 
+const foldClassificationTip = Update.foldChild({
+  update: Tooltip.update,
+  read: (model: Model) => Option.some(model.classificationTip),
+  write: (model, nextClassificationTip) =>
+    modifyFields(model, { classificationTip: () => nextClassificationTip }),
+  toParentMessage: message => Message.GotClassificationTipMessage({ message }),
+  foldOutMessage: ignoreTooltipOutMessage,
+})
+
 const openSheet = Update.foldChildStep({ update: Dialog.open, ...sheetFold })
 
 const closeSheet = Update.foldChildStep({ update: Dialog.close, ...sheetFold })
@@ -220,6 +233,9 @@ export const update = (model: Model, message: Message) =>
 
     GotEngineTipMessage: ({ message: tipMessage }) =>
       foldEngineTip(model, tipMessage),
+
+    GotClassificationTipMessage: ({ message: tipMessage }) =>
+      foldClassificationTip(model, tipMessage),
   })
 
 // VIEW
@@ -533,7 +549,43 @@ const engineStatus = (
     toParentMessage: message => Message.GotEngineTipMessage({ message }),
   })
 
-/** Both statuses in words, for a screen reader to announce when either changes. */
+const classificationIcon = (
+  classification: Classification.ClassificationState,
+): Html =>
+  Classification.ClassificationState.match(classification, {
+    Off: () => Icon.scale('text-muted-foreground'),
+    Idle: () => Icon.scale('text-brand'),
+    Working: () => Icon.scale('animate-pulse text-brand'),
+    Failed: () => Icon.scale('text-destructive'),
+  })
+
+const classificationStatus = (
+  model: Model,
+  classification: Classification.ClassificationState,
+  h: HtmlBuilder<Message>,
+): Html =>
+  h.submodel({
+    slotId: 'shell-classification-tip',
+    model: model.classificationTip,
+    view: Tooltip.view,
+    viewInputs: {
+      ariaLabel: Classification.label(classification),
+      anchor: STATUS_TIP_ANCHOR,
+      hasArrow: false,
+      buttonVariant: 'ghost',
+      buttonSize: 'icon',
+      toTrigger: ({ attributes, className }) =>
+        h.button(
+          [...attributes, h.Class(className)],
+          [classificationIcon(classification)],
+        ),
+      content: [Classification.describe(classification)],
+    },
+    toParentMessage: message =>
+      Message.GotClassificationTipMessage({ message }),
+  })
+
+/** The statuses in words, for a screen reader to announce when one changes. */
 const statusAnnouncement = (
   inputs: ViewInputs,
   h: HtmlBuilder<Message>,
@@ -541,7 +593,7 @@ const statusAnnouncement = (
   h.span(
     [h.Class('sr-only'), h.AriaLive('polite')],
     [
-      `${connectivityLabel(inputs.connectivity)}. ${engineLabel(inputs.engine)}.`,
+      `${connectivityLabel(inputs.connectivity)}. ${engineLabel(inputs.engine)}. ${Classification.label(inputs.classification)}.`,
     ],
   )
 
@@ -598,6 +650,7 @@ const topBar = (
           statusAnnouncement(inputs, h),
           connectivityStatus(model, inputs.connectivity, h),
           engineStatus(model, inputs.engine, h),
+          classificationStatus(model, inputs.classification, h),
           ...inputs.toHeaderActions(),
         ],
       ),
@@ -608,6 +661,7 @@ export type ViewInputs = Readonly<{
   route: AppRoute
   connectivity: Connectivity.Connectivity
   engine: EngineState
+  classification: Classification.ClassificationState
   /** The unread messages across the inbox, the badge on the Chat destination. */
   unreadCount: number
   /** The page name in the top bar. */

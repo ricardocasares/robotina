@@ -3,13 +3,17 @@ import { Subscription } from 'foldkit'
 
 import { Theme } from '@robotina/ui'
 
+import { Engine, type EngineService } from './ai/engine'
+import * as Worker from './classification/worker'
 import { streamConnectivity } from './domain/connectivity'
+import { isOwned } from './domain/ownership'
 import { maybeSince } from './domain/ownership'
 import { attemptOf, fromConnectionState, isAcquired } from './domain/session'
 import { Message } from './message'
 import type { Model } from './model'
 import * as ChatArea from './page/chat/page'
 import * as Settings from './page/settings/page'
+import { Database, type DatabaseService } from './whatsapp/database'
 import { SessionEvent, toSessionEvent } from './whatsapp/events'
 import { Session, type SessionService } from './whatsapp/session'
 import { TabLock, type TabLockService } from './whatsapp/tabLock'
@@ -151,8 +155,54 @@ const chatSubscriptions = Subscription.lift(ChatArea.subscriptions)<
   when: {
     directory: model => model.database._tag === 'Ready',
     events: model => isAcquired(model.session),
+    classifiers: model => model.database._tag === 'Ready',
+    verdicts: model => model.database._tag === 'Ready',
   },
 })
+
+/** The classification worker's states, from the engine and the database the resources hold. */
+const classificationMessages: Stream.Stream<
+  Message,
+  never,
+  EngineService | DatabaseService
+> = Stream.unwrap(
+  Effect.all([Engine.get, Database.get]).pipe(
+    Effect.map(([engine, database]) =>
+      Worker.start(engine, database).pipe(
+        Stream.map(state => Message.ChangedClassification({ state })),
+      ),
+    ),
+    Effect.catchTag('ResourceNotAvailable', () => Effect.succeed(Stream.empty)),
+  ),
+)
+
+/**
+ * Runs the classification worker while this tab owns Robotina and both the
+ * engine and the database are ready; a change to either restarts it, and
+ * the queue in the database makes a restart harmless.
+ */
+const classification = Subscription.make<
+  Model,
+  Message,
+  EngineService | DatabaseService
+>()(entry => ({
+  classification: entry(
+    { isReady: Schema.Boolean },
+    {
+      modelToDependencies: model => ({
+        isReady:
+          isOwned(model.ownership) &&
+          model.engine._tag === 'Ready' &&
+          model.database._tag === 'Ready',
+      }),
+      dependenciesToStream: ({ isReady }) =>
+        Stream.when(
+          classificationMessages,
+          Effect.sync(() => isReady),
+        ),
+    },
+  ),
+}))
 
 export const subscriptions = Subscription.aggregate(
   systemTheme,
@@ -161,4 +211,5 @@ export const subscriptions = Subscription.aggregate(
   tabLock,
   connection,
   chatSubscriptions,
+  classification,
 )

@@ -36,59 +36,66 @@ app adds are:
 
 ## Module map and ownership
 
-| File                                        | Owner      | Role                                                                                    |
-| ------------------------------------------- | ---------- | --------------------------------------------------------------------------------------- |
-| `index.html`, `src/styles.css`              | integrator | Document with the theme no-flash script; the design-system stylesheet.                  |
-| `vite.config.ts`                            | integrator | Tailwind, Foldkit, the module worker and the dependency pre-bundling rules.             |
-| `src/route.ts`                              | integrator | `AppRoute`, the routers, `urlToAppRoute`.                                               |
-| `src/ai/engine.ts`                          | integrator | `Engine` (client, cache, runtime), its layer, `acquire`, the tag, `EngineState`.        |
-| `src/ai/worker.ts`                          | integrator | The dedicated worker entry.                                                             |
-| `src/ai/download.ts`                        | integrator | `DownloadBus` (progress of downloads) and `download`: one model in a worker of its own. |
-| `src/domain/modelCatalogue.ts`              | integrator | `ModelKind`, `ModelEntry`, `CATALOGUE`, `toSpec`.                                       |
-| `src/domain/downloadState.ts`               | integrator | `DownloadState` and its reducer over `ProgressEvent`.                                   |
-| `src/domain/connectivity.ts`                | integrator | `Connectivity`, read and stream.                                                        |
-| `src/domain/bytes.ts`                       | integrator | `formatBytes`.                                                                          |
-| `src/domain/*.test.ts`, `src/route.test.ts` | domain     | Unit tests of the modules above; fixes to them come with a note.                        |
-| `src/entry.ts`, `src/main.ts`               | root       | `Runtime.makeApplication`; `Flags` and `init`.                                          |
-| `src/model.ts`, `src/message.ts`            | root       | The root Model and Message union.                                                       |
-| `src/update.ts`, `src/subscription.ts`      | root       | Routing, folds, the Engine Managed Resource, lifted subscriptions.                      |
-| `src/view.ts`, `src/layout/**`              | root       | The document, the shell (sidebar, top bar, sheet), the logo.                            |
-| `src/page/home.ts`, `src/page/notFound.ts`  | root       | The landing page and the fallback.                                                      |
-| `src/page/settings/page.ts`                 | root       | The settings area: section nav and the Models and WhatsApp page slots.                  |
-| `src/page/otherTab.ts`                      | root       | The notice a tab shows instead of the app while Robotina runs in another tab.           |
-| `src/scene.test.ts`, `src/story.test.ts`    | root       | Cross-page flows: routes, engine lifecycle, connectivity.                               |
-| `src/page/settings/models/**`               | models     | The Models page Submodel, its Commands, row view and tests.                             |
-| `src/domain/session.ts`                     | integrator | `Link`, `ConnectionSnapshot`, `SessionState` and its transitions.                       |
-| `src/domain/chatJid.ts`                     | integrator | `ChatJid`: a well-formed chat address, decoded once at the boundary.                    |
-| `src/domain/contact.ts`                     | directory  | `Contact`: what the phone knows about a person, and the name to show.                   |
-| `src/domain/chat.ts`                        | directory  | `Chat`, `Mute`, `LastMessage` and the reducers over history and app state.              |
-| `src/domain/directory.ts`                   | directory  | `Directory`: every chat and contact, name resolution, the event reducers.               |
-| `src/domain/phoneNumber.ts`                 | directory  | `PhoneNumber`: digits from a JID, formatted for display.                                |
-| `src/domain/chatFilter.ts`                  | directory  | `ChatFilter`: the chips over the list and the predicate each one applies.               |
-| `src/domain/chatMessage.ts`                 | thread     | `ChatMessage`, `MessageContent`, `DeliveryStatus`: a stored message decoded for the UI. |
-| `src/domain/thread.ts`                      | thread     | `Thread`: the loaded messages of one chat and where older ones come from.               |
-| `src/domain/messageTime.ts`                 | thread     | Clock, list and day labels for message timestamps.                                      |
-| `src/domain/mediaSize.ts`                   | thread     | `MediaSize`: an image's recorded size and the box the thread draws it in.               |
-| `src/domain/waveform.ts`                    | thread     | `Waveform`: a voice note's loudness samples and the bar heights drawn from them.        |
-| `src/domain/mediaState.ts`                  | thread     | `MediaState`: where the media of one message stands in the open thread.                 |
-| `src/domain/playback.ts`                    | thread     | `Playback`: the thread's one note player (audio, video notes) and its transitions.      |
-| `src/domain/ownership.ts`                   | integrator | `Ownership`: whether Robotina runs in this tab, and the tab lock's requirements.        |
-| `src/whatsapp/tabLock.ts`                   | integrator | The two Web Locks: the `TabLock` resource, `evictOtherTab`, `databaseLock`.             |
-| `src/whatsapp/database.ts`                  | integrator | The PGlite database, the `Database` resource, `DatabaseState`.                          |
-| `src/whatsapp/session.ts`                   | integrator | The WhatsApp client as the `Session` resource; the browser layers.                      |
-| `src/whatsapp/events.ts`                    | integrator | `WhatsAppEvent` → root and chat-page Messages.                                          |
-| `src/whatsapp/chatStore.ts`                 | store      | `ChatStore`: the `Directory` held in memory and persisted in SQL.                       |
-| `src/whatsapp/projector.ts`                 | store      | Folds the client's events into the `ChatStore`.                                         |
-| `src/whatsapp/mediaCache.ts`                | integrator | `MediaCache`: decrypted media in the Cache API and the object URLs it is shown from.    |
-| `src/page/chat/page.ts`                     | integrator | The chat area: link page or list + thread, the forwarded events, the clock.             |
-| `src/page/chat/link/**`                     | link       | The link page: QR code, countdown, pairing code, refresh.                               |
-| `src/page/chat/list/**`                     | list       | The chat list: search, filter chips, rows.                                              |
-| `src/page/chat/thread/**`                   | thread     | The conversation: header, messages and their media, loading older ones, the composer.   |
-| `src/domain/account.ts`                     | data       | `AccountDetails`: what the credentials say about the account and this device.           |
-| `src/domain/directorySummary.ts`            | data       | `DirectorySummary`: counts over the `Directory` for the WhatsApp settings page.         |
-| `src/page/settings/whatsapp/**`             | whatsapp   | The WhatsApp settings page: link, account details, unlink with confirmation.            |
-| `public/icon.svg`                           | integrator | The favicon.                                                                            |
-| `AGENTS.md`, `DESIGN.md`                    | integrator | These notes.                                                                            |
+| File                                        | Owner      | Role                                                                                     |
+| ------------------------------------------- | ---------- | ---------------------------------------------------------------------------------------- |
+| `index.html`, `src/styles.css`              | integrator | Document with the theme no-flash script; the design-system stylesheet.                   |
+| `vite.config.ts`                            | integrator | Tailwind, Foldkit, the module worker and the dependency pre-bundling rules.              |
+| `src/route.ts`                              | integrator | `AppRoute`, the routers, `urlToAppRoute`.                                                |
+| `src/ai/engine.ts`                          | integrator | `Engine` (client, cache, runtime), its layer, `acquire`, the tag, `EngineState`.         |
+| `src/ai/worker.ts`                          | integrator | The dedicated worker entry.                                                              |
+| `src/ai/download.ts`                        | integrator | `DownloadBus` (progress of downloads) and `download`: one model in a worker of its own.  |
+| `src/domain/modelCatalogue.ts`              | integrator | `ModelKind`, `ModelEntry`, `CATALOGUE`, `toSpec`.                                        |
+| `src/domain/downloadState.ts`               | integrator | `DownloadState` and its reducer over `ProgressEvent`.                                    |
+| `src/domain/connectivity.ts`                | integrator | `Connectivity`, read and stream.                                                         |
+| `src/domain/bytes.ts`                       | integrator | `formatBytes`.                                                                           |
+| `src/domain/*.test.ts`, `src/route.test.ts` | domain     | Unit tests of the modules above; fixes to them come with a note.                         |
+| `src/entry.ts`, `src/main.ts`               | root       | `Runtime.makeApplication`; `Flags` and `init`.                                           |
+| `src/model.ts`, `src/message.ts`            | root       | The root Model and Message union.                                                        |
+| `src/update.ts`, `src/subscription.ts`      | root       | Routing, folds, the Engine Managed Resource, lifted subscriptions.                       |
+| `src/view.ts`, `src/layout/**`              | root       | The document, the shell (sidebar, top bar, sheet), the logo.                             |
+| `src/page/home.ts`, `src/page/notFound.ts`  | root       | The landing page and the fallback.                                                       |
+| `src/page/settings/page.ts`                 | root       | The settings area: section nav and the Models and WhatsApp page slots.                   |
+| `src/page/otherTab.ts`                      | root       | The notice a tab shows instead of the app while Robotina runs in another tab.            |
+| `src/scene.test.ts`, `src/story.test.ts`    | root       | Cross-page flows: routes, engine lifecycle, connectivity.                                |
+| `src/page/settings/models/**`               | models     | The Models page Submodel, its Commands, row view and tests.                              |
+| `src/domain/session.ts`                     | integrator | `Link`, `ConnectionSnapshot`, `SessionState` and its transitions.                        |
+| `src/domain/chatJid.ts`                     | integrator | `ChatJid`: a well-formed chat address, decoded once at the boundary.                     |
+| `src/domain/contact.ts`                     | directory  | `Contact`: what the phone knows about a person, and the name to show.                    |
+| `src/domain/chat.ts`                        | directory  | `Chat`, `Mute`, `LastMessage` and the reducers over history and app state.               |
+| `src/domain/directory.ts`                   | directory  | `Directory`: every chat and contact, name resolution, the event reducers.                |
+| `src/domain/phoneNumber.ts`                 | directory  | `PhoneNumber`: digits from a JID, formatted for display.                                 |
+| `src/domain/chatFilter.ts`                  | directory  | `ChatFilter`: the chips over the list and the predicate each one applies.                |
+| `src/domain/chatMessage.ts`                 | thread     | `ChatMessage`, `MessageContent`, `DeliveryStatus`: a stored message decoded for the UI.  |
+| `src/domain/thread.ts`                      | thread     | `Thread`: the loaded messages of one chat and where older ones come from.                |
+| `src/domain/messageTime.ts`                 | thread     | Clock, list and day labels for message timestamps.                                       |
+| `src/domain/mediaSize.ts`                   | thread     | `MediaSize`: an image's recorded size and the box the thread draws it in.                |
+| `src/domain/waveform.ts`                    | thread     | `Waveform`: a voice note's loudness samples and the bar heights drawn from them.         |
+| `src/domain/mediaState.ts`                  | thread     | `MediaState`: where the media of one message stands in the open thread.                  |
+| `src/domain/playback.ts`                    | thread     | `Playback`: the thread's one note player (audio, video notes) and its transitions.       |
+| `src/domain/ownership.ts`                   | integrator | `Ownership`: whether Robotina runs in this tab, and the tab lock's requirements.         |
+| `src/whatsapp/tabLock.ts`                   | integrator | The two Web Locks: the `TabLock` resource, `evictOtherTab`, `databaseLock`.              |
+| `src/whatsapp/database.ts`                  | integrator | The PGlite database, the `Database` resource, `DatabaseState`.                           |
+| `src/whatsapp/session.ts`                   | integrator | The WhatsApp client as the `Session` resource; the browser layers.                       |
+| `src/whatsapp/events.ts`                    | integrator | `WhatsAppEvent` → root and chat-page Messages.                                           |
+| `src/whatsapp/chatStore.ts`                 | store      | `ChatStore`: the `Directory` held in memory and persisted in SQL.                        |
+| `src/whatsapp/projector.ts`                 | store      | Folds the client's events into the `ChatStore`.                                          |
+| `src/whatsapp/mediaCache.ts`                | integrator | `MediaCache`: decrypted media in the Cache API and the object URLs it is shown from.     |
+| `src/domain/classifier.ts`                  | integrator | `Classifier`, `Kind`: a question in one of three shapes, as an `effect/ai` `Decision`.   |
+| `src/domain/verdict.ts`                     | integrator | `Verdict`, `Answer`: what the model answered for one message and one classifier.         |
+| `src/domain/classificationInput.ts`         | integrator | `Input`: the JSON state the model reads; eligibility, context and the budget cut.        |
+| `src/domain/classificationState.ts`         | integrator | `ClassificationState`: where the worker stands, for the shell's icon.                    |
+| `src/classification/store.ts`               | integrator | `ClassificationStore`: classifiers, the work queue and the verdicts, in SQL or memory.   |
+| `src/classification/worker.ts`              | integrator | The worker: drains the queue through the decision model on the engine; its state stream. |
+| `src/classification/fixture.ts`             | integrator | The classifiers seeded into an empty store until the editor exists.                      |
+| `src/page/chat/page.ts`                     | integrator | The chat area: link page or list + thread, the forwarded events, the clock.              |
+| `src/page/chat/link/**`                     | link       | The link page: QR code, countdown, pairing code, refresh.                                |
+| `src/page/chat/list/**`                     | list       | The chat list: search, filter chips, rows.                                               |
+| `src/page/chat/thread/**`                   | thread     | The conversation: header, messages and their media, loading older ones, the composer.    |
+| `src/domain/account.ts`                     | data       | `AccountDetails`: what the credentials say about the account and this device.            |
+| `src/domain/directorySummary.ts`            | data       | `DirectorySummary`: counts over the `Directory` for the WhatsApp settings page.          |
+| `src/page/settings/whatsapp/**`             | whatsapp   | The WhatsApp settings page: link, account details, unlink with confirmation.             |
+| `public/icon.svg`                           | integrator | The favicon.                                                                             |
+| `AGENTS.md`, `DESIGN.md`                    | integrator | These notes.                                                                             |
 
 A task touches only the files its owner column names. A contract another
 module depends on (an export, a type, a Message) changes through the
@@ -781,7 +788,8 @@ module-level `Layer.MemoMap` (`src/whatsapp/database.ts` exports it), which
 reference-counts what it builds: the database layer is built once and
 survives every reconnection, because the `database` resource holds it.
 
-- **`database`** (`Database` tag, `src/whatsapp/database.ts`): requirements
+- **`database`** (`Database` tag, `src/whatsapp/database.ts`; the value also
+  holds `classification`, the `ClassificationStore`): requirements
   `Option<null>`, `Some` while this tab owns Robotina (see
   [One tab at a time](#one-tab-at-a-time)), so it is acquired once the tab
   lock is granted and released when another tab takes over. `acquire` builds
@@ -1379,6 +1387,72 @@ push name, `notify` in history and `pushName` on a message), then by a
 verified business name, then by the number. LID chats are resolved to the
 phone-number contact through `Directory.lidToPn`, fed by the history's
 mappings and the app state's `LidMapping` and `Contact` actions.
+
+## Classification
+
+The plan and the spike behind it are in [`CLASSIFICATION.md`](./CLASSIFICATION.md);
+this section holds what the first slice built and the contracts it added.
+Robotina scores every incoming message with text against the enabled
+classifiers (questions the person writes; the fixture's three until the
+editor exists), with the kev 0.6B decision model on the shared engine, and
+files one `Verdict` per message and classifier.
+
+- **Domain** (`src/domain/`): `Classifier` (`id`, `name`, `question`,
+  `kind: Choice { options } | Score { levels } | YesNo { maybeYes, maybeNo }`,
+  `isEnabled`, `showsInChat`, `version`, `updatedAt`) with `toDecision`
+  (classify, rate, probability) and `toDecisions` (the enabled ones keyed by
+  id); `Verdict` (`chatJid`, `messageId` = `ChatMessage.idOf`, `timestamp`,
+  `classifierId`, `version`, `modelId`, `answer`, `decidedAt`) with
+  `Answer = Choice | Score | YesNo`, `labelOf`, `strengthOf` (the
+  probability of the answer shown) and `fromOutcome` (a settled decision's
+  outcome as the kind expects it); `ClassificationInput` (`Input = { chat:
+{ name, kind }, earlier: [{ from, text }], message: { from, text, sentAt } }`,
+  `isEligible`: incoming, person or group chat, with text; `textOf`: text,
+  captions, file names; `build`; `trim` to a budget, oldest context first);
+  `ClassificationState = Off { reason } | Idle | Working { pending } | Failed { reason }`.
+- **The store** (`src/classification/store.ts`): `ClassificationStore`, the
+  fourth store of the database resource (`Database.classification`), over
+  `app_classifiers(id, data)`, `app_classification_queue(chat_jid,
+message_id, key, timestamp, attempts, maybe_error)` and
+  `app_verdicts(chat_jid, message_id, classifier_id, version, timestamp,
+label, strength, data)`. `classifiers` is a `SubscriptionRef`;
+  `enqueue` adds jobs (`ON CONFLICT DO NOTHING`) and wakes `awaitWork`;
+  `dequeue(limit)` hands out the oldest jobs under `MAX_ATTEMPTS` (3);
+  `settle(job, verdicts)` writes the verdicts and deletes the job in one
+  transaction and publishes them on `verdicts`; `fail(job, reason)` counts
+  an attempt; `verdictsOf(messageIds)`; `clear` forgets jobs and verdicts
+  (the account wipe calls it) but keeps the classifiers. An empty
+  classifier table is seeded with `FIXTURE_CLASSIFIERS` when the layer builds.
+- **The projector** enqueues the eligible messages of every `MessagesUpsert`
+  after folding it into the directory (`Projector.run` takes the store).
+- **The worker** (`src/classification/worker.ts`) is a root subscription,
+  not a Managed Resource: `Worker.start(engine, database)` is a stream of
+  `ClassificationState` the root runs while the tab owns Robotina and the
+  engine and the database are `Ready` (`ChangedClassification { state }` →
+  `model.classification`). It waits (checking every `IDLE_WAIT`, 10 s)
+  until `client.isCached` says kev 0.6B is downloaded, builds
+  `TransformersDecisionModel.layer` over the engine's client (the model
+  stays resident for the stream's life), then loops: no enabled
+  classifier → `Off`; else report `Working { pending }` or `Idle`, take a
+  batch of `BATCH_SIZE` (8) jobs, and for each read the message and up to
+  `CONTEXT_MESSAGES` (12) bubbles before it, build and trim the `Input`
+  (`CHARACTER_BUDGET`, 8,000 characters), `DecisionModel.decideSettled`
+  over `toDecisions`, and `settle`; a failure marks the job and moves on.
+  An empty batch waits on `awaitWork`. The queue is the worker's whole
+  state, so a tab closed mid-run loses nothing and a restart is harmless.
+- **The shell** shows a third status icon (`Icon.scale`, grey off, brand
+  idle, pulsing while working, red failed) with `ClassificationState.describe`
+  in its tooltip, announced with the other two.
+- **The thread** keeps `verdicts: Record<messageId, Array<Verdict>>`: a
+  page's verdicts ride with it (`LoadMessages` reads `verdictsOf` the
+  incoming messages and `CompletedLoadMessages` carries `verdicts`), and
+  the chat area's `verdicts` subscription (the store's stream, while the
+  database is ready) reaches the open thread through `receiveVerdicts`.
+  The chat area also keeps `classifiers` (its `classifiers` subscription)
+  and passes them to the thread's `ViewInputs`; a bubble shows one `Badge`
+  per classifier with `showsInChat` that has a verdict (`Área: ventas 86%`,
+  the distribution as the title), and `Row.estimatedHeightPx` takes
+  whether a row has chips.
 
 ## The WhatsApp settings page
 

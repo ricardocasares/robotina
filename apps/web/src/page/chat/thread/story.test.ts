@@ -30,6 +30,7 @@ import type {
   WhatsAppClient,
 } from '@robotina/whatsapp'
 
+import { ClassificationStore } from '../../../classification/store'
 import { decode } from '../../../domain/chatJid'
 import type { ChatJid } from '../../../domain/chatJid'
 import {
@@ -173,7 +174,14 @@ const completedLoad = (
   maybeBefore: Option.Option<number>,
   chatJid: ChatJid = CHAT,
   chatJids: ReadonlyArray<ChatJid> = [chatJid],
-) => Message.CompletedLoadMessages({ chatJid, chatJids, maybeBefore, messages })
+) =>
+  Message.CompletedLoadMessages({
+    chatJid,
+    chatJids,
+    maybeBefore,
+    messages,
+    verdicts: [],
+  })
 
 const olderOf = (current: Model): OlderMessages => current.thread.older
 
@@ -999,6 +1007,7 @@ describe('Commands', () => {
         AuthStore.layerMemory,
         MessageStore.layerMemory,
         ChatStore.layerMemory,
+        ClassificationStore.layerMemory,
       ),
     )
 
@@ -1006,6 +1015,7 @@ describe('Commands', () => {
       auth: Context.get(context, AuthStore),
       messages: Context.get(context, MessageStore),
       chats: Context.get(context, ChatStore),
+      classification: Context.get(context, ClassificationStore),
       link: Link.Unlinked(),
     }
   })
@@ -2036,6 +2046,7 @@ describe('DownloadMedia', () => {
         AuthStore.layerMemory,
         MessageStore.layerMemory,
         ChatStore.layerMemory,
+        ClassificationStore.layerMemory,
       ),
     )
 
@@ -2043,6 +2054,7 @@ describe('DownloadMedia', () => {
       auth: Context.get(context, AuthStore),
       messages: Context.get(context, MessageStore),
       chats: Context.get(context, ChatStore),
+      classification: Context.get(context, ClassificationStore),
       link: Link.Unlinked(),
     }
   })

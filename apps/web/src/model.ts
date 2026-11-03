@@ -3,6 +3,7 @@ import { Schema } from 'effect'
 import { Menu, Theme } from '@robotina/ui'
 
 import { EngineState } from './ai/engine'
+import { ClassificationState } from './domain/classificationState'
 import { Connectivity } from './domain/connectivity'
 import { Ownership } from './domain/ownership'
 import { SessionState } from './domain/session'
@@ -18,6 +19,7 @@ export const Model = Schema.Struct({
   themeMenu: Menu.Model,
   connectivity: Connectivity,
   engine: EngineState,
+  classification: ClassificationState,
   ownership: Ownership,
   database: DatabaseState,
   session: SessionState,

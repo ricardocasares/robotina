@@ -540,10 +540,20 @@ Each one is usable on its own and lands as its own branch.
    context, no catch-all option, yes/no over scales where possible, kev
    0.6B is enough to start. Still owed: the same run on twenty real
    messages from the person's chats, which the Tests tab will make routine.
-1. **Pipeline**: domain modules, the store, the projector fold, the
-   worker resource, the shell icon, verdict chips in the thread. The
-   classifiers come from a fixture until the editor exists. Proves
-   durability: close the tab mid-run, reopen, the queue drains.
+1. **Pipeline**: done (`web: classify incoming messages…`). The domain
+   modules, the store with its three tables, the projector fold, the
+   worker, the shell icon and the chips in the thread, with the fixture's
+   three classifiers seeded into an empty store. Where it departs from the
+   text above: the worker is a root subscription (gated on the engine, the
+   database and ownership) rather than a Managed Resource, since nothing
+   else needs a handle to it and a subscription already comes and goes with
+   its dependencies; a page's verdicts ride with the page (`LoadMessages`
+   reads them) rather than through a second command; and the chips put the
+   distribution in a title, the tooltip waits for the builder slice. The
+   context budget is counted in characters for now, not tokens. Verified in
+   the browser up to the worker waiting for the model (the Claude pane
+   cannot cache a 335 MB file); the drain was proven by the store and
+   worker tests.
 2. **Builder**: the Classifiers section, list and editor with the try-it
    panel. Versioning and the stale notice.
 3. **Navigation**: the chat list filter, the thread's next-match and chips

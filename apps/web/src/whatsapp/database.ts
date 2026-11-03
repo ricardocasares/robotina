@@ -12,6 +12,11 @@ import type {
   MessageStoreError,
 } from '@robotina/whatsapp'
 
+import {
+  ClassificationStore,
+  type ClassificationStoreError,
+  type ClassificationStoreService,
+} from '../classification/store'
 import { Link, toMe } from '../domain/session'
 import {
   ChatStore,
@@ -53,22 +58,25 @@ export type DatabaseError =
   | AuthStoreError
   | MessageStoreError
   | ChatStoreError
+  | ClassificationStoreError
   | TabLockError
 
-/** The three stores over one PGlite client. */
+/** The four stores over one PGlite client. */
 export const layer: Layer.Layer<
-  AuthStore | MessageStore | ChatStore,
+  AuthStore | MessageStore | ChatStore | ClassificationStore,
   DatabaseError
 > = Layer.mergeAll(
   AuthStore.layerSql,
   MessageStore.layerSql,
   ChatStore.layerSql,
+  ClassificationStore.layerSql,
 ).pipe(Layer.provide(sqlClient))
 
 export type Database = Readonly<{
   auth: AuthStore['Service']
   messages: MessageStore['Service']
   chats: ChatStoreService
+  classification: ClassificationStoreService
   /** Whether the stored credentials belong to a linked account, read once while acquiring. */
   link: Link
 }>
@@ -96,9 +104,16 @@ export const acquire: Effect.Effect<Database, DatabaseError, Scope.Scope> =
     const auth = Context.get(context, AuthStore)
     const messages = Context.get(context, MessageStore)
     const chats = Context.get(context, ChatStore)
+    const classification = Context.get(context, ClassificationStore)
     const maybeCreds = yield* auth.creds
 
-    return { auth, messages, chats, link: linkOf(maybeCreds) }
+    return {
+      auth,
+      messages,
+      chats,
+      classification,
+      link: linkOf(maybeCreds),
+    }
   })
 
 export const Database = ManagedResource.tag<Database>()('Database')

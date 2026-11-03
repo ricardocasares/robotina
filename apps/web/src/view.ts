@@ -125,6 +125,7 @@ const app = (model: Model, h: HtmlBuilder<Message>): Document => ({
       route: model.route,
       connectivity: model.connectivity,
       engine: model.engine,
+      classification: model.classification,
       unreadCount: ChatArea.unreadCount(model.chat),
       title: pageTitle(model.route),
       toHeaderActions: () => [ThemeMenu.view(model, h)],

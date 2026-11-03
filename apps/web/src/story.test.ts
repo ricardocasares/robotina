@@ -10,6 +10,7 @@ import { Menu } from '@robotina/ui'
 
 import { EngineState } from './ai/engine'
 import { decode as decodeJid } from './domain/chatJid'
+import { ClassificationState } from './domain/classificationState'
 import { Ownership } from './domain/ownership'
 import { ConnectionSnapshot, Link, SessionState } from './domain/session'
 import * as Shell from './layout/shell'
@@ -58,6 +59,7 @@ const startingModel: Model = {
   themeMenu: Menu.init({ id: 'theme-menu', isAnimated: true }),
   connectivity: 'Online',
   engine: EngineState.Starting(),
+  classification: ClassificationState.Off({ reason: 'starting' }),
   ownership: Ownership.Claiming(),
   database: DatabaseState.Starting(),
   session: SessionState.Idle(),

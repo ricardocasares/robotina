@@ -16,8 +16,10 @@ import type {
   WhatsAppEvent,
 } from '@robotina/whatsapp'
 
+import type { ClassificationStoreService, Job } from '../classification/store'
 import { type ChatJid, decode, isLid, userOf } from '../domain/chatJid'
 import * as ChatMessage from '../domain/chatMessage'
+import { isEligible } from '../domain/classificationInput'
 import * as Directory from '../domain/directory'
 import { toMe } from '../domain/session'
 import type { ChatStoreService } from './chatStore'
@@ -97,6 +99,45 @@ const handle = (chats: ChatStoreService, event: WhatsAppEvent) =>
         Effect.annotateLogs({ event: event._tag, defect: String(defect) }),
       ),
     ),
+  )
+
+const toJob = (message: ChatMessage.ChatMessage): Job => ({
+  chatJid: message.chatJid,
+  messageId: ChatMessage.idOf(message.key),
+  key: message.key,
+  timestamp: message.timestamp,
+  attempts: 0,
+})
+
+/** The live messages a decision model should read go on the classification queue; a store failure is logged and the next event is processed. */
+const enqueue = (
+  classification: ClassificationStoreService,
+  event: WhatsAppEvent,
+): Effect.Effect<void> =>
+  Match.value(event).pipe(
+    Match.withReturnType<Effect.Effect<void>>(),
+    Match.tag('MessagesUpsert', ({ messages }) =>
+      classification
+        .enqueue(
+          pipe(
+            messages,
+            Array.map(ChatMessage.fromStored),
+            Array.getSomes,
+            Array.filter(isEligible),
+            Array.map(toJob),
+          ),
+        )
+        .pipe(
+          Effect.catchTag('ClassificationStoreError', error =>
+            Effect.logWarning(
+              'the classification queue did not take an event',
+            ).pipe(
+              Effect.annotateLogs({ event: event._tag, reason: error.reason }),
+            ),
+          ),
+        ),
+    ),
+    Match.orElse(() => Effect.void),
   )
 
 /** The client files the LID to phone-number pairs it learns from stanzas under this key, by `${lidUser}_reverse`. */
@@ -190,12 +231,14 @@ export const run = (
   client: WhatsAppClient['Service'],
   chats: ChatStoreService,
   auth: AuthStore['Service'],
+  classification: ClassificationStoreService,
 ): Effect.Effect<void> =>
   foldKeptDuplicates(chats).pipe(
     Effect.andThen(reconcileLidMappings(chats, auth)),
     Effect.andThen(
       Stream.runForEach(client.events, event =>
         handle(chats, event).pipe(
+          Effect.andThen(enqueue(classification, event)),
           Effect.andThen(
             mayFileUnderLid(event)
               ? reconcileLidMappings(chats, auth)

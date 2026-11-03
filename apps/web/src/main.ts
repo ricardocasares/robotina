@@ -6,6 +6,7 @@ import { Menu, Theme } from '@robotina/ui'
 
 import type { DownloadBus } from './ai/download'
 import { type EngineService, EngineState } from './ai/engine'
+import { ClassificationState } from './domain/classificationState'
 import { Connectivity, readConnectivity } from './domain/connectivity'
 import { Ownership } from './domain/ownership'
 import { SessionState } from './domain/session'
@@ -38,6 +39,9 @@ export const flags: Effect.Effect<Flags> = Effect.all({
 
 // INIT
 
+/** Why classification is off before the worker has reported anything. */
+const STARTING = 'starting'
+
 export const init: Runtime.RoutingApplicationInit<
   Model,
   Message,
@@ -53,6 +57,7 @@ export const init: Runtime.RoutingApplicationInit<
     themeMenu: Menu.init({ id: 'theme-menu', isAnimated: true }),
     connectivity: flags.connectivity,
     engine: EngineState.Starting(),
+    classification: ClassificationState.Off({ reason: STARTING }),
     ownership: Ownership.Claiming(),
     database: DatabaseState.Starting(),
     session: SessionState.Idle(),

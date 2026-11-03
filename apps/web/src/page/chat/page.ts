@@ -22,6 +22,7 @@ import { MessageKey } from '@robotina/whatsapp'
 
 import { ChatJid } from '../../domain/chatJid'
 import { ChatMessage, DeliveryStatus } from '../../domain/chatMessage'
+import { Classifier } from '../../domain/classifier'
 import {
   Directory,
   aliasesOf,
@@ -32,6 +33,7 @@ import {
   unreadTotal,
 } from '../../domain/directory'
 import { Link, SessionState } from '../../domain/session'
+import { Verdict } from '../../domain/verdict'
 import { type ChatRoute, chatRouter } from '../../route'
 import {
   Database,
@@ -68,6 +70,7 @@ export const Model = Schema.Struct({
   directory: Directory,
   nowSeconds: Schema.Int,
   maybeSyncProgress: Schema.Option(Schema.Int),
+  classifiers: Schema.Array(Classifier),
 })
 export type Model = typeof Model.Type
 
@@ -78,6 +81,7 @@ export const init = (): Model => ({
   directory: emptyDirectory(),
   nowSeconds: 0,
   maybeSyncProgress: Option.none(),
+  classifiers: [],
 })
 
 // MESSAGE
@@ -95,6 +99,8 @@ export const Message = defineMessageUnion({
     maybeProgress: Schema.Option(Schema.Int),
   },
   Ticked: { nowSeconds: Schema.Int },
+  ChangedClassifiers: { classifiers: Schema.Array(Classifier) },
+  ReceivedVerdicts: { verdicts: Schema.Array(Verdict) },
   ClickedReconnect: {},
   CompletedMarkChatRead: { jid: ChatJid },
   FailedMarkChatRead: { jid: ChatJid, reason: Schema.String },
@@ -244,6 +250,13 @@ const foldThreadHistoryComplete = Update.foldChildStep({
   update: ThreadPage.informHistoryComplete,
   ...threadFold,
 })
+
+const foldThreadVerdicts = (verdicts: ReadonlyArray<Verdict>): UpdateStep =>
+  Update.foldChildStep({
+    update: (thread: ThreadPage.Model) =>
+      ThreadPage.receiveVerdicts(thread, verdicts),
+    ...threadFold,
+  })
 
 const foldLinkQrCode = (qr: string): UpdateStep =>
   Update.foldChildStep({
@@ -488,6 +501,12 @@ export const update = (model: Model, message: Message) =>
       model: modifyFields(model, { nowSeconds: () => nowSeconds }),
     }),
 
+    ChangedClassifiers: ({ classifiers }) => ({
+      model: modifyFields(model, { classifiers: () => classifiers }),
+    }),
+
+    ReceivedVerdicts: ({ verdicts }) => foldThreadVerdicts(verdicts)(model),
+
     ClickedReconnect: () => ({
       model,
       outMessage: OutMessage.RequestedReconnect(),
@@ -510,6 +529,38 @@ const directoryChanges: Stream.Stream<Message, never, DatabaseService> =
       Effect.map(({ chats }) =>
         SubscriptionRef.changes(chats.directory).pipe(
           Stream.map(directory => Message.ChangedDirectory({ directory })),
+        ),
+      ),
+      Effect.catchTag('ResourceNotAvailable', () =>
+        Effect.succeed(Stream.empty),
+      ),
+    ),
+  )
+
+/** The classifiers, the current ones first, from the store the database holds. */
+const classifierChanges: Stream.Stream<Message, never, DatabaseService> =
+  Stream.unwrap(
+    Database.get.pipe(
+      Effect.map(({ classification }) =>
+        SubscriptionRef.changes(classification.classifiers).pipe(
+          Stream.map(classifiers =>
+            Message.ChangedClassifiers({ classifiers }),
+          ),
+        ),
+      ),
+      Effect.catchTag('ResourceNotAvailable', () =>
+        Effect.succeed(Stream.empty),
+      ),
+    ),
+  )
+
+/** Every batch of verdicts the worker settles. */
+const verdictBatches: Stream.Stream<Message, never, DatabaseService> =
+  Stream.unwrap(
+    Database.get.pipe(
+      Effect.map(({ classification }) =>
+        classification.verdicts.pipe(
+          Stream.map(verdicts => Message.ReceivedVerdicts({ verdicts })),
         ),
       ),
       Effect.catchTag('ResourceNotAvailable', () =>
@@ -569,6 +620,20 @@ const ownSubscriptions = Subscription.make<Model, Message, Requirements>()(
       {
         modelToDependencies: () => ({}),
         dependenciesToStream: () => clockTicks,
+      },
+    ),
+    classifiers: entry(
+      {},
+      {
+        modelToDependencies: () => ({}),
+        dependenciesToStream: () => classifierChanges,
+      },
+    ),
+    verdicts: entry(
+      {},
+      {
+        modelToDependencies: () => ({}),
+        dependenciesToStream: () => verdictBatches,
       },
     ),
   }),
@@ -888,6 +953,7 @@ const thread = (
             directory: model.directory,
             session: inputs.session,
             nowSeconds: model.nowSeconds,
+            classifiers: model.classifiers,
           },
           toParentMessage: message => Message.GotThreadMessage({ message }),
         }),

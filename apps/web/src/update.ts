@@ -8,6 +8,7 @@ import { Theme } from '@robotina/ui'
 
 import type { DownloadBus } from './ai/download'
 import { type EngineService, EngineState } from './ai/engine'
+import type { ClassificationState } from './domain/classificationState'
 import type { ModelKind } from './domain/modelCatalogue'
 import { Ownership, isOwned } from './domain/ownership'
 import {
@@ -137,8 +138,11 @@ export const Logout = Command.define('Logout', {
 export const ForgetAccount = Command.define('ForgetAccount', {
   messages: [Message.CompletedForgetAccount, Message.FailedForgetAccount],
   execute: Database.get.pipe(
-    Effect.flatMap(({ auth, messages, chats }) =>
-      Effect.all([auth.clear, messages.clear, chats.clear], { discard: true }),
+    Effect.flatMap(({ auth, messages, chats, classification }) =>
+      Effect.all(
+        [auth.clear, messages.clear, chats.clear, classification.clear],
+        { discard: true },
+      ),
     ),
     Effect.andThen(MediaCache.use(({ clear }) => clear)),
     Effect.as(Message.CompletedForgetAccount()),
@@ -599,6 +603,12 @@ const setEngine =
   (engine: EngineState): UpdateStep =>
   model => ({ model: modifyFields(model, { engine: () => engine }) })
 
+const setClassification =
+  (classification: ClassificationState): UpdateStep =>
+  model => ({
+    model: modifyFields(model, { classification: () => classification }),
+  })
+
 export const update = (model: Model, message: Message) =>
   Message.match<UpdateReturn>(message, {
     ClickedLink: ({ request }) =>
@@ -643,6 +653,8 @@ export const update = (model: Model, message: Message) =>
     StoppedEngine: () => ({ model }),
 
     ClickedRestartEngine: () => restartEngine(model),
+
+    ChangedClassification: ({ state }) => setClassification(state)(model),
 
     GrantedTabLock: ({ since }) => takeOwnership(since)(model),
 

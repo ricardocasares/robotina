@@ -15,6 +15,7 @@ import { BrowserCrypto, BrowserSocket } from '@effect/platform-browser'
 import { AuthStore, WebVersion, WhatsAppClient } from '@robotina/whatsapp'
 import type { ConnectionError } from '@robotina/whatsapp'
 
+import { ClassificationStore } from '../classification/store'
 import { type ConnectionSnapshot, fromConnectionState } from '../domain/session'
 import { ChatStore } from './chatStore'
 import { type DatabaseError, layer as database, memoMap } from './database'
@@ -100,9 +101,10 @@ export const acquire: Effect.Effect<
   const client = Context.get(clientContext, WhatsAppClient)
   const chats = Context.get(databaseContext, ChatStore)
   const auth = Context.get(databaseContext, AuthStore)
+  const classification = Context.get(databaseContext, ClassificationStore)
 
   const projector = yield* Effect.forkIn(
-    Projector.run(client, chats, auth),
+    Projector.run(client, chats, auth, classification),
     clientScope,
   )
 

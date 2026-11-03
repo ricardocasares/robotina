@@ -44,6 +44,7 @@ import type {
   StoredMessage,
 } from '@robotina/whatsapp'
 
+import type { ClassificationStoreError } from '../../../classification/store'
 import type { Chat } from '../../../domain/chat'
 import { ChatJid } from '../../../domain/chatJid'
 import {
@@ -55,6 +56,7 @@ import {
   idOf,
   showsMedia,
 } from '../../../domain/chatMessage'
+import type { Classifier } from '../../../domain/classifier'
 import * as Directory from '../../../domain/directory'
 import {
   MediaState,
@@ -69,6 +71,7 @@ import * as PhoneNumber from '../../../domain/phoneNumber'
 import * as Playback from '../../../domain/playback'
 import { type SessionState, isConnected } from '../../../domain/session'
 import * as Thread from '../../../domain/thread'
+import { Verdict, labelOf, strengthOf } from '../../../domain/verdict'
 import { chatRouter } from '../../../route'
 import { Database, type DatabaseService } from '../../../whatsapp/database'
 import {
@@ -130,6 +133,7 @@ export const Model = Schema.Struct({
   send: SendState,
   media: Schema.Record(Schema.String, MediaState), // by `idOf(key)`
   playback: Playback.Playback,
+  verdicts: Schema.Record(Schema.String, Schema.Array(Verdict)), // by `idOf(key)`
 })
 export type Model = typeof Model.Type
 
@@ -149,6 +153,7 @@ export const init = (
   send: SendState.Idle(),
   media: {},
   playback: Playback.Playback.Idle(),
+  verdicts: {},
 })
 
 // MESSAGE
@@ -160,6 +165,7 @@ export const Message = defineMessageUnion({
     chatJids: Schema.Array(ChatJid),
     maybeBefore: Schema.Option(Schema.Int),
     messages: Schema.Array(ChatMessage),
+    verdicts: Schema.Array(Verdict),
   },
   FailedLoadMessages: {
     chatJid: ChatJid,
@@ -225,6 +231,7 @@ const NOT_SHOWN_AFTER_SENDING = 'The message was sent, but it cannot be shown'
 type CommandFailure =
   | ManagedResource.ResourceNotAvailable
   | MessageStoreError
+  | ClassificationStoreError
   | SendError
   | OldestMessageNotStored
 
@@ -236,6 +243,10 @@ const describeFailure = (failure: CommandFailure): string =>
     Match.tag(
       'MessageStoreError',
       ({ reason }) => `The messages could not be read: ${reason}`,
+    ),
+    Match.tag(
+      'ClassificationStoreError',
+      ({ reason }) => `The verdicts could not be read: ${reason}`,
     ),
     Match.tag('SendError', error =>
       error.reason === 'NotConnected' ? NOT_CONNECTED : error.message,
@@ -267,6 +278,16 @@ const byNewest: Order.Order<StoredMessage> = Order.mapInput(
 )
 
 /** The pages of every address merged into the one page the thread asked for: newest first, `PAGE_SIZE` long. */
+/** The ids the verdicts of a page are filed under: its incoming messages'. */
+const incomingIdsOf = (
+  page: ReadonlyArray<ChatMessage>,
+): ReadonlyArray<string> =>
+  pipe(
+    page,
+    Array.filter(message => !message.isFromMe),
+    Array.map(message => idOf(message.key)),
+  )
+
 const newestPage = (
   stored: ReadonlyArray<StoredMessage>,
 ): ReadonlyArray<ChatMessage> =>
@@ -296,7 +317,7 @@ export const LoadMessages = Command.define('LoadMessages', {
   messages: [Message.CompletedLoadMessages, Message.FailedLoadMessages],
   execute: ({ chatJid, chatJids, maybeBefore }) =>
     Database.get.pipe(
-      Effect.flatMap(({ messages }) =>
+      Effect.flatMap(({ messages, classification }) =>
         Effect.forEach(chatJids, jid =>
           messages.list(
             jid,
@@ -308,14 +329,22 @@ export const LoadMessages = Command.define('LoadMessages', {
               }),
             }),
           ),
+        ).pipe(
+          Effect.map(pages => newestPage(Array.flatten(pages))),
+          Effect.flatMap(page =>
+            classification
+              .verdictsOf(incomingIdsOf(page))
+              .pipe(Effect.map(verdicts => ({ page, verdicts }))),
+          ),
         ),
       ),
-      Effect.map(pages =>
+      Effect.map(({ page, verdicts }) =>
         Message.CompletedLoadMessages({
           chatJid,
           chatJids,
           maybeBefore,
-          messages: newestPage(Array.flatten(pages)),
+          messages: page,
+          verdicts,
         }),
       ),
       recoverWith(reason =>
@@ -1137,12 +1166,32 @@ const whenMediaReady =
   model =>
     isMediaReady(model, messageId) ? step(model) : { model }
 
+/** Merges verdicts into the thread's, a later verdict replacing an earlier one for the same message and classifier. */
+const addVerdicts =
+  (verdicts: ReadonlyArray<Verdict>): UpdateStep =>
+  model => ({
+    model: modifyFields(model, {
+      verdicts: current =>
+        Array.reduce(verdicts, current, (all, verdict) =>
+          Record.set(all, verdict.messageId, [
+            ...Array.filter(
+              Option.getOrElse(Record.get(all, verdict.messageId), () => []),
+              ({ classifierId }) => classifierId !== verdict.classifierId,
+            ),
+            verdict,
+          ]),
+        ),
+    }),
+  })
+
 const applyPage = (
   model: Model,
   page: ReadonlyArray<ChatMessage>,
+  verdicts: ReadonlyArray<Verdict>,
 ): UpdateReturn =>
   Update.combine(model, [
     setThread(Thread.prependPage(model.thread, page)),
+    addVerdicts(verdicts),
     askPhoneWhenStoreIsDry,
     informRowsChangedFrom(rowKeysOf(model.thread)),
     requestNewMedia,
@@ -1207,9 +1256,15 @@ export const update = (model: Model, message: Message) =>
         foldList(listMessage),
       ]),
 
-    CompletedLoadMessages: ({ chatJid, chatJids, maybeBefore, messages }) =>
+    CompletedLoadMessages: ({
+      chatJid,
+      chatJids,
+      maybeBefore,
+      messages,
+      verdicts,
+    }) =>
       isAwaitedPage(model.thread, chatJid, chatJids, maybeBefore)
-        ? applyPage(model, messages)
+        ? applyPage(model, messages, verdicts)
         : { model },
 
     FailedLoadMessages: ({ chatJid, chatJids, reason }) =>
@@ -1367,6 +1422,20 @@ export const receiveMessages = (
       ])
     : { model }
 
+/** Verdicts the worker settled: the ones for this chat's messages are kept. */
+export const receiveVerdicts = (
+  model: Model,
+  verdicts: ReadonlyArray<Verdict>,
+): UpdateReturn => {
+  const own = Array.filter(verdicts, ({ chatJid }) =>
+    Thread.belongs(model.thread, chatJid),
+  )
+
+  return Array.isReadonlyArrayEmpty(own)
+    ? { model }
+    : Update.combine(model, [addVerdicts(own), informRowsChanged])
+}
+
 /** A delivery status from the client, for a message of this chat. */
 export const applyStatus = (
   model: Model,
@@ -1412,7 +1481,56 @@ export type ViewInputs = Readonly<{
   directory: Directory.Directory
   session: SessionState
   nowSeconds: number
+  classifiers: ReadonlyArray<Classifier>
 }>
+
+/** The whole distribution in words, for the chip's title. */
+const distributionOf = (verdict: Verdict): string =>
+  pipe(
+    Record.toEntries(
+      verdict.answer._tag === 'YesNo'
+        ? {
+            yes: verdict.answer.probability,
+            no: 1 - verdict.answer.probability,
+          }
+        : verdict.answer.probabilities,
+    ),
+    Array.map(
+      ([label, probability]) => `${label} ${Math.round(probability * 100)}%`,
+    ),
+    Array.join(' · '),
+  )
+
+/** The chips a message's verdicts make, for the classifiers that show in the chat, in the classifiers' order. */
+const chipsOf = (
+  model: Model,
+  classifiers: ReadonlyArray<Classifier>,
+  messageId: string,
+): ReadonlyArray<Row.Chip> =>
+  pipe(
+    Record.get(model.verdicts, messageId),
+    Option.getOrElse(() => []),
+    verdicts =>
+      pipe(
+        classifiers,
+        Array.filter(classifier => classifier.showsInChat),
+        Array.map(classifier =>
+          pipe(
+            Array.findFirst(
+              verdicts,
+              ({ classifierId }) => classifierId === classifier.id,
+            ),
+            Option.map((verdict): Row.Chip => ({
+              name: classifier.name,
+              label: labelOf(verdict.answer),
+              strength: strengthOf(verdict.answer),
+              title: distributionOf(verdict),
+            })),
+          ),
+        ),
+        Array.getSomes,
+      ),
+  )
 
 const INITIALS_LENGTH = 2
 
@@ -1625,7 +1743,10 @@ const messageList = (
       Message.UpdatedNotePosition({ messageId, positionSeconds }),
     toNotePlayerAttributes: (messageId, url) =>
       notePlayerAttributes(model.playback, messageId, url, h),
+    chipsOf: messageId => chipsOf(model, inputs.classifiers, messageId),
   }
+  const hasChips = (messageId: string): boolean =>
+    Array.isReadonlyArrayNonEmpty(chipsOf(model, inputs.classifiers, messageId))
 
   return h.submodel({
     slotId: model.list.id,
@@ -1635,7 +1756,7 @@ const messageList = (
       items: rows,
       itemToKey: Thread.rowKey,
       dynamicRowHeights: true,
-      itemToEstimatedRowHeightPx: Row.estimatedHeightPx,
+      itemToEstimatedRowHeightPx: row => Row.estimatedHeightPx(row, hasChips),
       contentAlignment: 'End',
       itemToContent: row => Row.view(row, rowInputs, h),
       label: `Messages with ${Directory.chatName(inputs.directory, inputs.chat)}`,

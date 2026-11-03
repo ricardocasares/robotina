@@ -29,6 +29,7 @@ import { Menu, Tabs, Tooltip } from '@robotina/ui'
 import { type Engine, EngineState } from './ai/engine'
 import { type Chat, Mute } from './domain/chat'
 import { decode as decodeJid } from './domain/chatJid'
+import { ClassificationState } from './domain/classificationState'
 import { Ownership } from './domain/ownership'
 import { Link, SessionState } from './domain/session'
 import * as Shell from './layout/shell'
@@ -86,6 +87,7 @@ const startingModel: Model = {
   themeMenu: Menu.init({ id: 'theme-menu', isAnimated: true }),
   connectivity: 'Online',
   engine: EngineState.Starting(),
+  classification: ClassificationState.Off({ reason: 'starting' }),
   ownership: Ownership.Claiming(),
   database: DatabaseState.Starting(),
   session: SessionState.Idle(),
@@ -410,9 +412,13 @@ describe('status icons in the top bar', () => {
     scene(
       { update, view },
       given(offlineModel),
-      expect(announcement).toHaveText('Offline. Starting engine.'),
+      expect(announcement).toHaveText(
+        'Offline. Starting engine. Classification off.',
+      ),
       ManagedResource.acquire(managedResources.engine, fakeEngine),
-      expect(announcement).toHaveText('Offline. Engine ready.'),
+      expect(announcement).toHaveText(
+        'Offline. Engine ready. Classification off.',
+      ),
     )
   })
 })

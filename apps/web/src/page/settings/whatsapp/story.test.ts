@@ -20,6 +20,7 @@ import {
 } from '@robotina/whatsapp'
 import type { AuthCreds, MessageStoreSummary } from '@robotina/whatsapp'
 
+import { ClassificationStore } from '../../../classification/store'
 import type { AccountDetails } from '../../../domain/account'
 import { fromInput } from '../../../domain/phoneNumber'
 import { Link } from '../../../domain/session'
@@ -448,6 +449,7 @@ describe('LoadDetails', () => {
         AuthStore.layerMemory,
         MessageStore.layerMemory,
         ChatStore.layerMemory,
+        ClassificationStore.layerMemory,
       ),
     )
 
@@ -455,6 +457,7 @@ describe('LoadDetails', () => {
       auth: Context.get(context, AuthStore),
       messages: Context.get(context, MessageStore),
       chats: Context.get(context, ChatStore),
+      classification: Context.get(context, ClassificationStore),
       link: Link.Unlinked(),
     }
   })

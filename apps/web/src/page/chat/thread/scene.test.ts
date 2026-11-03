@@ -131,6 +131,7 @@ const sceneView = withViewInputs(view, {
   directory: knownDirectory,
   session: CONNECTED,
   nowSeconds: BASE_SECONDS,
+  classifiers: [],
 })
 
 const theirsIn = (
@@ -585,6 +586,7 @@ describe('older messages', () => {
           chatJids: [ANA],
           maybeBefore: Option.some(BASE_SECONDS),
           messages: [],
+          verdicts: [],
         }),
       ),
       Command.resolve(

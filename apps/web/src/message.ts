@@ -7,6 +7,7 @@ import { Protocol } from '@robotina/ai-transformers'
 import { Menu, Theme } from '@robotina/ui'
 import { Me } from '@robotina/whatsapp'
 
+import { ClassificationState } from './domain/classificationState'
 import { Connectivity } from './domain/connectivity'
 import { ConnectionSnapshot, Link } from './domain/session'
 import * as Shell from './layout/shell'
@@ -26,6 +27,7 @@ export const Message = defineMessageUnion({
   FailedStartEngine: { reason: Schema.String },
   StoppedEngine: {},
   ClickedRestartEngine: {},
+  ChangedClassification: { state: ClassificationState },
   GrantedTabLock: { since: Schema.Number },
   DeniedTabLock: {},
   FailedRequestTabLock: { reason: Schema.String },

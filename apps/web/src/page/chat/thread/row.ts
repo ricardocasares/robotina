@@ -1,7 +1,7 @@
 import { Array, Match, Option, Record, String } from 'effect'
 import type { Attribute, Html, HtmlBuilder } from 'foldkit/html'
 
-import { Button, Icon, Separator, Skeleton, Spinner } from '@robotina/ui'
+import { Badge, Button, Icon, Separator, Skeleton, Spinner } from '@robotina/ui'
 
 import {
   type ChatMessage,
@@ -68,11 +68,24 @@ const STANDALONE_CHROME_HEIGHT_PX = 30
 
 const AUDIO_ROW_HEIGHT_PX = 76
 
+/** One verdict as a bubble shows it: the classifier's name, the answer and its probability, the whole distribution as the title. */
+export type Chip = Readonly<{
+  name: string
+  label: string
+  strength: number
+  title: string
+}>
+
+/** What a line of chips adds under a bubble's content. */
+export const CHIPS_LINE_HEIGHT_PX = 24
+
 export type RowInputs<Message> = Readonly<{
   directory: Directory
   isGroup: boolean
   media: Record.ReadonlyRecord<string, MediaState>
   playback: Playback.Playback
+  /** The verdict chips of a message, none for a message without verdicts shown. */
+  chipsOf: (messageId: string) => ReadonlyArray<Chip>
   toDownloadMediaMessage: (messageId: string) => Message
   toRetryMediaMessage: (messageId: string) => Message
   toFailedShowMediaMessage: (messageId: string, url: string) => Message
@@ -215,6 +228,38 @@ const authorLine = <Message>(
       ),
   })
 }
+
+const percent = (value: number): string => `${Math.round(value * 100)}%`
+
+const chipView = <Message>(chip: Chip, h: HtmlBuilder<Message>): Html =>
+  Badge.view(
+    {
+      variant: 'outline',
+      className: 'bg-background/60 text-foreground',
+      children: [
+        h.span(
+          [h.Title(chip.title)],
+          [`${chip.name}: ${chip.label} ${percent(chip.strength)}`],
+        ),
+      ],
+    },
+    h,
+  )
+
+/** The verdicts of an incoming message, as a row of chips under its content; nothing for a message without any. */
+const chipsLine = <Message>(
+  message: ChatMessage,
+  inputs: RowInputs<Message>,
+  h: HtmlBuilder<Message>,
+): Html =>
+  Array.match(inputs.chipsOf(idOf(message.key)), {
+    onEmpty: () => h.empty,
+    onNonEmpty: chips =>
+      h.div(
+        [h.Class('mt-1 flex flex-wrap gap-1'), h.AriaLabel('Classification')],
+        Array.map(chips, chip => chipView(chip, h)),
+      ),
+  })
 
 const footerLine = <Message>(
   message: ChatMessage,
@@ -1243,6 +1288,7 @@ const textBubble = <Message>(
     [
       authorLine(message, inputs, h),
       otherContentView(message.content, h),
+      chipsLine(message, inputs, h),
       footerLine(message, 'Bubble', h),
     ],
     h,
@@ -1263,6 +1309,7 @@ const mediaBubble = <Message>(
       h.div([h.Class('px-1.5')], [authorLine(message, inputs, h)]),
       media,
       captionLine(maybeCaption, h),
+      h.div([h.Class('px-1.5')], [chipsLine(message, inputs, h)]),
       h.div([h.Class('px-1.5')], [footerLine(message, 'Bubble', h)]),
     ],
     h,
@@ -1431,10 +1478,15 @@ const messageHeightPx = (message: ChatMessage): number =>
     () => MESSAGE_ROW_HEIGHT_PX,
   )
 
-/** What a row is likely to measure, before the list has measured it. */
-export const estimatedHeightPx = (row: ThreadRow): number =>
+/** What a row is likely to measure, before the list has measured it; `hasChips` says whether a line of chips sits under the message. */
+export const estimatedHeightPx = (
+  row: ThreadRow,
+  hasChips: (messageId: string) => boolean,
+): number =>
   ThreadRow.match(row, {
     Beginning: () => BEGINNING_ROW_HEIGHT_PX,
     Day: () => DAY_ROW_HEIGHT_PX,
-    Message: ({ message }) => messageHeightPx(message),
+    Message: ({ message }) =>
+      messageHeightPx(message) +
+      (hasChips(idOf(message.key)) ? CHIPS_LINE_HEIGHT_PX : 0),
   })
