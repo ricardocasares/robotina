@@ -241,6 +241,7 @@ export const applyStatus = (
   })
 
 export const ThreadRow = defineTaggedUnion({
+  Beginning: {},
   Day: { id: Schema.String, label: Schema.String },
   Message: { message: ChatMessage },
 })
@@ -248,6 +249,7 @@ export type ThreadRow = typeof ThreadRow.Type
 
 export const rowKey = (row: ThreadRow): string =>
   ThreadRow.match(row, {
+    Beginning: () => 'beginning',
     Day: ({ id }) => id,
     Message: ({ message }) =>
       `${message.key.fromMe ? 'me' : 'them'}-${message.key.id}`,
@@ -262,7 +264,18 @@ const dayRow = (
     label: dayLabel(message.timestamp),
   })
 
-/** The rows of the thread: a `Day` row before the first message of each local day, bubbles only. */
+const isExhausted = (thread: Thread): boolean =>
+  OlderMessages.matchOrElse<boolean>(
+    thread.older,
+    { Exhausted: () => true },
+    () => false,
+  )
+
+/**
+ * The rows of the thread: a `Day` row before the first message of each
+ * local day, bubbles only, led by a `Beginning` row once nothing older
+ * exists. A thread without bubbles has no rows.
+ */
 export const rows = (
   thread: Thread,
   dayLabel: (seconds: number) => string,
@@ -271,12 +284,15 @@ export const rows = (
     isBubble(message.content),
   )
   const days = Array.map(bubbles, message => dayKey(message.timestamp))
-
-  return Array.flatMap(bubbles, (message, index) => {
+  const messageRows = Array.flatMap(bubbles, (message, index) => {
     const startsDay = index === 0 || days[index - 1] !== days[index]
 
     return startsDay
       ? [dayRow(message, dayLabel), ThreadRow.Message({ message })]
       : [ThreadRow.Message({ message })]
   })
+
+  return isExhausted(thread) && Array.isArrayNonEmpty(messageRows)
+    ? Array.prepend(messageRows, ThreadRow.Beginning())
+    : messageRows
 }

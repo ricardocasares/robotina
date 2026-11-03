@@ -352,6 +352,19 @@ const rowKeysOf = (thread: Thread.Thread): ReadonlyArray<string> =>
 const informRowsChanged: UpdateStep = model =>
   foldListItemsChanged(rowKeysOf(model.thread))(model)
 
+const isSameRowKeys = Array.makeEquivalence(String.Equivalence)
+
+/** Tells the list its rows changed when they differ from `previousRowKeys`. */
+const informRowsChangedFrom =
+  (previousRowKeys: ReadonlyArray<string>): UpdateStep =>
+  model => {
+    const rowKeys = rowKeysOf(model.thread)
+
+    return isSameRowKeys(previousRowKeys, rowKeys)
+      ? { model }
+      : foldListItemsChanged(rowKeys)(model)
+  }
+
 const setThread =
   (nextThread: Thread.Thread): UpdateStep =>
   model => ({
@@ -489,17 +502,12 @@ const askPhoneWhenStoreIsDry: UpdateStep = model =>
 const applyPage = (
   model: Model,
   page: ReadonlyArray<ChatMessage>,
-): UpdateReturn => {
-  const nextThread = Thread.prependPage(model.thread, page)
-  const hasNewMessages =
-    nextThread.messages.length > model.thread.messages.length
-
-  return Update.combine(model, [
-    setThread(nextThread),
+): UpdateReturn =>
+  Update.combine(model, [
+    setThread(Thread.prependPage(model.thread, page)),
     askPhoneWhenStoreIsDry,
-    ...(hasNewMessages ? [informRowsChanged] : []),
+    informRowsChangedFrom(rowKeysOf(model.thread)),
   ])
-}
 
 /** The request could not reach the phone because the connection was down: the store stays dry and `informConnected` asks again. */
 const dryThread: UpdateStep = model => ({
@@ -619,7 +627,10 @@ export const informHistoryComplete = (model: Model): UpdateReturn => ({
 
 /** The connection is up: a thread whose store ran dry while it was down asks the phone now. */
 export const informConnected = (model: Model): UpdateReturn =>
-  askPhoneWhenStoreIsDry(model)
+  Update.combine(model, [
+    askPhoneWhenStoreIsDry,
+    informRowsChangedFrom(rowKeysOf(model.thread)),
+  ])
 
 /** A thread that was opened before the store was ready gets its first page now; one that already read it is left alone. */
 export const ensureLoaded = (model: Model): UpdateReturn =>
@@ -856,13 +867,7 @@ const olderStatus = (
     StoreDry: () => h.empty,
     AskingPhone: () => progressRow('Asking your phone for older messages…', h),
     Failed: ({ reason }) => failedRow(reason, h),
-    Exhausted: () =>
-      hasRows
-        ? h.p(
-            [h.Class(STATUS_ROW_CLASS_NAME)],
-            ['This is the beginning of the conversation'],
-          )
-        : h.empty,
+    Exhausted: () => h.empty,
   })
 
 const BODY_CLASS_NAME =

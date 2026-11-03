@@ -618,6 +618,42 @@ describe('rows', () => {
     expect(Array.map(rows, ({ _tag }) => _tag)).toEqual(['Day', 'Message'])
   })
 
+  test('leads with a Beginning row once nothing older exists', () => {
+    const thread = withMessages(
+      [message('a', 0), message('b', 60)],
+      OlderMessages.Exhausted(),
+    )
+
+    const keys = Array.map(Thread.rows(thread, dayLabel), Thread.rowKey)
+
+    expect(keys).toEqual([
+      'beginning',
+      `day-${dayKey(BASE_SECONDS)}`,
+      'them-a',
+      'them-b',
+    ])
+  })
+
+  test('has no Beginning row while older messages may exist, or without bubbles', () => {
+    const available = withMessages([message('a', 0)], OlderMessages.Available())
+    const reactionOnly = withMessages(
+      [
+        message('r', 0, {
+          content: MessageContent.Reaction({
+            emoji: '👍',
+            targetKey: { remoteJid: CHAT, fromMe: false, id: 'a' },
+          }),
+        }),
+      ],
+      OlderMessages.Exhausted(),
+    )
+
+    expect(
+      Array.map(Thread.rows(available, dayLabel), ({ _tag }) => _tag),
+    ).toEqual(['Day', 'Message'])
+    expect(Thread.rows(reactionOnly, dayLabel)).toEqual([])
+  })
+
   test('keeps deleted, system and unsupported messages as rows', () => {
     const thread = withMessages([
       message('a', 0, { content: MessageContent.Deleted() }),

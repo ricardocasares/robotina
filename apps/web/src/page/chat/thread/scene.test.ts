@@ -18,6 +18,7 @@ import {
   text,
   type as typeInto,
   withViewInputs,
+  within,
 } from 'foldkit/scene'
 import { modifyFields } from 'foldkit/struct'
 import { describe, test } from 'vitest'
@@ -563,13 +564,18 @@ describe('older messages', () => {
     )
   })
 
-  test('mark the beginning of the conversation once there are no more', () => {
+  test('mark the beginning of the conversation in the list once there are no more', () => {
     scene(
       { update, view: sceneView() },
       given(open(messages, OlderMessages.Exhausted())),
       measured(),
       scrolledOnce,
-      expect(text('This is the beginning of the conversation')).toExist(),
+      expect(
+        within(
+          role('list', { name: 'Messages with Ana Souza' }),
+          text('This is the beginning of the conversation'),
+        ),
+      ).toExist(),
     )
   })
 

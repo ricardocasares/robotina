@@ -14,12 +14,14 @@ import { clock } from '../../../domain/messageTime'
 import { ThreadRow } from '../../../domain/thread'
 
 /**
- * The rows of the message list: the day separators and the bubbles. A
- * bubble is mine (right, in the primary colour) or theirs (left, muted); in
- * a group, theirs carry the sender's name. Media is an icon and a line of
- * text, a deleted or unsupported message is dimmed, and a system message is
- * a centred note.
+ * The rows of the message list: the mark of the conversation's beginning,
+ * the day separators and the bubbles. A bubble is mine (right, in the
+ * primary colour) or theirs (left, muted); in a group, theirs carry the
+ * sender's name. Media is an icon and a line of text, a deleted or
+ * unsupported message is dimmed, and a system message is a centred note.
  */
+
+export const BEGINNING_ROW_HEIGHT_PX = 40
 
 export const DAY_ROW_HEIGHT_PX = 36
 
@@ -31,6 +33,16 @@ export type RowInputs = Readonly<{
 }>
 
 const MESSAGE_STATUS_LABEL = 'Delivery status'
+
+const beginningRow = <Message>(h: HtmlBuilder<Message>): Html =>
+  h.p(
+    [
+      h.Class(
+        'w-full py-1.5 text-center text-xs/relaxed text-muted-foreground',
+      ),
+    ],
+    ['This is the beginning of the conversation'],
+  )
 
 const dayRow = <Message>(label: string, h: HtmlBuilder<Message>): Html =>
   h.div(
@@ -227,6 +239,7 @@ export const view = <Message>(
   h: HtmlBuilder<Message>,
 ): ReadonlyArray<Html> =>
   ThreadRow.match<ReadonlyArray<Html>>(row, {
+    Beginning: () => [beginningRow(h)],
     Day: ({ label }) => [dayRow(label, h)],
     Message: ({ message }) => [messageView(message, inputs, h)],
   })
@@ -234,6 +247,7 @@ export const view = <Message>(
 /** What a row is likely to measure, before the list has measured it. */
 export const estimatedHeightPx = (row: ThreadRow): number =>
   ThreadRow.match(row, {
+    Beginning: () => BEGINNING_ROW_HEIGHT_PX,
     Day: () => DAY_ROW_HEIGHT_PX,
     Message: () => MESSAGE_ROW_HEIGHT_PX,
   })

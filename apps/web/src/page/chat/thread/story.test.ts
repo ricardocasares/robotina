@@ -485,8 +485,8 @@ describe('asking the phone', () => {
       model(current => {
         expect(olderOf(current)).toEqual(OlderMessages.Exhausted())
       }),
-      // The list's scroll is the only Command: no RequestHistory.
-      scrolledOnce,
+      // No RequestHistory, and no scroll: the list has no rows to change.
+      Command.expectNone(),
     )
   })
 
@@ -562,7 +562,8 @@ describe('asking the phone', () => {
         expect(idsOf(current)).toEqual(['b', 'c'])
         expect(olderOf(current)).toEqual(OlderMessages.Exhausted())
       }),
-      Command.expectNone(),
+      // The list's scroll is the only Command: the beginning row now leads it.
+      scrolledOnce,
     )
   })
 })
@@ -1189,8 +1190,9 @@ describe("the phone's answer", () => {
       model(current => {
         expect(olderOf(current)).toEqual(OlderMessages.Exhausted())
       }),
-      // No RequestHistory: asked again, the phone stays silent.
-      Command.expectNone(),
+      // No RequestHistory: asked again, the phone stays silent. The list
+      // scrolls for the beginning row that now leads it.
+      scrolledOnce,
     )
   })
 
@@ -1403,7 +1405,9 @@ describe('asking the phone while the connection is down', () => {
 
   test('once connected, a thread that is not dry is left alone', () => {
     const available = withLoadedPage(OlderMessages.Available())
+    const { model: next, commands = [] } = informConnected(available)
 
-    expect(informConnected(available)).toEqual({ model: available })
+    expect(next).toEqual(available)
+    expect(commands).toEqual([])
   })
 })
