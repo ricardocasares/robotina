@@ -57,8 +57,13 @@ Type them on stdin once connected:
 | `unmute <jid>`       |                                                             |
 | `sync`               | Fetch what changed in the app state                         |
 | `resync`             | Forget the stored app-state versions and fetch it all again |
+| `history <jid> [id]` | Ask the phone for the 50 messages before a stored one       |
 | `logout`             | Unlink this device                                          |
 | `quit`               | Exit, keeping the session                                   |
+
+`history` counts back from the oldest message the session database holds
+for the chat, or from the one with that id; the answer arrives as a peer
+data response and an on-demand history chunk.
 
 A JID is `<number>@s.whatsapp.net` for a person, `<id>@lid` for a chat the
 account knows by its LID, `<id>@g.us` for a group.

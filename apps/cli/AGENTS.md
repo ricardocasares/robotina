@@ -26,8 +26,8 @@ One file, `src/main.ts`:
 
 - `live(db)` wires `WhatsAppClient.layerWebSocket` with the SQL stores over
   `@effect/sql-sqlite-bun`, `BunSocket`, `FetchHttpClient` and `BunCrypto`.
-  The `AuthStore` is merged into the layer's output, because `resync` writes
-  to it.
+  The `AuthStore` and `MessageStore` are merged into the layer's output,
+  because `resync` writes to the one and `history` reads the other.
 - `session` runs one connection: it prints the client's events, handles the
   pairing-code request, and runs stdin commands until the connection closes
   or `quit` is typed.

@@ -28,6 +28,7 @@ import qrcode from 'qrcode-terminal'
  *   unmute <jid>
  *   sync                   fetch the app state again
  *   resync                 fetch it from scratch and announce every record
+ *   history <jid> [id]     ask the phone for the 50 messages before one
  *   logout                 unlink this device
  *   quit                   exit, keeping the session
  *
@@ -181,7 +182,7 @@ const printEvent = (event: WhatsAppEvent): Effect.Effect<void> => {
       )
     case 'HistorySync':
       return Console.log(
-        `history chunk ${event.chunk.chunkOrder ?? '?'} (${event.chunk.progress ?? '?'}%): ${event.chunk.chats.length} chats, ${event.chunk.messages.length} messages, ${event.chunk.contacts.length} contacts${event.isLatest ? ' (first after linking)' : ''}`,
+        `history chunk ${event.chunk.chunkOrder ?? '?'} (${event.chunk.progress ?? '?'}%): ${event.chunk.chats.length} chats, ${event.chunk.messages.length} messages, ${event.chunk.contacts.length} contacts${event.isLatest ? ' (first after linking)' : ''}${event.peerDataRequestSessionId === undefined ? '' : ` (on demand, session ${event.peerDataRequestSessionId})`}`,
       )
     case 'AppStateSync':
       return Console.log(
@@ -195,7 +196,7 @@ const printEvent = (event: WhatsAppEvent): Effect.Effect<void> => {
       )
     case 'PeerDataResponse':
       return Console.log(
-        `peer data response to ${event.response.stanzaId ?? '?'}: ${event.messages.length} messages`,
+        `peer data response to ${event.response.stanzaId ?? '?'} (type ${event.response.peerDataOperationRequestType ?? '?'}, ${event.response.peerDataOperationResult?.length ?? 0} results): ${event.messages.length} messages`,
       )
     case 'CredsUpdate':
       return Effect.void
@@ -211,12 +212,16 @@ const printEvent = (event: WhatsAppEvent): Effect.Effect<void> => {
 
 const MUTE_FOR = Duration.hours(8)
 
+/** How many messages `history` asks the phone for, as the web app's thread does. */
+const HISTORY_PAGE = 50
+
 const RECONNECT_DELAY = Duration.seconds(3)
 
 /** Runs one command line; `true` means quit. */
 const runCommand = (
   client: WhatsAppClient['Service'],
   auth: AuthStore['Service'],
+  messages: MessageStore['Service'],
   line: string,
 ): Effect.Effect<boolean> => {
   const [command, jid, ...rest] = line.trim().split(/\s+/)
@@ -284,6 +289,39 @@ const runCommand = (
           Effect.catch(error => Console.log(`failed: ${error.message}`)),
           Effect.as(false),
         )
+    case 'history':
+      // The store lists newest first: without an id the anchor is the oldest.
+      return needsJid(chat =>
+        messages.list(chat).pipe(
+          Effect.map(found =>
+            Option.fromNullishOr(
+              rest[0] === undefined
+                ? found.at(-1)
+                : found.find(message => message.key.id === rest[0]),
+            ),
+          ),
+          Effect.flatMap(
+            Option.match({
+              onNone: () =>
+                Console.log(`no stored message of ${chat} to count back from`),
+              onSome: anchor =>
+                client
+                  .requestHistory({
+                    chatJid: anchor.key.remoteJid,
+                    oldestMessage: anchor,
+                    count: HISTORY_PAGE,
+                  })
+                  .pipe(
+                    Effect.tap(id =>
+                      Console.log(
+                        `asked for ${HISTORY_PAGE} messages before ${anchor.key.id} (${new Date(anchor.timestamp * 1000).toISOString()}) with ${id}`,
+                      ),
+                    ),
+                  ),
+            }),
+          ),
+        ),
+      ).pipe(Effect.as(false))
     case 'logout':
       return client.logout.pipe(
         Effect.catch(error => Console.log(`failed: ${error.message}`)),
@@ -297,7 +335,7 @@ const runCommand = (
       return Effect.succeed(false)
     default:
       return Console.log(
-        'commands: send <jid> <text>, archive|unarchive <jid>, mute|unmute <jid>, sync, resync, logout, quit',
+        'commands: send <jid> <text>, archive|unarchive <jid>, mute|unmute <jid>, sync, resync, history <jid> [id], logout, quit',
       ).pipe(Effect.as(false))
   }
 }
@@ -331,6 +369,7 @@ const pairWithCode = (
 const session = Effect.fnUntraced(function* (lines: Queue.Queue<string>) {
   const client = yield* WhatsAppClient
   const auth = yield* AuthStore
+  const messages = yield* MessageStore
   const me = yield* client.me
   yield* Console.log(
     Option.isSome(me)
@@ -361,7 +400,7 @@ const session = Effect.fnUntraced(function* (lines: Queue.Queue<string>) {
   )
 
   const commands = Queue.take(lines).pipe(
-    Effect.flatMap(line => runCommand(client, auth, line)),
+    Effect.flatMap(line => runCommand(client, auth, messages, line)),
     Effect.repeat({ until: quit => quit }),
     Effect.map(() => 'quit' as const),
   )
@@ -373,9 +412,9 @@ const session = Effect.fnUntraced(function* (lines: Queue.Queue<string>) {
 
 const live = (db: string) =>
   WhatsAppClient.layerWebSocket.pipe(
-    // The store stays visible for `resync`.
+    // The stores stay visible for `resync` and `history`.
     Layer.provideMerge(AuthStore.layerSql),
-    Layer.provide(MessageStore.layerSql),
+    Layer.provideMerge(MessageStore.layerSql),
     Layer.provide(SqliteClient.layer({ filename: db })),
     Layer.provide(BunSocket.layerWebSocketConstructor),
     Layer.provide(FetchHttpClient.layer),
