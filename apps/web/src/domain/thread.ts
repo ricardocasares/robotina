@@ -59,6 +59,23 @@ export const jidsOf = (thread: Thread): ReadonlyArray<ChatJid> => [
   ...thread.aliases,
 ]
 
+/**
+ * Whether a page read under `chatJids` was read under the addresses the
+ * thread has now: one read before it learned an alias missed the messages
+ * stored under it.
+ */
+export const isReadUnder = (
+  thread: Thread,
+  chatJids: ReadonlyArray<ChatJid>,
+): boolean => {
+  const jids = jidsOf(thread)
+
+  return (
+    chatJids.length === jids.length &&
+    Array.every(jids, jid => Array.contains(chatJids, jid))
+  )
+}
+
 /** Whether a message stored under `jid` is one of this chat's. */
 export const belongs = (thread: Thread, jid: ChatJid): boolean =>
   thread.chatJid === jid || Array.contains(thread.aliases, jid)

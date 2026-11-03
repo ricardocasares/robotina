@@ -142,7 +142,8 @@ const completedLoad = (
   messages: ReadonlyArray<ChatMessage>,
   maybeBefore: Option.Option<number>,
   chatJid: ChatJid = CHAT,
-) => Message.CompletedLoadMessages({ chatJid, maybeBefore, messages })
+  chatJids: ReadonlyArray<ChatJid> = [chatJid],
+) => Message.CompletedLoadMessages({ chatJid, chatJids, maybeBefore, messages })
 
 const olderOf = (current: Model): OlderMessages => current.thread.older
 
@@ -630,6 +631,7 @@ describe('a page nobody is waiting for', () => {
       withLoadedPage(OlderMessages.Loading()),
       Message.FailedLoadMessages({
         chatJid: OTHER_CHAT,
+        chatJids: [OTHER_CHAT],
         reason: 'Nope',
       }),
     )
@@ -637,6 +639,7 @@ describe('a page nobody is waiting for', () => {
       withLoadedPage(OlderMessages.Available()),
       Message.FailedLoadMessages({
         chatJid: CHAT,
+        chatJids: [CHAT],
         reason: 'Nope',
       }),
     )
@@ -655,6 +658,7 @@ describe('failures', () => {
       message(
         Message.FailedLoadMessages({
           chatJid: CHAT,
+          chatJids: [CHAT],
           reason: 'The messages could not be read: disk',
         }),
       ),
@@ -691,6 +695,7 @@ describe('failures', () => {
       message(
         Message.FailedLoadMessages({
           chatJid: CHAT,
+          chatJids: [CHAT],
           reason: 'Nope',
         }),
       ),
@@ -1080,6 +1085,7 @@ describe('Commands', () => {
     expect(result).toEqual(
       Message.FailedLoadMessages({
         chatJid: CHAT,
+        chatJids: [CHAT],
         reason: 'The chats are not open yet',
       }),
     )
@@ -1272,6 +1278,49 @@ describe('a chat with more than one address', () => {
         maybeBefore: Option.none(),
       },
     })
+  })
+
+  test('a first page read before the thread learned an alias is dropped for the one read under every address', () => {
+    const fullPage = pageOf('m', 0, PAGE_SIZE)
+
+    story(
+      update,
+      given(boot(CHAT, [LID]).model),
+      // The page asked for before the directory named the LID answers
+      // first: it found nothing under the phone number alone.
+      message(completedLoad([], Option.none(), CHAT, [CHAT])),
+      model(current => {
+        expect(olderOf(current)).toEqual(OlderMessages.Loading())
+        expect(current.thread.messages).toEqual([])
+      }),
+      Command.expectNone(),
+      message(completedLoad(fullPage, Option.none(), CHAT, [CHAT, LID])),
+      model(current => {
+        expect(current.thread.messages).toHaveLength(PAGE_SIZE)
+        expect(olderOf(current)).toEqual(OlderMessages.Available())
+      }),
+      scrolledOnce,
+    )
+  })
+
+  test('a failure of a read under other addresses changes nothing', () => {
+    const booted = boot(CHAT, [LID]).model
+
+    story(
+      update,
+      given(booted),
+      message(
+        Message.FailedLoadMessages({
+          chatJid: CHAT,
+          chatJids: [CHAT],
+          reason: 'Nope',
+        }),
+      ),
+      model(current => {
+        expect(current).toEqual(booted)
+      }),
+      Command.expectNone(),
+    )
   })
 
   test('a live message under an alias is appended', () => {

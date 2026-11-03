@@ -648,6 +648,16 @@ describe('aliases', () => {
     expect(Thread.init(CHAT).aliases).toEqual([])
   })
 
+  test('a page counts as read under the thread when it was read under exactly its addresses', () => {
+    const thread = Thread.init(CHAT, [LID])
+
+    expect(Thread.isReadUnder(thread, [CHAT, LID])).toBe(true)
+    expect(Thread.isReadUnder(thread, [LID, CHAT])).toBe(true)
+    expect(Thread.isReadUnder(thread, [CHAT])).toBe(false)
+    expect(Thread.isReadUnder(thread, [CHAT, LID, OTHER_CHAT])).toBe(false)
+    expect(Thread.isReadUnder(Thread.init(CHAT), [CHAT])).toBe(true)
+  })
+
   test('a live message under an alias is appended', () => {
     const thread = { ...withMessages([message('a', 0)]), aliases: [LID] }
     const underAlias = { ...messageIn(OTHER_CHAT, 'b', 10), chatJid: LID }

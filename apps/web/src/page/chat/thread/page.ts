@@ -113,10 +113,15 @@ export const Message = defineMessageUnion({
   GotListMessage: { message: VirtualList.Message },
   CompletedLoadMessages: {
     chatJid: ChatJid,
+    chatJids: Schema.Array(ChatJid),
     maybeBefore: Schema.Option(Schema.Int),
     messages: Schema.Array(ChatMessage),
   },
-  FailedLoadMessages: { chatJid: ChatJid, reason: Schema.String },
+  FailedLoadMessages: {
+    chatJid: ChatJid,
+    chatJids: Schema.Array(ChatJid),
+    reason: Schema.String,
+  },
   CompletedRequestHistory: { chatJid: ChatJid, before: Schema.Int },
   FailedRequestHistory: { chatJid: ChatJid, reason: Schema.String },
   CompletedWaitForHistoryAnswer: { chatJid: ChatJid, before: Schema.Int },
@@ -234,11 +239,14 @@ export const LoadMessages = Command.define('LoadMessages', {
       Effect.map(pages =>
         Message.CompletedLoadMessages({
           chatJid,
+          chatJids,
           maybeBefore,
           messages: newestPage(Array.flatten(pages)),
         }),
       ),
-      recoverWith(reason => Message.FailedLoadMessages({ chatJid, reason })),
+      recoverWith(reason =>
+        Message.FailedLoadMessages({ chatJid, chatJids, reason }),
+      ),
     ),
 })
 
@@ -387,13 +395,15 @@ const loadOlderWhenNearTop =
       ? startLoadingPage(model)
       : { model }
 
-/** Whether a page for `maybeBefore` is the one this thread is waiting for. */
+/** Whether a page for `maybeBefore`, read under `chatJids`, is the one this thread is waiting for. */
 const isAwaitedPage = (
   thread: Thread.Thread,
   chatJid: ChatJid,
+  chatJids: ReadonlyArray<ChatJid>,
   maybeBefore: Option.Option<number>,
 ): boolean =>
   thread.chatJid === chatJid &&
+  Thread.isReadUnder(thread, chatJids) &&
   Thread.OlderMessages.matchOrElse<boolean>(
     thread.older,
     {
@@ -405,8 +415,13 @@ const isAwaitedPage = (
     () => false,
   )
 
-const isAwaitingStore = (thread: Thread.Thread, chatJid: ChatJid): boolean =>
+const isAwaitingStore = (
+  thread: Thread.Thread,
+  chatJid: ChatJid,
+  chatJids: ReadonlyArray<ChatJid>,
+): boolean =>
   thread.chatJid === chatJid &&
+  Thread.isReadUnder(thread, chatJids) &&
   Thread.OlderMessages.matchOrElse<boolean>(
     thread.older,
     { Unknown: () => true, Loading: () => true, AskingPhone: () => true },
@@ -545,13 +560,13 @@ export const update = (model: Model, message: Message) =>
         foldList(listMessage),
       ]),
 
-    CompletedLoadMessages: ({ chatJid, maybeBefore, messages }) =>
-      isAwaitedPage(model.thread, chatJid, maybeBefore)
+    CompletedLoadMessages: ({ chatJid, chatJids, maybeBefore, messages }) =>
+      isAwaitedPage(model.thread, chatJid, chatJids, maybeBefore)
         ? applyPage(model, messages)
         : { model },
 
-    FailedLoadMessages: ({ chatJid, reason }) =>
-      isAwaitingStore(model.thread, chatJid)
+    FailedLoadMessages: ({ chatJid, chatJids, reason }) =>
+      isAwaitingStore(model.thread, chatJid, chatJids)
         ? failThread(reason)(model)
         : { model },
 

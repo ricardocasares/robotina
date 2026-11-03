@@ -594,6 +594,7 @@ describe('older messages', () => {
         LoadMessages,
         Message.CompletedLoadMessages({
           chatJid: ANA,
+          chatJids: [ANA],
           maybeBefore: Option.some(BASE_SECONDS),
           messages: [],
         }),
