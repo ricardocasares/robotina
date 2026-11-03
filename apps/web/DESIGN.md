@@ -271,8 +271,12 @@ in a `Tooltip` that holds the longer text: connectivity (`wifi` green while
 with the reason; clicking it then emits the shell's `RequestedEngineRestart`
 OutMessage, which the root folds into a restart). The page content is a slot
 callback (`toContent`), so page handlers dispatch the root's Messages.
+Whether the sidebar is collapsed survives a reload: `Shell.init` takes it
+from the shell's flags and each toggle runs `SaveCollapsed`, which writes it
+to localStorage under `robotina:sidebar`.
 
-Root `Flags` are the theme flags (`Theme.readFlags`) and `readConnectivity`;
+Root `Flags` are the theme flags (`Theme.readFlags`), the shell flags
+(`Shell.readFlags`) and `readConnectivity`;
 `subscription.ts` keeps `connectivity` current from `streamConnectivity` and
 follows the system theme as the design app does.
 

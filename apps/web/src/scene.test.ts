@@ -89,7 +89,7 @@ const startingModel: Model = {
   ownership: Ownership.Claiming(),
   database: DatabaseState.Starting(),
   session: SessionState.Idle(),
-  shell: Shell.init(),
+  shell: Shell.init({ isCollapsed: false }),
   maybeSettings: Option.none(),
   chat: ChatArea.init(),
 }
@@ -205,15 +205,38 @@ describe('engine restart from the Models page', () => {
 })
 
 describe('shell', () => {
-  test('collapsing the sidebar leaves the rail with its toggle', () => {
+  test('collapsing the sidebar leaves the rail with its toggle and saves each state', () => {
     scene(
       { update, view },
       given(startingModel),
       click(role('button', { name: 'Collapse sidebar' })),
+      Command.expectExact(Shell.SaveCollapsed({ isCollapsed: true })),
+      Command.resolve(
+        Shell.SaveCollapsed,
+        Shell.Message.CompletedSaveCollapsed(),
+      ),
       expect(role('button', { name: 'Expand sidebar' })).toExist(),
       expect(role('link', { name: 'Home' })).toExist(),
       click(role('button', { name: 'Expand sidebar' })),
+      Command.expectExact(Shell.SaveCollapsed({ isCollapsed: false })),
+      Command.resolve(
+        Shell.SaveCollapsed,
+        Shell.Message.CompletedSaveCollapsed(),
+      ),
       expect(role('button', { name: 'Collapse sidebar' })).toExist(),
+    )
+  })
+
+  test('a sidebar saved as collapsed boots as the rail', () => {
+    scene(
+      { update, view },
+      given(
+        modifyFields(startingModel, {
+          shell: () => Shell.init({ isCollapsed: true }),
+        }),
+      ),
+      expect(role('button', { name: 'Expand sidebar' })).toExist(),
+      expect(role('button', { name: 'Collapse sidebar' })).toBeAbsent(),
     )
   })
 })
@@ -425,6 +448,10 @@ describe('the unread badge', () => {
       { update, view },
       given(unreadModel),
       click(role('button', { name: 'Collapse sidebar' })),
+      Command.resolve(
+        Shell.SaveCollapsed,
+        Shell.Message.CompletedSaveCollapsed(),
+      ),
       expect(role('link', { name: 'Chat, 5 unread' })).toExist(),
       expect(role('link', { name: 'Home' })).toExist(),
     )

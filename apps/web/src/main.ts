@@ -23,6 +23,7 @@ import type { TabLockService } from './whatsapp/tabLock'
 
 export const Flags = Schema.Struct({
   theme: Theme.Flags,
+  shell: Shell.Flags,
   connectivity: Connectivity,
 })
 
@@ -30,6 +31,7 @@ export type Flags = typeof Flags.Type
 
 export const flags: Effect.Effect<Flags> = Effect.all({
   theme: Theme.readFlags,
+  shell: Shell.readFlags,
   connectivity: readConnectivity,
 }).pipe(Effect.map(loaded => Flags.make(loaded)))
 
@@ -53,7 +55,7 @@ export const init: Runtime.RoutingApplicationInit<
     ownership: Ownership.Claiming(),
     database: DatabaseState.Starting(),
     session: SessionState.Idle(),
-    shell: Shell.init(),
+    shell: Shell.init(flags.shell),
     maybeSettings: Option.none(),
     chat: ChatArea.init(),
   }

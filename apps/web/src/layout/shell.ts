@@ -1,10 +1,12 @@
-import { Match, Option, Schema } from 'effect'
-import { Submodel, Update } from 'foldkit'
+import { Effect, Match, Option, Schema } from 'effect'
+import { KeyValueStore } from 'effect/persistence'
+import { Command, Submodel, Update } from 'foldkit'
 import type { Attribute, Html, HtmlBuilder } from 'foldkit/html'
 import { defineMessageUnion } from 'foldkit/message'
 import { defineTaggedUnion } from 'foldkit/schema'
 import { modifyFields } from 'foldkit/struct'
 
+import { BrowserKeyValueStore } from '@effect/platform-browser'
 import {
   Badge,
   Button,
@@ -38,6 +40,9 @@ import { mark } from './logo'
  * engine, each the trigger of a `Tooltip` with the longer text) followed by
  * the header actions.
  *
+ * Whether the sidebar is collapsed survives a reload: the root reads it into
+ * its Flags with `readFlags` and each toggle saves it to localStorage.
+ *
  * It is a Submodel. The root keeps `Shell.Model` as a field, folds
  * `Shell.update` into its own and renders the frame with
  * `h.submodel({ view: Shell.view, viewInputs })`. The page and the header
@@ -63,8 +68,32 @@ export const Model = Schema.Struct({
 })
 export type Model = typeof Model.Type
 
-export const init = (): Model => ({
-  isCollapsed: false,
+// FLAGS
+
+export const Flags = Schema.Struct({
+  isCollapsed: Schema.Boolean,
+})
+export type Flags = typeof Flags.Type
+
+export const STORAGE_KEY = 'robotina:sidebar'
+
+const STORED_COLLAPSED = 'collapsed'
+const STORED_EXPANDED = 'expanded'
+
+const expandedFlags = (): Flags => Flags.make({ isCollapsed: false })
+
+/** The saved state, expanded when nothing was saved or storage cannot be read. */
+export const readFlags: Effect.Effect<Flags> = Effect.gen(function* () {
+  const store = yield* KeyValueStore.KeyValueStore
+  const stored = yield* store.get(STORAGE_KEY)
+  return Flags.make({ isCollapsed: stored === STORED_COLLAPSED })
+}).pipe(
+  Effect.catch(() => Effect.sync(expandedFlags)),
+  Effect.provide(BrowserKeyValueStore.layerLocalStorage),
+)
+
+export const init = (flags: Flags): Model => ({
+  isCollapsed: flags.isCollapsed,
   sheet: Dialog.init({ id: 'shell-sheet', isAnimated: true }),
   connectivityTip: Tooltip.init({ id: 'shell-connectivity-tip' }),
   engineTip: Tooltip.init({ id: 'shell-engine-tip' }),
@@ -74,6 +103,7 @@ export const init = (): Model => ({
 
 export const Message = defineMessageUnion({
   ClickedToggleCollapse: {},
+  CompletedSaveCollapsed: {},
   ClickedOpenSheet: {},
   ClickedNavItem: {},
   ClickedEngineStatus: {},
@@ -88,6 +118,26 @@ export const OutMessage = defineTaggedUnion({
   RequestedEngineRestart: {},
 })
 export type OutMessage = typeof OutMessage.Type
+
+// COMMAND
+
+/** A failed write only costs the state on the next reload, so it completes all the same. */
+export const SaveCollapsed = Command.define('SaveCollapsed', {
+  args: { isCollapsed: Schema.Boolean },
+  messages: [Message.CompletedSaveCollapsed],
+  execute: ({ isCollapsed }) =>
+    Effect.gen(function* () {
+      const store = yield* KeyValueStore.KeyValueStore
+      yield* store.set(
+        STORAGE_KEY,
+        isCollapsed ? STORED_COLLAPSED : STORED_EXPANDED,
+      )
+      return Message.CompletedSaveCollapsed()
+    }).pipe(
+      Effect.catch(() => Effect.succeed(Message.CompletedSaveCollapsed())),
+      Effect.provide(BrowserKeyValueStore.layerLocalStorage),
+    ),
+})
 
 // UPDATE
 
@@ -142,9 +192,15 @@ const closeSheet = Update.foldChildStep({ update: Dialog.close, ...sheetFold })
 
 export const update = (model: Model, message: Message) =>
   Message.match<UpdateReturn>(message, {
-    ClickedToggleCollapse: () => ({
-      model: modifyFields(model, { isCollapsed: isCollapsed => !isCollapsed }),
-    }),
+    ClickedToggleCollapse: () => {
+      const isCollapsed = !model.isCollapsed
+      return {
+        model: modifyFields(model, { isCollapsed: () => isCollapsed }),
+        commands: [SaveCollapsed({ isCollapsed })],
+      }
+    },
+
+    CompletedSaveCollapsed: () => ({ model }),
 
     ClickedOpenSheet: () => openSheet(model),
 

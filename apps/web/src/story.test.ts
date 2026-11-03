@@ -60,7 +60,7 @@ const startingModel: Model = {
   ownership: Ownership.Claiming(),
   database: DatabaseState.Starting(),
   session: SessionState.Idle(),
-  shell: Shell.init(),
+  shell: Shell.init({ isCollapsed: false }),
   maybeSettings: Option.none(),
   chat: ChatArea.init(),
 }
@@ -170,6 +170,7 @@ describe('routing', () => {
     const booted = init(
       {
         theme: { preference: 'Dark', systemTheme: 'Light' },
+        shell: { isCollapsed: true },
         connectivity: 'Offline',
       },
       urlOf('/settings'),
@@ -178,6 +179,7 @@ describe('routing', () => {
     expect(booted.model.route).toStrictEqual(AppRoute.Settings())
     expect(booted.model.engine).toStrictEqual(EngineState.Starting())
     expect(booted.model.connectivity).toBe('Offline')
+    expect(booted.model.shell.isCollapsed).toBe(true)
     expect(commandNames(booted.commands)).toStrictEqual([
       'ApplyTheme',
       'ReplaceUrl',
@@ -293,7 +295,7 @@ describe('engine', () => {
 describe('shell OutMessages', () => {
   test('clicking the engine icon asks the root to restart', () => {
     const clicked = Shell.update(
-      Shell.init(),
+      Shell.init({ isCollapsed: false }),
       Shell.Message.ClickedEngineStatus(),
     )
 
@@ -679,6 +681,7 @@ describe('one tab at a time', () => {
     const booted = init(
       {
         theme: { preference: 'System', systemTheme: 'Light' },
+        shell: { isCollapsed: false },
         connectivity: 'Online',
       },
       urlOf('/chat'),
