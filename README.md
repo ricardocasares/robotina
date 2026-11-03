@@ -29,6 +29,12 @@ its own `.local` name through
 | `apps/design`                        | https://design.local          |
 | `packages/ai-transformers` (harness) | https://ai-transformers.local |
 
+In a git worktree, `bun dev` puts the last segment of the branch name in
+front of each one (branch `fix/chat-marker` serves
+`https://chat-marker.robotina.local`), so it runs alongside the main
+checkout's servers. `portless get robotina` prints the
+URL for the checkout you are in.
+
 ## Tasks
 
 Run from the root; Turborepo fans them out to every workspace:

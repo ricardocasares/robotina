@@ -7,7 +7,8 @@ export default defineConfig({
   plugins: [ortWasm()],
   server: {
     // `bun dev` serves the harness through portless, which names it
-    // `ai-transformers.local` on the LAN (`.localhost` is allowed by default).
+    // `ai-transformers.local` on the LAN, or `<branch>.ai-transformers.local`
+    // in a git worktree (`.localhost` is allowed by default).
     allowedHosts: ['.ai-transformers.local'],
   },
   optimizeDeps: {

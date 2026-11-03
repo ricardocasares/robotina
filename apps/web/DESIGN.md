@@ -1159,13 +1159,17 @@ bun dev                         # turbo run dev → https://robotina.local and t
 ```
 
 `bun dev` is the only way to start the app. Turborepo runs each workspace's
-`dev` script; this one is `portless robotina vite`: portless picks the Vite
-port, registers `robotina.local` with the proxy and advertises it on the
-LAN, so phones on the same network reach the same origin. Never run `vite`
-or this workspace's `dev` directly, and test only against
-`https://robotina.local`. `vite.config.ts` lists `.robotina.local` in
-`server.allowedHosts` for that; `portless.json` at the repository root names
-the other dev servers (`design.local`, `ai-transformers.local`).
+`dev` script; this one is `portless run vite`: portless reads the name from
+the `"portless"` key in `package.json`, picks the Vite port, registers
+`robotina.local` with the proxy and advertises it on the LAN, so phones on
+the same network reach the same origin. In a git worktree it registers
+`<branch>.robotina.local` instead (the branch name's last segment), so a
+worktree runs next to the main checkout; `portless get robotina` prints the
+origin for the checkout you are in. Never run `vite` or this workspace's
+`dev` directly, and test only against that origin. `vite.config.ts` lists
+`.robotina.local` in `server.allowedHosts` for that, which covers the
+worktree subdomains too; `portless.json` at the repository root names the
+other dev servers (`design.local`, `ai-transformers.local`).
 `portless doctor` checks the proxy. There is no `.claude/launch.json`:
 open the URL in a browser once `bun dev` is running.
 

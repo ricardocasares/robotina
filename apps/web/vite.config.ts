@@ -7,7 +7,8 @@ export default defineConfig({
   plugins: [tailwindcss(), foldkit()],
   server: {
     // `bun dev` serves the app through portless, which names it
-    // `robotina.local` on the LAN (`.localhost` is allowed by default).
+    // `robotina.local` on the LAN, or `<branch>.robotina.local` in a git
+    // worktree (`.localhost` is allowed by default).
     allowedHosts: ['.robotina.local'],
   },
   // Transformers.js loads ONNX Runtime from inside the model worker, so the

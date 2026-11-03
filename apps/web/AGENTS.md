@@ -63,11 +63,12 @@ touches the whole tree; the integrator runs both once at the end.
 
 Start the dev server with `bun dev` from the repository root, which runs
 Vite through portless in LAN mode and serves `https://robotina.local` (and
-the design site at `https://design.local`). That is the only way to run the
-app: never start `vite` directly or run `dev` inside `apps/web`, and test
-only against that origin (the proxy must be running:
-`portless proxy start --lan`). Drive a browser with
-`agent-browser --session <your-task> open https://robotina.local`, then
+the design site at `https://design.local`). In a git worktree the origin is
+`https://<branch>.robotina.local` instead; `portless get robotina` prints
+the one for your checkout. That is the only way to run the app: never start
+`vite` directly or run `dev` inside `apps/web`, and test only against that
+origin (the proxy must be running: `portless proxy start --lan`). Drive a
+browser with `agent-browser --session <your-task> open <origin>`, then
 `snapshot`, `click`, `screenshot`, `network requests`.
 
 WhatsApp's site sends no CORS headers, so a page cannot read the current

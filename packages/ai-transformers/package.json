@@ -10,7 +10,7 @@
   },
   "portless": "ai-transformers",
   "scripts": {
-    "dev": "portless ai-transformers vite --config harness/vite.config.ts",
+    "dev": "portless run vite --config harness/vite.config.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:browser": "vitest run --config vitest.browser.config.ts",
