@@ -417,6 +417,61 @@ describe('asking the phone', () => {
     )
   })
 
+  test('the phone is asked from the oldest bubble, not from protocol traffic older than it', () => {
+    const keyRequest = messageIn(CHAT, 'peer-request', -5, {
+      content: MessageContent.Unsupported({ kind: 'protocolMessage' }),
+    })
+
+    story(
+      update,
+      given(withLoadedPage(OlderMessages.Loading())),
+      message(
+        completedLoad(
+          [theirs('a', -1), keyRequest],
+          Option.some(oldestLoaded.timestamp),
+        ),
+      ),
+      model(current => {
+        expect(olderOf(current)).toEqual(
+          OlderMessages.AskingPhone({ before: BASE_SECONDS - 1 }),
+        )
+      }),
+      Command.expectHas(
+        RequestHistory({
+          chatJid: CHAT,
+          oldestKey: theirs('a', -1).key,
+          before: BASE_SECONDS - 1,
+        }),
+      ),
+      scrolledOnce,
+      Command.resolve(
+        RequestHistory,
+        Message.CompletedRequestHistory({
+          chatJid: CHAT,
+          before: BASE_SECONDS - 1,
+        }),
+      ),
+      Command.resolve(WaitForHistoryAnswer, staleWait),
+    )
+  })
+
+  test('a thread of protocol traffic alone has nothing to ask the phone from', () => {
+    const keyRequest = messageIn(CHAT, 'peer-request', 0, {
+      content: MessageContent.Unsupported({ kind: 'protocolMessage' }),
+    })
+
+    story(
+      update,
+      given(withThread([], OlderMessages.Loading())),
+      message(completedLoad([keyRequest], Option.none())),
+      model(current => {
+        expect(olderOf(current)).toEqual(OlderMessages.Exhausted())
+      }),
+      // The list's scroll is the only Command: no RequestHistory.
+      scrolledOnce,
+    )
+  })
+
   test('a history chunk that names the chat reads the store again from the same point', () => {
     const { model: unchanged, commands = [] } = receiveHistoryChunk(
       askingPhone,

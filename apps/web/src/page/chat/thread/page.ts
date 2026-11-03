@@ -433,13 +433,13 @@ const isAwaitingPhone = (thread: Thread.Thread, chatJid: ChatJid): boolean =>
     () => false,
   )
 
-/** A store with nothing older goes to the phone, from the oldest message it holds; a thread without any has nobody to ask from. */
+/** A store with nothing older goes to the phone, from the oldest message the phone knows; a thread without one has nothing to ask from. */
 const askPhoneWhenStoreIsDry: UpdateStep = model =>
   Thread.OlderMessages.matchOrElse<UpdateReturn>(
     model.thread.older,
     {
       StoreDry: () =>
-        Option.match(Thread.maybeOldest(model.thread), {
+        Option.match(Thread.maybeHistoryAnchor(model.thread), {
           onNone: () => ({
             model: modifyFields(model, { thread: Thread.exhaust }),
           }),

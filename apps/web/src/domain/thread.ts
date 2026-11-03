@@ -59,6 +59,16 @@ export const belongs = (thread: Thread, jid: ChatJid): boolean =>
 export const maybeOldest = (thread: Thread): Option.Option<ChatMessage> =>
   Array.head(thread.messages)
 
+/**
+ * The oldest message the phone can count back from: the oldest bubble. The
+ * protocol traffic the store keeps and reactions are not messages of the
+ * chat on the phone, so a history request naming one goes unanswered.
+ */
+export const maybeHistoryAnchor = (
+  thread: Thread,
+): Option.Option<ChatMessage> =>
+  Array.findFirst(thread.messages, message => isBubble(message.content))
+
 export const canLoadOlder = (thread: Thread): boolean =>
   OlderMessages.matchOrElse<boolean>(
     thread.older,

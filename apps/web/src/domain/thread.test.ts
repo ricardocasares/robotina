@@ -85,6 +85,39 @@ describe('maybeOldest', () => {
   })
 })
 
+describe('maybeHistoryAnchor', () => {
+  const protocol = (id: string, offsetSeconds: number): ChatMessage =>
+    message(id, offsetSeconds, {
+      content: MessageContent.Unsupported({ kind: 'protocolMessage' }),
+    })
+
+  const reaction = message('r', 5, {
+    content: MessageContent.Reaction({
+      emoji: '👍',
+      targetKey: message('b', 10).key,
+    }),
+  })
+
+  test('is the oldest bubble, passing over protocol traffic and reactions', () => {
+    expect(
+      Option.map(
+        Thread.maybeHistoryAnchor(
+          withMessages([protocol('p', 0), reaction, message('b', 10)]),
+        ),
+        ({ key }) => key.id,
+      ),
+    ).toEqual(Option.some('b'))
+  })
+
+  test('is none when no message is a bubble', () => {
+    expect(
+      Thread.maybeHistoryAnchor(
+        withMessages([protocol('p', 0), protocol('q', 10)]),
+      ),
+    ).toEqual(Option.none())
+  })
+})
+
 describe('canLoadOlder', () => {
   test.each([
     ['Unknown', OlderMessages.Unknown(), true],
