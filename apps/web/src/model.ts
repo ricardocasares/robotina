@@ -23,7 +23,7 @@ export const Model = Schema.Struct({
   session: SessionState,
   shell: Shell.Model,
   maybeSettings: Schema.Option(Settings.Model),
-  maybeChat: Schema.Option(ChatArea.Model),
+  chat: ChatArea.Model,
 })
 
 export type Model = typeof Model.Type

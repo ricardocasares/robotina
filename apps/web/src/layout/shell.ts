@@ -5,7 +5,16 @@ import { defineMessageUnion } from 'foldkit/message'
 import { defineTaggedUnion } from 'foldkit/schema'
 import { modifyFields } from 'foldkit/struct'
 
-import { Button, Dialog, Icon, Nav, Separator, Tooltip, cn } from '@robotina/ui'
+import {
+  Badge,
+  Button,
+  Dialog,
+  Icon,
+  Nav,
+  Separator,
+  Tooltip,
+  cn,
+} from '@robotina/ui'
 
 import { EngineState, describeRuntime } from '../ai/engine'
 import * as Connectivity from '../domain/connectivity'
@@ -22,8 +31,10 @@ import { mark } from './logo'
  * The app frame: a sidebar in the `sidebar-*` tokens that collapses to an
  * icon rail, a top bar, and a slot for the page. Below 768px the sidebar
  * leaves the layout and opens as a Dialog sheet from the left. The sidebar
- * holds the brand and the `Nav` of destinations, Chat first. The top bar holds the page
- * title and, on the right, two status icon buttons (connectivity and the
+ * holds the brand and the `Nav` of destinations, Chat first with the
+ * inbox's unread total as a badge on its right (the collapsed rail puts the
+ * count in the link's label instead). The top bar holds the page title and,
+ * on the right, two status icon buttons (connectivity and the
  * engine, each the trigger of a `Tooltip` with the longer text) followed by
  * the header actions.
  *
@@ -163,7 +174,7 @@ const ASIDE_ID = 'shell-sidebar'
 const STATUS_TIP_ANCHOR: Tooltip.AnchorConfig = { placement: 'bottom' }
 
 const NAV_ITEM_CLASS_NAME =
-  '[&>span]:flex [&>span]:min-w-0 [&>span]:flex-1 [&>span]:items-center [&>span]:gap-2 group-data-collapsed/rail:[&>span]:hidden'
+  '[&>span]:flex [&>span]:min-w-0 [&>span]:flex-1 [&>span]:items-center [&>span]:justify-between [&>span]:gap-2 group-data-collapsed/rail:[&>span]:hidden'
 
 const destinationHref = (destination: Destination): string =>
   Match.value(destination).pipe(
@@ -181,6 +192,51 @@ const destinationIcon = (destination: Destination): Html =>
     Match.when('Settings', () => Icon.settings('')),
     Match.exhaustive,
   )
+
+/** The count a destination shows: the unread messages on Chat, nothing on the others. */
+const destinationCount = (
+  destination: Destination,
+  unreadCount: number,
+): Option.Option<number> =>
+  Match.value(destination).pipe(
+    Match.withReturnType<Option.Option<number>>(),
+    Match.when('Chat', () =>
+      unreadCount > 0 ? Option.some(unreadCount) : Option.none(),
+    ),
+    Match.when('Home', () => Option.none()),
+    Match.when('Settings', () => Option.none()),
+    Match.exhaustive,
+  )
+
+/** The name, and the count as a badge pushed to the right of the item. */
+const destinationContent = (
+  destination: Destination,
+  unreadCount: number,
+  h: HtmlBuilder<Message>,
+): ReadonlyArray<Html> => [
+  h.span([h.Class('truncate')], [destination]),
+  Option.match(destinationCount(destination, unreadCount), {
+    onNone: () => h.empty,
+    onSome: count =>
+      Badge.view(
+        {
+          variant: 'secondary',
+          children: [`${count}`, h.span([h.Class('sr-only')], [' unread'])],
+        },
+        h,
+      ),
+  }),
+]
+
+/** The collapsed rail hides the text, so the link's label carries the name and the count. */
+const collapsedLabel = (
+  destination: Destination,
+  unreadCount: number,
+): string =>
+  Option.match(destinationCount(destination, unreadCount), {
+    onNone: () => destination,
+    onSome: count => `${destination}, ${count} unread`,
+  })
 
 const isCurrentDestination = (
   destination: Destination,
@@ -204,7 +260,7 @@ const isRail = (model: Model, variant: Variant): boolean =>
 
 const mainNav = (
   model: Model,
-  route: AppRoute,
+  inputs: ViewInputs,
   variant: Variant,
   h: HtmlBuilder<Message>,
 ): Html =>
@@ -214,15 +270,18 @@ const mainNav = (
       ariaLabel: variant === 'rail' ? 'Main' : 'Main, mobile',
       orientation: 'vertical',
       toHref: destinationHref,
-      isItemCurrent: destination => isCurrentDestination(destination, route),
-      itemToContent: destination => [
-        h.span([h.Class('truncate')], [destination]),
-      ],
+      isItemCurrent: destination =>
+        isCurrentDestination(destination, inputs.route),
+      itemToContent: destination =>
+        destinationContent(destination, inputs.unreadCount, h),
       itemToIcon: destinationIcon,
       itemToAttributes: destination => [
         h.OnClick(Message.ClickedNavItem()),
         ...(isRail(model, variant)
-          ? [h.AriaLabel(destination), h.Title(destination)]
+          ? [
+              h.AriaLabel(collapsedLabel(destination, inputs.unreadCount)),
+              h.Title(destination),
+            ]
           : []),
       ],
       itemClassName: NAV_ITEM_CLASS_NAME,
@@ -262,7 +321,7 @@ const sidebarBody = (
             'flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-2 py-1 group-data-collapsed/rail:overflow-hidden',
           ),
         ],
-        [mainNav(model, inputs.route, variant, h)],
+        [mainNav(model, inputs, variant, h)],
       ),
     ],
   )
@@ -495,6 +554,8 @@ export type ViewInputs = Readonly<{
   route: AppRoute
   connectivity: Connectivity.Connectivity
   engine: EngineState
+  /** The unread messages across the inbox, the badge on the Chat destination. */
+  unreadCount: number
   /** The page name in the top bar. */
   title: string
   /** What sits on the right of the top bar after the status icons, the theme menu. */

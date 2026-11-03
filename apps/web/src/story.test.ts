@@ -62,7 +62,7 @@ const startingModel: Model = {
   session: SessionState.Idle(),
   shell: Shell.init(),
   maybeSettings: Option.none(),
-  maybeChat: Option.none(),
+  chat: ChatArea.init(),
 }
 
 const readyModel: Model = modifyFields(startingModel, {
@@ -892,15 +892,12 @@ describe('one tab at a time', () => {
 describe('chat routes', () => {
   const jid = Option.getOrThrow(decodeJid('5491112345678@s.whatsapp.net'))
 
-  test('entering the chat area creates its Model and keeps it across visits', () => {
+  test('the chat area keeps its Model across visits', () => {
     const firstVisit = enterRoute(startingModel, AppRoute.Chat())
     const awayVisit = enterRoute(firstVisit.model, AppRoute.Home())
     const secondVisit = enterRoute(awayVisit.model, AppRoute.Chat())
 
-    expect(Option.isSome(firstVisit.model.maybeChat)).toBe(true)
-    expect(Option.getOrThrow(secondVisit.model.maybeChat)).toBe(
-      Option.getOrThrow(firstVisit.model.maybeChat),
-    )
+    expect(secondVisit.model.chat).toBe(firstVisit.model.chat)
     expect(secondVisit.model.route).toStrictEqual(AppRoute.Chat())
   })
 
@@ -910,10 +907,7 @@ describe('chat routes', () => {
 
   test('a chat address opens its thread and marks it read; the list address closes it', () => {
     const opened = enterRoute(readyModel, AppRoute.ChatThread({ jid }))
-    const openedThread = Option.flatMap(
-      opened.model.maybeChat,
-      chat => chat.maybeThread,
-    )
+    const openedThread = opened.model.chat.maybeThread
 
     expect(
       Option.map(openedThread, thread => thread.thread.chatJid),
@@ -922,9 +916,7 @@ describe('chat routes', () => {
 
     const closed = enterRoute(opened.model, AppRoute.Chat())
 
-    expect(
-      Option.flatMap(closed.model.maybeChat, chat => chat.maybeThread),
-    ).toStrictEqual(Option.none())
+    expect(closed.model.chat.maybeThread).toStrictEqual(Option.none())
   })
 
   test('a chat opened before the database is ready is read once it is', () => {
@@ -932,7 +924,7 @@ describe('chat routes', () => {
 
     expect(
       Option.map(
-        Option.flatMap(opened.model.maybeChat, chat => chat.maybeThread),
+        opened.model.chat.maybeThread,
         thread => thread.thread.chatJid,
       ),
     ).toStrictEqual(Option.some(jid))
@@ -952,19 +944,14 @@ describe('chat routes', () => {
   test('a chat addressed by a LID whose number is known opens under the number', () => {
     const lid = Option.getOrThrow(decodeJid('98765432109876@lid'))
     const knowing: Model = modifyFields(readyModel, {
-      maybeChat: () =>
-        Option.some(
-          modifyFields(ChatArea.init(), {
-            directory: directory =>
-              modifyFields(directory, { lidToPn: () => ({ [lid]: jid }) }),
-          }),
-        ),
+      chat: chat =>
+        modifyFields(chat, {
+          directory: directory =>
+            modifyFields(directory, { lidToPn: () => ({ [lid]: jid }) }),
+        }),
     })
     const opened = enterRoute(knowing, AppRoute.ChatThread({ jid: lid }))
-    const thread = Option.flatMap(
-      opened.model.maybeChat,
-      chat => chat.maybeThread,
-    )
+    const thread = opened.model.chat.maybeThread
 
     expect(Option.map(thread, found => found.thread.chatJid)).toStrictEqual(
       Option.some(jid),
@@ -982,7 +969,7 @@ describe('chat routes', () => {
       AppRoute.ChatThread({ jid }),
     )
     const dry: Model = modifyFields(opened.model, {
-      maybeChat: Option.map(chat =>
+      chat: chat =>
         modifyFields(chat, {
           maybeThread: Option.map(thread =>
             modifyFields(thread, {
@@ -1005,7 +992,6 @@ describe('chat routes', () => {
             }),
           ),
         }),
-      ),
     })
     const me = { id: '5491112345678@s.whatsapp.net' }
 
@@ -1026,7 +1012,6 @@ describe('chat routes', () => {
         expect(model.route).toStrictEqual(
           AppRoute.NotFound({ path: '/chat/not-a-jid' }),
         )
-        expect(Option.isNone(model.maybeChat)).toBe(true)
       }),
       Command.expectNone(),
     )

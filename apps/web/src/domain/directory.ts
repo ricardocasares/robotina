@@ -153,6 +153,20 @@ export const senderName = (
 export const sortedChats = (directory: Directory): ReadonlyArray<Chat> =>
   Array.sort(Record.values(directory.chats), byRecency)
 
+/**
+ * The unread messages a person would be told about: those of the inbox
+ * chats that are not muted, the way the phone's own badge counts them. An
+ * archived or muted chat keeps its count, but it does not add to this one.
+ */
+export const unreadTotal = (directory: Directory, nowSeconds: number): number =>
+  pipe(
+    Record.values(directory.chats),
+    Array.filter(
+      chat => !chat.isArchived && !ChatModule.isMuted(chat.mute, nowSeconds),
+    ),
+    Array.reduce(0, (total, chat) => total + chat.unreadCount),
+  )
+
 const keepSome = <A, B>(
   items: ReadonlyArray<A>,
   f: (item: A) => Option.Option<B>,

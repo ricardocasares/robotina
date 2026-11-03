@@ -29,6 +29,7 @@ import {
   resolveContact,
   senderName,
   sortedChats,
+  unreadTotal,
   withMe,
 } from './directory'
 import { fromInput } from './phoneNumber'
@@ -1511,6 +1512,55 @@ describe('sortedChats', () => {
 
   test('is empty for an empty directory', () => {
     expect(sortedChats(empty())).toStrictEqual([])
+  })
+})
+
+describe('unreadTotal', () => {
+  const NOW = 1_700_000_000
+
+  test('adds up the unread messages of the inbox chats', () => {
+    const directory = directoryWith({
+      chats: chatsOf(
+        chat(ALICE, { unreadCount: 2 }),
+        chat(BOB, { unreadCount: 3 }),
+        groupChat(),
+      ),
+    })
+
+    expect(unreadTotal(directory, NOW)).toBe(5)
+  })
+
+  test('leaves archived and muted chats out', () => {
+    const directory = directoryWith({
+      chats: chatsOf(
+        chat(ALICE, { unreadCount: 2 }),
+        chat(BOB, { unreadCount: 3, isArchived: true }),
+        groupChat({
+          unreadCount: 7,
+          mute: Mute.Muted({ maybeUntil: Option.none() }),
+        }),
+      ),
+    })
+
+    expect(unreadTotal(directory, NOW)).toBe(2)
+  })
+
+  test('counts a chat again once its mute has run out', () => {
+    const directory = directoryWith({
+      chats: chatsOf(
+        chat(ALICE, {
+          unreadCount: 4,
+          mute: Mute.Muted({ maybeUntil: Option.some(NOW + 60) }),
+        }),
+      ),
+    })
+
+    expect(unreadTotal(directory, NOW)).toBe(0)
+    expect(unreadTotal(directory, NOW + 61)).toBe(4)
+  })
+
+  test('is zero for an empty directory', () => {
+    expect(unreadTotal(empty(), NOW)).toBe(0)
   })
 })
 

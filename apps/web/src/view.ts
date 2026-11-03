@@ -64,20 +64,16 @@ const settings = (
   })
 
 const chat = (model: Model, route: ChatRoute, h: HtmlBuilder<Message>): Html =>
-  Option.match(model.maybeChat, {
-    onNone: () => h.empty,
-    onSome: chatModel =>
-      h.submodel({
-        slotId: 'chat',
-        model: chatModel,
-        view: ChatArea.view,
-        viewInputs: {
-          route,
-          database: model.database,
-          session: model.session,
-        },
-        toParentMessage: message => Message.GotChatMessage({ message }),
-      }),
+  h.submodel({
+    slotId: 'chat',
+    model: model.chat,
+    view: ChatArea.view,
+    viewInputs: {
+      route,
+      database: model.database,
+      session: model.session,
+    },
+    toParentMessage: message => Message.GotChatMessage({ message }),
   })
 
 const page = (model: Model, h: HtmlBuilder<Message>): Html =>
@@ -108,6 +104,7 @@ const app = (model: Model, h: HtmlBuilder<Message>): Document => ({
       route: model.route,
       connectivity: model.connectivity,
       engine: model.engine,
+      unreadCount: ChatArea.unreadCount(model.chat),
       title: pageTitle(model.route),
       toHeaderActions: () => [ThemeMenu.view(model, h)],
       toContent: () => [page(model, h)],

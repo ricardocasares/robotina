@@ -1,4 +1,4 @@
-import { Effect, Option, Stream } from 'effect'
+import { Array, Effect, Option, Record, Stream } from 'effect'
 import {
   Command,
   type Locator,
@@ -27,12 +27,15 @@ import type {
 import { Menu, Tabs, Tooltip } from '@robotina/ui'
 
 import { type Engine, EngineState } from './ai/engine'
+import { type Chat, Mute } from './domain/chat'
+import { decode as decodeJid } from './domain/chatJid'
 import { Ownership } from './domain/ownership'
 import { Link, SessionState } from './domain/session'
 import * as Shell from './layout/shell'
 import { managedResources } from './managedResource'
 import { Message } from './message'
 import type { Model } from './model'
+import * as ChatArea from './page/chat/page'
 import { AppRoute } from './route'
 import { EvictOtherTab, NavigateInternal, enterRoute, update } from './update'
 import { view } from './view'
@@ -88,7 +91,7 @@ const startingModel: Model = {
   session: SessionState.Idle(),
   shell: Shell.init(),
   maybeSettings: Option.none(),
-  maybeChat: Option.none(),
+  chat: ChatArea.init(),
 }
 
 const offlineModel: Model = modifyFields(startingModel, {
@@ -347,6 +350,83 @@ describe('status icons in the top bar', () => {
       expect(announcement).toHaveText('Offline. Starting engine.'),
       ManagedResource.acquire(managedResources.engine, fakeEngine),
       expect(announcement).toHaveText('Offline. Engine ready.'),
+    )
+  })
+})
+
+describe('the unread badge', () => {
+  const chatOf = (raw: string, overrides: Partial<Chat>): Chat => ({
+    jid: Option.getOrThrow(decodeJid(raw)),
+    kind: 'Person',
+    maybeName: Option.none(),
+    unreadCount: 0,
+    isArchived: false,
+    maybePinnedAt: Option.none(),
+    mute: Mute.NotMuted(),
+    isReadOnly: false,
+    maybeLastMessage: Option.none(),
+    lastActivityAt: 0,
+    isHistoryComplete: false,
+    ...overrides,
+  })
+
+  const withChats = (chats: ReadonlyArray<Chat>): Model =>
+    modifyFields(startingModel, {
+      chat: chat =>
+        modifyFields(chat, {
+          directory: directory =>
+            modifyFields(directory, {
+              chats: () =>
+                Record.fromEntries(
+                  Array.map(chats, found => [found.jid, found]),
+                ),
+            }),
+        }),
+    })
+
+  const unreadModel = withChats([
+    chatOf('5491112345678@s.whatsapp.net', { unreadCount: 2 }),
+    chatOf('5491187654321@s.whatsapp.net', { unreadCount: 3 }),
+    chatOf('120363025246125486@g.us', {
+      kind: 'Group',
+      unreadCount: 7,
+      isArchived: true,
+    }),
+    chatOf('5491100000000@s.whatsapp.net', {
+      unreadCount: 4,
+      mute: Mute.Muted({ maybeUntil: Option.none() }),
+    }),
+  ])
+
+  const mainBadge = within(
+    role('navigation', { name: 'Main' }),
+    selector('[data-slot="badge"]'),
+  )
+
+  test('the Chat item counts the unread messages of the inbox, archived and muted chats aside', () => {
+    scene(
+      { update, view },
+      given(unreadModel),
+      expect(mainBadge).toHaveText('5 unread'),
+      expect(mainBadge).toHaveAttr('data-variant', 'secondary'),
+    )
+  })
+
+  test('there is no badge while nothing is unread', () => {
+    scene(
+      { update, view },
+      given(startingModel),
+      expect(mainBadge).toBeAbsent(),
+    )
+  })
+
+  test('the collapsed rail puts the count in the link label', () => {
+    scene(
+      { update, view },
+      given(unreadModel),
+      click(role('button', { name: 'Collapse sidebar' })),
+      expect(role('link', { name: 'Chat, 5 unread' })).toExist(),
+      expect(role('link', { name: 'Home' })).toExist(),
     )
   })
 })

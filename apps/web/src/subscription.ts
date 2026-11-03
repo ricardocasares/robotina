@@ -146,7 +146,7 @@ const chatSubscriptions = Subscription.lift(ChatArea.subscriptions)<
   Model,
   Message
 >({
-  read: model => model.maybeChat,
+  read: model => Option.some(model.chat),
   toParentMessage: message => Message.GotChatMessage({ message }),
   when: {
     directory: model => model.database._tag === 'Ready',

@@ -253,9 +253,9 @@ const followUpSession =
     )
 
 const chatFold = {
-  read: (model: Model) => model.maybeChat,
+  read: (model: Model) => Option.some(model.chat),
   write: (model: Model, nextChat: ChatArea.Model): Model =>
-    modifyFields(model, { maybeChat: () => Option.some(nextChat) }),
+    modifyFields(model, { chat: () => nextChat }),
   toParentMessage: (message: ChatArea.Message): Message =>
     Message.GotChatMessage({ message }),
 }
@@ -350,13 +350,6 @@ const ensureSettings: UpdateStep = model => ({
   }),
 })
 
-const ensureChat: UpdateStep = model => ({
-  model: modifyFields(model, {
-    maybeChat: maybeChat =>
-      Option.orElse(maybeChat, () => Option.some(ChatArea.init())),
-  }),
-})
-
 const refreshSettingsWhenReady: UpdateStep = model =>
   EngineState.match(model.engine, {
     Starting: () => ({ model }),
@@ -376,8 +369,8 @@ const replaceWithDefaultSettings: UpdateStep = model => ({
  * page keeps its Model across visits. Entering the settings area while the
  * engine is `Ready` refreshes what the Models page knows of the cache; moving
  * between its tabs does not. `/settings` has no content of its own, so it
- * replaces the URL with the default Models tab. The chat area keeps its
- * Model too, and opens or closes the thread the route names.
+ * replaces the URL with the default Models tab. The chat area's Model is
+ * there from boot; a `Chat*` route opens or closes the thread it names.
  */
 export const enterRoute = (model: Model, route: AppRoute): UpdateReturn => {
   const refreshOnEntry = isSettingsRoute(model.route)
@@ -400,7 +393,6 @@ export const enterRoute = (model: Model, route: AppRoute): UpdateReturn => {
     Match.tag('Chat', 'ChatThread', chatRoute =>
       Update.combine(model, [
         setRoute(route),
-        ensureChat,
         foldChatRoute(chatRoute, isDatabaseReady(model)),
       ]),
     ),

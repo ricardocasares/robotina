@@ -29,6 +29,7 @@ import {
   empty as emptyDirectory,
   isHistoryComplete,
   markRead,
+  unreadTotal,
 } from '../../domain/directory'
 import { Link, SessionState } from '../../domain/session'
 import { type ChatRoute, chatRouter } from '../../route'
@@ -419,6 +420,10 @@ const followHistoryCompletion: UpdateStep = model =>
   )
     ? foldThreadHistoryComplete(model)
     : { model }
+
+/** The unread messages across the inbox, for the badge the shell puts on the Chat destination. */
+export const unreadCount = (model: Model): number =>
+  unreadTotal(model.directory, model.nowSeconds)
 
 /** The root calls it on every session change: a new attempt resets the link page, a pairing connection renews its code, a connected one lets a dry thread ask the phone. */
 export const informSession = (
