@@ -12,6 +12,7 @@ import { SessionState } from './domain/session'
 import * as Shell from './layout/shell'
 import { Message } from './message'
 import type { Model } from './model'
+import * as ChatArea from './page/chat/page'
 import { AppRoute, urlToAppRoute } from './route'
 import { enterRoute } from './update'
 import { type DatabaseService, DatabaseState } from './whatsapp/database'
@@ -54,7 +55,7 @@ export const init: Runtime.RoutingApplicationInit<
     session: SessionState.Idle(),
     shell: Shell.init(),
     maybeSettings: Option.none(),
-    maybeChat: Option.none(),
+    chat: ChatArea.init(),
   }
 
   const routeEntry = enterRoute(model, urlToAppRoute(url))

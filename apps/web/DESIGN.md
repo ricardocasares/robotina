@@ -260,8 +260,10 @@ and calls `Settings.refresh` when `StartedEngine` arrives and when a
 
 The shell (`src/layout/shell.ts`) is a Submodel modelled on the design app's
 sidebar block: a sidebar in the `sidebar-*` tokens with the brand and a
-`Nav` of `Home` and `Settings`; a top bar with the page title and, on the
-right, two status icon buttons and the theme menu; below `md` the sidebar
+`Nav` of `Chat`, `Home` and `Settings`, the inbox's unread total as a badge
+on the right of `Chat` (`ChatArea.unreadCount`; the collapsed rail puts the
+count in the link's label instead); a top bar with the page title and, on
+the right, two status icon buttons and the theme menu; below `md` the sidebar
 becomes a `Dialog` sheet opened from the top bar. The status icons each sit
 in a `Tooltip` that holds the longer text: connectivity (`wifi` green while
 `Online`, `wifiOff` red while `Offline`) and the engine (`cpu`, grey while
@@ -466,6 +468,7 @@ export const senderName: (
   maybePushName: Option<string>,
 ) => string // a resolved contact's displayName, else the message's own push name, else the number
 export const sortedChats: (directory: Directory) => ReadonlyArray<Chat> // Chat.byRecency
+export const unreadTotal: (directory: Directory, nowSeconds: number) => number // the unread of the inbox chats that are not muted; the shell's badge
 export const canonicalJid: (directory: Directory, jid: ChatJid) => ChatJid // a LID whose phone number is known is the phone-number chat; anything else is itself
 export const aliasesOf: (
   directory: Directory,
@@ -718,7 +721,7 @@ The root (`src/update.ts`) owns the lifecycle policy:
 - The chat page's `RequestedRefresh` and `RequestedReconnect` OutMessages
   → `SessionState.next`.
 - `StartedSession`'s snapshot and every `ChangedConnection` are also folded
-  into the chat page when it exists (`Chat.informSession`), so the link page
+  into the chat page (`Chat.informSession`), so the link page
   resets its QR state when a new attempt starts and requests the pairing
   code again once the new connection is pairing.
 
@@ -792,8 +795,8 @@ mapping):
   `client.events` filtered to `QrCode` → `ReceivedQrCode { qr }` and
   `PairingSuccess` → `SucceededPairing { me }`. The dependency is the
   attempt, so a new connection restarts the stream.
-- **The chat page's own** (`Chat.subscriptions`, lifted while `maybeChat` is
-  `Some`): `directory`, while the database is `Ready`: `Database.get`, then
+- **The chat page's own** (`Chat.subscriptions`, lifted from `chat`):
+  `directory`, while the database is `Ready`: `Database.get`, then
   `chats.directory.changes` → `ChangedDirectory { directory }`; `events`,
   while the session is acquired: `client.events` → `ReceivedMessages
 { messages }` (`MessagesUpsert`, each `ChatMessage.fromStored`),
@@ -847,8 +850,9 @@ as long as the connection.
 
 ### The chat area (`src/page/chat/page.ts`)
 
-A Submodel the root keeps across visits (`maybeChat`), created on the first
-`Chat*` route:
+A Submodel the root holds from boot (`chat`) and keeps across visits, so the
+directory is in hand on every route (the shell's unread badge reads it) and
+the link page follows the session before the area is first shown:
 
 ```ts
 export const Model = Schema.Struct({
@@ -871,6 +875,7 @@ export const receiveQrCode: (model: Model, qr: string) => Update.Return<…> // 
 export const enterRoute: (model: Model, route: ChatRoute, isDatabaseReady: boolean) => Update.Return<…> // opens the thread for ChatThread { jid } under Directory.canonicalJid with its aliases (Thread.boot when the database is ready, Thread.init otherwise), marks it read (MarkChatRead → ChatStore.update(Directory.markRead)), closes it for Chat
 export const informDatabaseReady: (model: Model) => Update.Return<…> // a thread opened before the database was ready reads its first page (Thread.ensureLoaded) and is marked read in the store
 export const informSession: (model: Model, session: SessionState) => Update.Return<…> // Connecting → Link.informConnecting; Pairing → Link.informPairing
+export const unreadCount: (model: Model) => number // Directory.unreadTotal over the snapshot and the clock, for the shell's badge
 export const subscriptions // directory, events, clock (above)
 export type ViewInputs = Readonly<{ route: ChatRoute; database: DatabaseState; session: SessionState }>
 export const view: Submodel.View<Model, Message, ViewInputs>
