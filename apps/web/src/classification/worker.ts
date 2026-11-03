@@ -298,7 +298,8 @@ export const run = (
 
 // THE ENGINE
 
-const MODEL_NOT_DOWNLOADED = 'download kev 0.6B on the Models page'
+/** The `Off` reason while the decision model is not in the browser; the Classifiers page recognises it and links to the Models page. */
+export const MODEL_NOT_DOWNLOADED = 'download kev 0.6B on the Models page'
 
 const specOf = (modelId: string): Protocol.ModelSpec =>
   Option.match(ModelCatalogue.findById(modelId), {
@@ -347,11 +348,32 @@ const makeDecide = (
       )
   })
 
-/** Whether the model's files are in the browser; `Off` with the reason otherwise. */
-const checkModel = (engine: Engine, modelId: string): Effect.Effect<boolean> =>
+/** Whether the model's files are in the browser; a failing check counts as not downloaded. */
+export const isModelCached = (
+  engine: Engine,
+  modelId: string,
+): Effect.Effect<boolean> =>
   engine.client
     .isCached(specOf(modelId))
     .pipe(Effect.catch(() => Effect.succeed(false)))
+
+/**
+ * Scores the classifiers given (enabled or not) for one input, loading the
+ * model on the engine for the call: the try-it panel's way to run a
+ * definition that is not saved. The engine keeps the model resident for a
+ * while after, so a second try does not load it again.
+ */
+export const decideOnce = (
+  engine: Engine,
+  modelId: string,
+  input: ClassificationInput.Input,
+  classifiers: ReadonlyArray<Classifier>,
+): Effect.Effect<Record<string, Option.Option<Answer>>, AiError.AiError> =>
+  Effect.scoped(
+    makeDecide(engine, modelId).pipe(
+      Effect.flatMap(decide => decide(input, classifiers)),
+    ),
+  )
 
 /**
  * The worker bound to the app's engine and database: waits (checking every
@@ -367,7 +389,7 @@ export const start = (
     Effect.gen(function* () {
       const last = yield* Ref.make(Option.none<ClassificationState>())
       const waitForModel = Effect.gen(function* () {
-        const isCached = yield* checkModel(engine, DECISION_MODEL_ID)
+        const isCached = yield* isModelCached(engine, DECISION_MODEL_ID)
         if (!isCached) {
           yield* report(
             queue,

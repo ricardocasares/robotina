@@ -10,6 +10,9 @@ import {
   chatThreadRouter,
   defaultSettingsHref,
   homeRouter,
+  settingsClassifierNewRouter,
+  settingsClassifierRouter,
+  settingsClassifiersRouter,
   settingsModelsRouter,
   settingsRouter,
   settingsWhatsAppRouter,
@@ -242,6 +245,9 @@ describe('AppRoute', () => {
         Settings: () => 'settings',
         SettingsModels: ({ kind }) => `models:${kind}`,
         SettingsWhatsApp: () => 'whatsapp',
+        SettingsClassifiers: () => 'classifiers',
+        SettingsClassifierNew: () => 'classifiers:new',
+        SettingsClassifier: ({ id }) => `classifiers:${id}`,
         Chat: () => 'chat',
         ChatThread: ({ jid }) => `chat:${jid}`,
         NotFound: ({ path }) => `not found:${path}`,
@@ -255,6 +261,45 @@ describe('AppRoute', () => {
     expect(describeRoute(AppRoute.SettingsWhatsApp())).toBe('whatsapp')
     expect(describeRoute(AppRoute.NotFound({ path: '/x' }))).toBe(
       'not found:/x',
+    )
+  })
+})
+
+describe('classifier routes', () => {
+  test('/settings/classifiers is the list', () => {
+    expect(urlToAppRoute(makeUrl('/settings/classifiers'))).toStrictEqual(
+      AppRoute.SettingsClassifiers(),
+    )
+  })
+
+  test('/settings/classifiers/new is the editor for a fresh classifier, never a classifier called new', () => {
+    expect(urlToAppRoute(makeUrl('/settings/classifiers/new'))).toStrictEqual(
+      AppRoute.SettingsClassifierNew(),
+    )
+  })
+
+  test('/settings/classifiers/<id> is the editor of that classifier', () => {
+    expect(
+      urlToAppRoute(makeUrl('/settings/classifiers/7f3a-area')),
+    ).toStrictEqual(AppRoute.SettingsClassifier({ id: '7f3a-area' }))
+  })
+
+  test('the addresses round-trip through their routers', () => {
+    expect(settingsClassifiersRouter()).toBe('/settings/classifiers')
+    expect(settingsClassifierNewRouter()).toBe('/settings/classifiers/new')
+    expect(settingsClassifierRouter({ id: 'area' })).toBe(
+      '/settings/classifiers/area',
+    )
+    expect(
+      urlToAppRoute(makeUrl(settingsClassifierRouter({ id: 'area' }))),
+    ).toStrictEqual(AppRoute.SettingsClassifier({ id: 'area' }))
+  })
+
+  test('a path below a classifier is NotFound', () => {
+    expect(
+      urlToAppRoute(makeUrl('/settings/classifiers/area/tests')),
+    ).toStrictEqual(
+      AppRoute.NotFound({ path: '/settings/classifiers/area/tests' }),
     )
   })
 })

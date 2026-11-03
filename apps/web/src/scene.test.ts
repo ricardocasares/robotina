@@ -187,6 +187,45 @@ describe('routes', () => {
     )
   })
 
+  test('the Classifiers section is the current one on its list and on its editor addresses', () => {
+    scene(
+      { update, view },
+      given(enterRoute(startingModel, AppRoute.SettingsClassifiers()).model),
+      expect(role('navigation', { name: 'Settings sections' })).toExist(),
+      expect(role('link', { name: 'Classifiers' })).toHaveAttr(
+        'href',
+        '/settings/classifiers',
+      ),
+      expect(role('link', { name: 'Classifiers' })).toHaveAttr(
+        'aria-current',
+        'page',
+      ),
+      expect(role('link', { name: 'Models' })).not.toHaveAttr(
+        'aria-current',
+        'page',
+      ),
+    )
+    scene(
+      { update, view },
+      given(enterRoute(startingModel, AppRoute.SettingsClassifierNew()).model),
+      expect(role('link', { name: 'Classifiers' })).toHaveAttr(
+        'aria-current',
+        'page',
+      ),
+    )
+    scene(
+      { update, view },
+      given(
+        enterRoute(startingModel, AppRoute.SettingsClassifier({ id: 'area' }))
+          .model,
+      ),
+      expect(role('link', { name: 'Classifiers' })).toHaveAttr(
+        'aria-current',
+        'page',
+      ),
+    )
+  })
+
   test("an unlinked browser links from the WhatsApp section with the chat area's link page", () => {
     scene(
       { update, view },

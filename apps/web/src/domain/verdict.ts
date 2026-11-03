@@ -1,4 +1,4 @@
-import { Option, Predicate, Record, Result, Schema } from 'effect'
+import { Array, Option, Predicate, Record, Result, Schema, pipe } from 'effect'
 import type { Decision } from 'effect/ai'
 import { defineTaggedUnion } from 'foldkit/schema'
 
@@ -72,6 +72,63 @@ const probabilityOf = (probabilities: Probabilities, label: string): number =>
 
 export const isStale = (verdict: Verdict, classifier: Classifier): boolean =>
   verdict.version < classifier.version
+
+/** One row of a distribution: an option, a level, or `yes` / `no`, with its probability. */
+export type Bar = Readonly<{ label: string; probability: number }>
+
+/**
+ * The whole distribution in the kind's own order (the options as listed,
+ * the levels lowest first, then `yes` and `no`), so a chart reads the way
+ * the classifier was written. A label the kind does not list is appended.
+ */
+export const distribution = (answer: Answer, kind: Kind): ReadonlyArray<Bar> =>
+  Answer.match<ReadonlyArray<Bar>>(answer, {
+    Choice: ({ probabilities }) => orderedBars(probabilities, labelsOf(kind)),
+    Score: ({ probabilities }) => orderedBars(probabilities, labelsOf(kind)),
+    YesNo: ({ probability }) => [
+      { label: YES, probability },
+      { label: NO, probability: 1 - probability },
+    ],
+  })
+
+const labelsOf = (kind: Kind): ReadonlyArray<string> =>
+  Kind.match<ReadonlyArray<string>>(kind, {
+    Choice: ({ options }) => Array.map(options, option => option.label),
+    Score: ({ levels }) => Array.map(levels, level => level.label),
+    YesNo: () => [YES, NO],
+  })
+
+const orderedBars = (
+  probabilities: Probabilities,
+  labels: ReadonlyArray<string>,
+): ReadonlyArray<Bar> =>
+  Array.appendAll(
+    Array.map(labels, label => ({
+      label,
+      probability: probabilityOf(probabilities, label),
+    })),
+    pipe(
+      Record.toEntries(probabilities),
+      Array.filter(([label]) => !Array.contains(labels, label)),
+      Array.map(([label, probability]) => ({ label, probability })),
+    ),
+  )
+
+/** The confidence a choice or a scale reports; a yes/no has none beyond its probability. */
+export const maybeConfidence = (answer: Answer): Option.Option<number> =>
+  Answer.match<Option.Option<number>>(answer, {
+    Choice: ({ confidence }) => Option.some(confidence),
+    Score: ({ confidence }) => Option.some(confidence),
+    YesNo: () => Option.none(),
+  })
+
+/** The expected level a scale reports, between 0 and the number of levels minus one. */
+export const maybeRating = (answer: Answer): Option.Option<number> =>
+  Answer.matchOrElse<Option.Option<number>>(
+    answer,
+    { Score: ({ rating }) => Option.some(rating) },
+    () => Option.none(),
+  )
 
 const confidenceOf = (answer: unknown): number =>
   Predicate.hasProperty(answer, 'confidence') &&

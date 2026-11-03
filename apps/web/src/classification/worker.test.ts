@@ -82,6 +82,8 @@ const makeDependencies = (decide: Decide) =>
     const messages = Context.get(context, MessageStore)
     const chats = Context.get(context, ChatStore)
     const store = Context.get(context, ClassificationStore)
+    // The store starts empty; the worker scores whatever it holds.
+    yield* store.saveClassifiers(FIXTURE_CLASSIFIERS)
 
     return {
       store,

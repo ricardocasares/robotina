@@ -1,4 +1,4 @@
-import { Array, Option, Order, Record, Schema, pipe } from 'effect'
+import { Array, Match, Option, Order, Record, Schema, pipe } from 'effect'
 import { Decision } from 'effect/ai'
 import { defineTaggedUnion } from 'foldkit/schema'
 
@@ -51,12 +51,97 @@ export const Classifier = Schema.Struct({
 })
 export type Classifier = typeof Classifier.Type
 
+/** The three shapes by name, for a picker: the `_tag` of a `Kind`. */
+export const KindTag = Schema.Literals(['Choice', 'Score', 'YesNo'])
+export type KindTag = typeof KindTag.Type
+
+export const KIND_TAGS: ReadonlyArray<KindTag> = KindTag.literals
+
+export const tagOf = (kind: Kind): KindTag => kind._tag
+
+export const tagLabel = (tag: KindTag): string =>
+  Match.value(tag).pipe(
+    Match.when('Choice', () => 'One of a list'),
+    Match.when('Score', () => 'A level on a scale'),
+    Match.when('YesNo', () => 'Yes or no'),
+    Match.exhaustive,
+  )
+
+/** One sentence on when the shape fits, for the editor's cards. */
+export const tagDescription = (tag: KindTag): string =>
+  Match.value(tag).pipe(
+    Match.when(
+      'Choice',
+      () =>
+        'The answer is one of options you name, with no order between them.',
+    ),
+    Match.when(
+      'Score',
+      () => 'The answer sits on a spectrum you describe level by level.',
+    ),
+    Match.when(
+      'YesNo',
+      () => 'A clean question where the probability itself is the signal.',
+    ),
+    Match.exhaustive,
+  )
+
 export const kindLabel = (kind: Kind): string =>
   Kind.match(kind, {
     Choice: () => 'One of a list',
     Score: () => 'A scale',
     YesNo: () => 'Yes or no',
   })
+
+/** A choice needs this many options; a scale this many levels. */
+export const MIN_OPTIONS = 2
+
+/** A scale with more levels than this scores worse than a shorter one. */
+export const MAX_LEVELS = 5
+
+const CATCH_ALL_LABELS: ReadonlyArray<string> = [
+  'other',
+  'others',
+  'otro',
+  'otra',
+  'otros',
+  'otras',
+  'none',
+  'ninguno',
+  'ninguna',
+  'nothing',
+  'nada',
+  'n/a',
+  'misc',
+  'miscellaneous',
+  'unknown',
+  'desconocido',
+]
+
+/** Whether a label reads as a catch-all (`other`, `otro`, `none`), which the decision model over-picks. */
+export const isCatchAllLabel = (label: string): boolean =>
+  Array.contains(CATCH_ALL_LABELS, label.trim().toLowerCase())
+
+const isSameKind = Schema.toEquivalence(Kind)
+
+/** Whether two classifiers ask the same thing: the question and the kind; a verdict of one is valid for the other. */
+export const isSameDefinition = (a: Classifier, b: Classifier): boolean =>
+  a.question === b.question && isSameKind(a.kind, b.kind)
+
+/** Names compared the way a person reads them: accents and case set aside (`Área` sits with `area`), then by id. */
+const byLocaleName: Order.Order<string> = Order.make((self, that) =>
+  self.localeCompare(that, undefined, { sensitivity: 'base' }) < 0
+    ? -1
+    : self.localeCompare(that, undefined, { sensitivity: 'base' }) > 0
+      ? 1
+      : 0,
+)
+
+/** By name, case and accents set aside, then by id. */
+export const byName: Order.Order<Classifier> = Order.combine(
+  Order.mapInput(byLocaleName, (classifier: Classifier) => classifier.name),
+  Order.mapInput(Order.String, (classifier: Classifier) => classifier.id),
+)
 
 export const enabledOf = (
   classifiers: ReadonlyArray<Classifier>,
@@ -110,12 +195,12 @@ export const toDecision = (classifier: Classifier): ScoredDecision =>
       }),
   })
 
-/** The enabled classifiers as the decisions of one `Decision.make`, keyed by id. */
+/** The classifiers given, enabled or not, as the decisions of one `Decision.make`, keyed by id. */
 export const toDecisions = (
   classifiers: ReadonlyArray<Classifier>,
 ): Record<string, ScoredDecision> =>
   pipe(
-    enabledOf(classifiers),
+    classifiers,
     Array.map(classifier => [classifier.id, toDecision(classifier)] as const),
     Record.fromEntries,
   )

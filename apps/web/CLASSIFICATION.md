@@ -554,8 +554,23 @@ Each one is usable on its own and lands as its own branch.
    the browser up to the worker waiting for the model (the Claude pane
    cannot cache a 335 MB file); the drain was proven by the store and
    worker tests.
-2. **Builder**: the Classifiers section, list and editor with the try-it
-   panel. Versioning and the stale notice.
+2. **Builder**: done (`web, ui: write classifiers in the browser`).
+   The Classifiers section at `/settings/classifiers`: the list (name, kind,
+   the enabled switch, the worker's status line, a stale notice with
+   `Re-run` that queues the messages whose verdict lags the version), the
+   editor at `/new` and `/<id>` (the Define form with the three kinds, the
+   enabled and show-in-chat switches, delete with confirmation) and the
+   try-it panel beside it, which scores the unsaved definition on a sample
+   message with its context and shows the distribution, the confidence and
+   the exact state kev read. Saving a changed question or kind bumps the
+   version; the fixture is no longer seeded, so a fresh browser starts with
+   no classifiers and the list says so. Where it departs from the text
+   above: the model picker is not there yet (the worker scores with kev
+   0.6B; the picker needs a setting store and comes with a later slice),
+   and the Tests and History tabs wait for milestone 4, so the editor has
+   no tab strip. `app_verdicts` gained a `key` column so a re-run can name
+   a message again (group messages carry a participant the id alone does
+   not).
 3. **Navigation**: the chat list filter, the thread's next-match and chips
    on chat rows.
 4. **Tests and history**: the Tests tab with typed and from-chat cases,

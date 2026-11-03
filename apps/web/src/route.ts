@@ -11,6 +11,7 @@ import {
 } from 'foldkit/route'
 
 import { ChatJid } from './domain/chatJid'
+import { ClassifierId } from './domain/classifier'
 import { DEFAULT_KIND, ModelKind } from './domain/modelCatalogue'
 
 /**
@@ -21,6 +22,11 @@ import { DEFAULT_KIND, ModelKind } from './domain/modelCatalogue'
  * is one tab of the Models page, so a tab is a link and a reload keeps it.
  * `SettingsWhatsApp` (`/settings/whatsapp`) is the WhatsApp section: the
  * link page, or the linked account's details and the unlink.
+ * `SettingsClassifiers` (`/settings/classifiers`) is the Classifiers
+ * section's list, `SettingsClassifierNew` (`/settings/classifiers/new`) the
+ * editor for a fresh classifier and `SettingsClassifier`
+ * (`/settings/classifiers/<id>`) the editor of a stored one; `new` is
+ * matched before an id, so no classifier can be addressed as `new`.
  * `Chat` (`/chat`) is the chat area with no chat open and `ChatThread`
  * (`/chat/<jid>`) the area with that chat open; the JID is a `ChatJid`, so
  * a malformed address is `NotFound` rather than an empty conversation.
@@ -30,6 +36,9 @@ export const AppRoute = defineRouteUnion({
   Settings: {},
   SettingsModels: { kind: ModelKind },
   SettingsWhatsApp: {},
+  SettingsClassifiers: {},
+  SettingsClassifierNew: {},
+  SettingsClassifier: { id: ClassifierId },
   Chat: {},
   ChatThread: { jid: ChatJid },
   NotFound: { path: Schema.String },
@@ -42,9 +51,21 @@ export const SettingsRoute = AppRoute.subset([
   'Settings',
   'SettingsModels',
   'SettingsWhatsApp',
+  'SettingsClassifiers',
+  'SettingsClassifierNew',
+  'SettingsClassifier',
 ])
 
 export type SettingsRoute = typeof SettingsRoute.Type
+
+/** The routes the Classifiers section renders. */
+export const ClassifiersRoute = AppRoute.subset([
+  'SettingsClassifiers',
+  'SettingsClassifierNew',
+  'SettingsClassifier',
+])
+
+export type ClassifiersRoute = typeof ClassifiersRoute.Type
 
 /** The routes the chat area renders. */
 export const ChatRoute = AppRoute.subset(['Chat', 'ChatThread'])
@@ -71,6 +92,26 @@ export const settingsWhatsAppRouter = pipe(
   mapTo(AppRoute.SettingsWhatsApp),
 )
 
+export const settingsClassifiersRouter = pipe(
+  literal('settings'),
+  slash(literal('classifiers')),
+  mapTo(AppRoute.SettingsClassifiers),
+)
+
+export const settingsClassifierNewRouter = pipe(
+  literal('settings'),
+  slash(literal('classifiers')),
+  slash(literal('new')),
+  mapTo(AppRoute.SettingsClassifierNew),
+)
+
+export const settingsClassifierRouter = pipe(
+  literal('settings'),
+  slash(literal('classifiers')),
+  slash(schemaSegment('id', ClassifierId)),
+  mapTo(AppRoute.SettingsClassifier),
+)
+
 export const chatRouter = pipe(literal('chat'), mapTo(AppRoute.Chat))
 
 export const chatThreadRouter = pipe(
@@ -82,6 +123,9 @@ export const chatThreadRouter = pipe(
 const routeParser = oneOf(
   settingsModelsRouter,
   settingsWhatsAppRouter,
+  settingsClassifierNewRouter,
+  settingsClassifierRouter,
+  settingsClassifiersRouter,
   settingsRouter,
   chatThreadRouter,
   chatRouter,

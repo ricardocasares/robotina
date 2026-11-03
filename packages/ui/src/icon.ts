@@ -480,5 +480,37 @@ export const link = (className: string = DEFAULT_CLASS_NAME): Html =>
 export const arrowLeft = (className: string = DEFAULT_CLASS_NAME): Html =>
   lucide(className, [path('m12 19-7-7 7-7'), path('M19 12H5')])
 
+export const arrowUp = (className: string = DEFAULT_CLASS_NAME): Html =>
+  lucide(className, [path('m5 12 7-7 7 7'), path('M12 19V5')])
+
+export const arrowDown = (className: string = DEFAULT_CLASS_NAME): Html =>
+  lucide(className, [path('M12 5v14'), path('m19 12-7 7-7-7')])
+
+export const plus = (className: string = DEFAULT_CLASS_NAME): Html =>
+  lucide(className, [path('M5 12h14'), path('M12 5v14')])
+
+export const tags = (className: string = DEFAULT_CLASS_NAME): Html =>
+  lucide(className, [
+    path('m15 5 6.3 6.3a2.4 2.4 0 0 1 0 3.4L17 19'),
+    path(
+      'M9.586 5.586A2 2 0 0 0 8.172 5H3a1 1 0 0 0-1 1v5.172a2 2 0 0 0 .586 1.414L8.29 18.29a2.426 2.426 0 0 0 3.42 0l3.58-3.58a2.426 2.426 0 0 0 0-3.42z',
+    ),
+    ih.circle([
+      ih.Cx('6.5'),
+      ih.Cy('9.5'),
+      ih.R('.5'),
+      ih.Fill('currentColor'),
+    ]),
+  ])
+
+export const flaskConical = (className: string = DEFAULT_CLASS_NAME): Html =>
+  lucide(className, [
+    path(
+      'M14 2v6a2 2 0 0 0 .245.96l5.51 10.08A2 2 0 0 1 18 22H6a2 2 0 0 1-1.755-2.96l5.51-10.08A2 2 0 0 0 10 8V2',
+    ),
+    path('M6.453 15h11.094'),
+    path('M8.5 2h7'),
+  ])
+
 export const clock = (className: string = DEFAULT_CLASS_NAME): Html =>
   lucide(className, [circle('12', '12', '10'), path('M12 6v6l4 2')])

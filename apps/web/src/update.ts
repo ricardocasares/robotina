@@ -33,6 +33,7 @@ import * as Settings from './page/settings/page'
 import {
   type AppRoute,
   type ChatRoute,
+  type ClassifiersRoute,
   defaultSettingsHref,
   settingsModelsRouter,
   urlToAppRoute,
@@ -244,12 +245,17 @@ const navigateToModels =
     commands: [NavigateInternal({ url: settingsModelsRouter({ kind }) })],
   })
 
-/** What the root does with the settings page's OutMessages: a chosen tab becomes a navigation, a request to start the engine again restarts it, an unlink unlinks, and a reconnect starts a new attempt. */
+const navigateTo =
+  (href: string): UpdateStep =>
+  model => ({ model, commands: [NavigateInternal({ url: href })] })
+
+/** What the root does with the settings page's OutMessages: a chosen tab becomes a navigation, a request to start the engine again restarts it, an unlink unlinks, a reconnect starts a new attempt, and an address the Classifiers section asks for is pushed. */
 export const foldSettingsOutMessage = Settings.OutMessage.match<UpdateStep>({
   RequestedKind: ({ kind }) => navigateToModels(kind),
   RequestedEngineRestart: () => restartEngine,
   RequestedUnlink: () => unlink,
   RequestedReconnect: () => reconnect,
+  RequestedNavigate: ({ href }) => navigateTo(href),
 })
 
 const foldSettings = Update.foldChild({
@@ -272,6 +278,24 @@ const foldWhatsAppRefresh: UpdateStep = Update.foldChildStep({
 const refreshWhatsAppWhenShown: UpdateStep = model =>
   model.route._tag === 'SettingsWhatsApp' && isDatabaseReady(model)
     ? foldWhatsAppRefresh(model)
+    : { model }
+
+const foldClassifiersRefresh: UpdateStep = Update.foldChildStep({
+  update: Settings.refreshClassifiers,
+  ...settingsFold,
+})
+
+const foldClassifiersRoute = (route: ClassifiersRoute): UpdateStep =>
+  Update.foldChildStep({
+    update: (settings: Settings.Model) =>
+      Settings.enterClassifiersRoute(settings, route),
+    ...settingsFold,
+  })
+
+/** The Classifiers section reads its list again while it is shown and the database can answer. */
+const refreshClassifiersWhenShown: UpdateStep = model =>
+  isClassifiersRoute(model.route) && isDatabaseReady(model)
+    ? foldClassifiersRefresh(model)
     : { model }
 
 /** An account that just connected may be one that just linked, so the WhatsApp section reads its details again. */
@@ -462,7 +486,26 @@ const isSameReconnect = (session: SessionState, attempt: number): boolean =>
 
 const isSettingsRoute = (route: AppRoute): boolean =>
   Match.value(route).pipe(
-    Match.tag('Settings', 'SettingsModels', 'SettingsWhatsApp', () => true),
+    Match.tag(
+      'Settings',
+      'SettingsModels',
+      'SettingsWhatsApp',
+      'SettingsClassifiers',
+      'SettingsClassifierNew',
+      'SettingsClassifier',
+      () => true,
+    ),
+    Match.orElse(() => false),
+  )
+
+const isClassifiersRoute = (route: AppRoute): boolean =>
+  Match.value(route).pipe(
+    Match.tag(
+      'SettingsClassifiers',
+      'SettingsClassifierNew',
+      'SettingsClassifier',
+      () => true,
+    ),
     Match.orElse(() => false),
   )
 
@@ -497,8 +540,10 @@ const replaceWithDefaultSettings: UpdateStep = model => ({
  * engine is `Ready` refreshes what the Models page knows of the cache; moving
  * between its sections does not. `/settings` has no content of its own, so it
  * replaces the URL with the default Models tab. The WhatsApp section reads
- * the account's details each time it is entered. The chat area's Model is
- * there from boot; a `Chat*` route opens or closes the thread it names.
+ * the account's details each time it is entered, and the Classifiers
+ * section its list, opening or closing the editor the address names. The
+ * chat area's Model is there from boot; a `Chat*` route opens or closes
+ * the thread it names.
  */
 export const enterRoute = (model: Model, route: AppRoute): UpdateReturn => {
   const refreshOnEntry = isSettingsRoute(model.route)
@@ -525,6 +570,18 @@ export const enterRoute = (model: Model, route: AppRoute): UpdateReturn => {
         refreshOnEntry,
         refreshWhatsAppWhenShown,
       ]),
+    ),
+    Match.tag(
+      'SettingsClassifiers',
+      'SettingsClassifierNew',
+      'SettingsClassifier',
+      classifiersRoute =>
+        Update.combine(model, [
+          setRoute(route),
+          ensureSettings,
+          refreshOnEntry,
+          foldClassifiersRoute(classifiersRoute),
+        ]),
     ),
     Match.tag('Chat', 'ChatThread', chatRoute =>
       Update.combine(model, [
@@ -683,6 +740,7 @@ export const update = (model: Model, message: Message) =>
         startFirstSession,
         foldChatDatabaseReady,
         refreshWhatsAppWhenShown,
+        refreshClassifiersWhenShown,
       ]),
 
     FailedStartDatabase: ({ reason }) =>

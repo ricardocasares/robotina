@@ -18,6 +18,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PgliteClient } from '@effect/sql-pglite'
 
 import { type ChatJid, decode } from '../domain/chatJid'
+import { type Classifier, Kind } from '../domain/classifier'
 import { Answer, type Verdict } from '../domain/verdict'
 import { FIXTURE_CLASSIFIERS } from './fixture'
 import {
@@ -44,16 +45,34 @@ const verdictOf = (
   job: Job,
   classifierId: string,
   answer: Answer,
+  version = 1,
 ): Verdict => ({
   chatJid: job.chatJid,
   messageId: job.messageId,
   timestamp: job.timestamp,
   classifierId,
-  version: 1,
+  version,
   modelId: 'kev',
   answer,
   decidedAt: 1_700_000_000,
 })
+
+const classifierOf = (
+  id: string,
+  version: number,
+  question = `¿${id}?`,
+): Classifier => ({
+  id,
+  name: id,
+  question,
+  kind: Kind.YesNo({ maybeYes: Option.none(), maybeNo: Option.none() }),
+  isEnabled: true,
+  showsInChat: true,
+  version,
+  updatedAt: 0,
+})
+
+const yes = Answer.YesNo({ probability: 0.9 })
 
 const choice = Answer.Choice({
   label: 'soporte',
@@ -71,13 +90,11 @@ const behaviour = (
   ) => Promise<A>,
 ) =>
   describe(describeLayer, () => {
-    it('starts with the fixture classifiers', () =>
+    it('starts with no classifiers', () =>
       withStore(
         Effect.gen(function* () {
           const store = yield* ClassificationStore
-          expect(yield* SubscriptionRef.get(store.classifiers)).toEqual(
-            FIXTURE_CLASSIFIERS,
-          )
+          expect(yield* SubscriptionRef.get(store.classifiers)).toEqual([])
         }),
       ))
 
@@ -191,11 +208,194 @@ const behaviour = (
         }),
       ))
 
+    it('saves a classifier by adding it, then replacing the one with its id, and the classifiers follow', () =>
+      withStore(
+        Effect.gen(function* () {
+          const store = yield* ClassificationStore
+          const seen = yield* SubscriptionRef.changes(store.classifiers).pipe(
+            Stream.take(4),
+            Stream.runCollect,
+            Effect.forkScoped,
+          )
+          yield* Effect.yieldNow
+          const area = classifierOf('area', 1)
+          const urgent = classifierOf('urgent', 1)
+          const renamed = { ...area, name: 'Área', version: 2 }
+
+          yield* store.saveClassifier(area)
+          yield* store.saveClassifier(urgent)
+          yield* store.saveClassifier(renamed)
+
+          expect(yield* SubscriptionRef.get(store.classifiers)).toEqual([
+            renamed,
+            urgent,
+          ])
+          expect(yield* Fiber.join(seen)).toEqual([
+            [],
+            [area],
+            [area, urgent],
+            [renamed, urgent],
+          ])
+        }),
+      ))
+
+    it('deletes a classifier and its verdicts, and the other classifiers keep theirs', () =>
+      withStore(
+        Effect.gen(function* () {
+          const store = yield* ClassificationStore
+          const job = jobOf('a', 100)
+          yield* store.saveClassifiers([
+            classifierOf('area', 1),
+            classifierOf('urgent', 1),
+          ])
+          yield* store.settle(job, [
+            verdictOf(job, 'area', choice),
+            verdictOf(job, 'urgent', yes),
+          ])
+
+          yield* store.deleteClassifier('area')
+
+          expect(
+            Array.map(
+              yield* SubscriptionRef.get(store.classifiers),
+              classifier => classifier.id,
+            ),
+          ).toEqual(['urgent'])
+          expect(yield* store.verdictsOf([job.messageId])).toEqual([
+            verdictOf(job, 'urgent', yes),
+          ])
+        }),
+      ))
+
+    it('changes nothing when the id to delete is unknown', () =>
+      withStore(
+        Effect.gen(function* () {
+          const store = yield* ClassificationStore
+          const job = jobOf('a', 100)
+          const area = classifierOf('area', 1)
+          yield* store.saveClassifier(area)
+          yield* store.settle(job, [verdictOf(job, 'area', choice)])
+
+          yield* store.deleteClassifier('ghost')
+
+          expect(yield* SubscriptionRef.get(store.classifiers)).toEqual([area])
+          expect(yield* store.verdictsOf([job.messageId])).toEqual([
+            verdictOf(job, 'area', choice),
+          ])
+        }),
+      ))
+
+    it('counts the verdicts from before a classifier`s version, per classifier, and omits the ones without any', () =>
+      withStore(
+        Effect.gen(function* () {
+          const store = yield* ClassificationStore
+          const [a, b, c] = [jobOf('a', 100), jobOf('b', 200), jobOf('c', 300)]
+          yield* store.saveClassifiers([
+            classifierOf('area', 2),
+            classifierOf('urgent', 1),
+            classifierOf('tone', 3),
+          ])
+          yield* store.settle(a, [
+            verdictOf(a, 'area', choice, 1),
+            verdictOf(a, 'urgent', yes, 1),
+            verdictOf(a, 'tone', yes, 1),
+          ])
+          yield* store.settle(b, [
+            verdictOf(b, 'area', choice, 2),
+            verdictOf(b, 'tone', yes, 2),
+            verdictOf(b, 'ghost', yes, 1),
+          ])
+          yield* store.settle(c, [
+            verdictOf(c, 'area', choice, 1),
+            verdictOf(c, 'tone', yes, 3),
+          ])
+
+          expect(yield* store.staleCounts).toEqual({ area: 2, tone: 2 })
+        }),
+      ))
+
+    it('has no stale counts while nothing is stale', () =>
+      withStore(
+        Effect.gen(function* () {
+          const store = yield* ClassificationStore
+          const job = jobOf('a', 100)
+          yield* store.saveClassifier(classifierOf('area', 2))
+          expect(yield* store.staleCounts).toEqual({})
+
+          yield* store.settle(job, [verdictOf(job, 'area', choice, 2)])
+
+          expect(yield* store.staleCounts).toEqual({})
+        }),
+      ))
+
+    it('queues the messages with a stale verdict for a classifier, as they were, and says how many', () =>
+      withStore(
+        Effect.gen(function* () {
+          const store = yield* ClassificationStore
+          const [a, b, c, d] = [
+            jobOf('a', 100),
+            jobOf('b', 200),
+            jobOf('c', 300),
+            jobOf('d', 400),
+          ]
+          yield* store.saveClassifiers([
+            classifierOf('area', 2),
+            classifierOf('urgent', 2),
+          ])
+          yield* store.settle(a, [
+            verdictOf(a, 'area', choice, 1),
+            verdictOf(a, 'urgent', yes, 2),
+          ])
+          yield* store.settle(b, [verdictOf(b, 'area', choice, 2)])
+          yield* store.settle(c, [verdictOf(c, 'area', choice, 1)])
+          yield* store.settle(d, [verdictOf(d, 'urgent', yes, 1)])
+          expect(yield* store.pending).toBe(0)
+
+          expect(yield* store.requeueStale('area')).toBe(2)
+
+          expect(yield* store.pending).toBe(2)
+          expect(yield* store.dequeue(10)).toEqual([a, c])
+        }),
+      ))
+
+    it('queues nothing for an unknown classifier or one without stale verdicts', () =>
+      withStore(
+        Effect.gen(function* () {
+          const store = yield* ClassificationStore
+          const job = jobOf('a', 100)
+          yield* store.saveClassifier(classifierOf('area', 2))
+          yield* store.settle(job, [verdictOf(job, 'area', choice, 2)])
+
+          expect(yield* store.requeueStale('ghost')).toBe(0)
+          expect(yield* store.requeueStale('area')).toBe(0)
+          expect(yield* store.pending).toBe(0)
+        }),
+      ))
+
+    it('does not queue a message twice when it is already waiting', () =>
+      withStore(
+        Effect.gen(function* () {
+          const store = yield* ClassificationStore
+          const [a, b] = [jobOf('a', 100), jobOf('b', 200)]
+          yield* store.saveClassifier(classifierOf('area', 2))
+          yield* store.settle(a, [verdictOf(a, 'area', choice, 1)])
+          yield* store.settle(b, [verdictOf(b, 'area', choice, 1)])
+          yield* store.enqueue([{ ...a, attempts: 2 }])
+
+          expect(yield* store.requeueStale('area')).toBe(2)
+          expect(yield* store.requeueStale('area')).toBe(2)
+
+          expect(yield* store.pending).toBe(2)
+          expect(yield* store.dequeue(10)).toEqual([{ ...a, attempts: 2 }, b])
+        }),
+      ))
+
     it('clears the queue and the verdicts but keeps the classifiers', () =>
       withStore(
         Effect.gen(function* () {
           const store = yield* ClassificationStore
           const job = jobOf('a', 100)
+          yield* store.saveClassifiers(FIXTURE_CLASSIFIERS)
           yield* store.enqueue([job, jobOf('b', 200)])
           yield* store.settle(job, [verdictOf(job, 'area', choice)])
 
@@ -242,7 +442,11 @@ describe('the SQL layer', () => {
 
   /** Each test starts from empty tables, with the classifiers reseeded. */
   const withStore = <A, E>(
-    effect: Effect.Effect<A, E, ClassificationStore | Scope.Scope>,
+    effect: Effect.Effect<
+      A,
+      E,
+      ClassificationStore | Scope.Scope | SqlClient.SqlClient
+    >,
   ): Promise<A> =>
     Effect.runPromise(
       Deferred.await(sqlClient).pipe(
@@ -254,7 +458,7 @@ describe('the SQL layer', () => {
               Effect.provide(
                 effect,
                 ClassificationStore.layerSql.pipe(
-                  Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
+                  Layer.provideMerge(Layer.succeed(SqlClient.SqlClient, sql)),
                 ),
               ),
             ),
@@ -265,6 +469,23 @@ describe('the SQL layer', () => {
     )
 
   behaviour('shares the behaviour', withStore)
+
+  it('keys a verdict stored without a key from its chat and message id, so it can be queued again', () =>
+    withStore(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const store = yield* ClassificationStore
+        const [a, b] = [jobOf('a', 100), jobOf('b', 200)]
+        yield* store.saveClassifier(classifierOf('area', 2))
+        yield* store.settle(a, [verdictOf(a, 'area', choice, 1)])
+        yield* store.settle(b, [verdictOf(b, 'area', choice, 1)])
+        yield* sql`UPDATE app_verdicts SET key = NULL`
+
+        expect(yield* store.requeueStale('area')).toBe(2)
+
+        expect(yield* store.dequeue(10)).toEqual([a, b])
+      }),
+    ))
 
   it('keeps what was written across a rebuild of the layer', () =>
     Effect.runPromise(

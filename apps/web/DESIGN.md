@@ -36,66 +36,70 @@ app adds are:
 
 ## Module map and ownership
 
-| File                                        | Owner      | Role                                                                                     |
-| ------------------------------------------- | ---------- | ---------------------------------------------------------------------------------------- |
-| `index.html`, `src/styles.css`              | integrator | Document with the theme no-flash script; the design-system stylesheet.                   |
-| `vite.config.ts`                            | integrator | Tailwind, Foldkit, the module worker and the dependency pre-bundling rules.              |
-| `src/route.ts`                              | integrator | `AppRoute`, the routers, `urlToAppRoute`.                                                |
-| `src/ai/engine.ts`                          | integrator | `Engine` (client, cache, runtime), its layer, `acquire`, the tag, `EngineState`.         |
-| `src/ai/worker.ts`                          | integrator | The dedicated worker entry.                                                              |
-| `src/ai/download.ts`                        | integrator | `DownloadBus` (progress of downloads) and `download`: one model in a worker of its own.  |
-| `src/domain/modelCatalogue.ts`              | integrator | `ModelKind`, `ModelEntry`, `CATALOGUE`, `toSpec`.                                        |
-| `src/domain/downloadState.ts`               | integrator | `DownloadState` and its reducer over `ProgressEvent`.                                    |
-| `src/domain/connectivity.ts`                | integrator | `Connectivity`, read and stream.                                                         |
-| `src/domain/bytes.ts`                       | integrator | `formatBytes`.                                                                           |
-| `src/domain/*.test.ts`, `src/route.test.ts` | domain     | Unit tests of the modules above; fixes to them come with a note.                         |
-| `src/entry.ts`, `src/main.ts`               | root       | `Runtime.makeApplication`; `Flags` and `init`.                                           |
-| `src/model.ts`, `src/message.ts`            | root       | The root Model and Message union.                                                        |
-| `src/update.ts`, `src/subscription.ts`      | root       | Routing, folds, the Engine Managed Resource, lifted subscriptions.                       |
-| `src/view.ts`, `src/layout/**`              | root       | The document, the shell (sidebar, top bar, sheet), the logo.                             |
-| `src/page/home.ts`, `src/page/notFound.ts`  | root       | The landing page and the fallback.                                                       |
-| `src/page/settings/page.ts`                 | root       | The settings area: section nav and the Models and WhatsApp page slots.                   |
-| `src/page/otherTab.ts`                      | root       | The notice a tab shows instead of the app while Robotina runs in another tab.            |
-| `src/scene.test.ts`, `src/story.test.ts`    | root       | Cross-page flows: routes, engine lifecycle, connectivity.                                |
-| `src/page/settings/models/**`               | models     | The Models page Submodel, its Commands, row view and tests.                              |
-| `src/domain/session.ts`                     | integrator | `Link`, `ConnectionSnapshot`, `SessionState` and its transitions.                        |
-| `src/domain/chatJid.ts`                     | integrator | `ChatJid`: a well-formed chat address, decoded once at the boundary.                     |
-| `src/domain/contact.ts`                     | directory  | `Contact`: what the phone knows about a person, and the name to show.                    |
-| `src/domain/chat.ts`                        | directory  | `Chat`, `Mute`, `LastMessage` and the reducers over history and app state.               |
-| `src/domain/directory.ts`                   | directory  | `Directory`: every chat and contact, name resolution, the event reducers.                |
-| `src/domain/phoneNumber.ts`                 | directory  | `PhoneNumber`: digits from a JID, formatted for display.                                 |
-| `src/domain/chatFilter.ts`                  | directory  | `ChatFilter`: the chips over the list and the predicate each one applies.                |
-| `src/domain/chatMessage.ts`                 | thread     | `ChatMessage`, `MessageContent`, `DeliveryStatus`: a stored message decoded for the UI.  |
-| `src/domain/thread.ts`                      | thread     | `Thread`: the loaded messages of one chat and where older ones come from.                |
-| `src/domain/messageTime.ts`                 | thread     | Clock, list and day labels for message timestamps.                                       |
-| `src/domain/mediaSize.ts`                   | thread     | `MediaSize`: an image's recorded size and the box the thread draws it in.                |
-| `src/domain/waveform.ts`                    | thread     | `Waveform`: a voice note's loudness samples and the bar heights drawn from them.         |
-| `src/domain/mediaState.ts`                  | thread     | `MediaState`: where the media of one message stands in the open thread.                  |
-| `src/domain/playback.ts`                    | thread     | `Playback`: the thread's one note player (audio, video notes) and its transitions.       |
-| `src/domain/ownership.ts`                   | integrator | `Ownership`: whether Robotina runs in this tab, and the tab lock's requirements.         |
-| `src/whatsapp/tabLock.ts`                   | integrator | The two Web Locks: the `TabLock` resource, `evictOtherTab`, `databaseLock`.              |
-| `src/whatsapp/database.ts`                  | integrator | The PGlite database, the `Database` resource, `DatabaseState`.                           |
-| `src/whatsapp/session.ts`                   | integrator | The WhatsApp client as the `Session` resource; the browser layers.                       |
-| `src/whatsapp/events.ts`                    | integrator | `WhatsAppEvent` → root and chat-page Messages.                                           |
-| `src/whatsapp/chatStore.ts`                 | store      | `ChatStore`: the `Directory` held in memory and persisted in SQL.                        |
-| `src/whatsapp/projector.ts`                 | store      | Folds the client's events into the `ChatStore`.                                          |
-| `src/whatsapp/mediaCache.ts`                | integrator | `MediaCache`: decrypted media in the Cache API and the object URLs it is shown from.     |
-| `src/domain/classifier.ts`                  | integrator | `Classifier`, `Kind`: a question in one of three shapes, as an `effect/ai` `Decision`.   |
-| `src/domain/verdict.ts`                     | integrator | `Verdict`, `Answer`: what the model answered for one message and one classifier.         |
-| `src/domain/classificationInput.ts`         | integrator | `Input`: the JSON state the model reads; eligibility, context and the budget cut.        |
-| `src/domain/classificationState.ts`         | integrator | `ClassificationState`: where the worker stands, for the shell's icon.                    |
-| `src/classification/store.ts`               | integrator | `ClassificationStore`: classifiers, the work queue and the verdicts, in SQL or memory.   |
-| `src/classification/worker.ts`              | integrator | The worker: drains the queue through the decision model on the engine; its state stream. |
-| `src/classification/fixture.ts`             | integrator | The classifiers seeded into an empty store until the editor exists.                      |
-| `src/page/chat/page.ts`                     | integrator | The chat area: link page or list + thread, the forwarded events, the clock.              |
-| `src/page/chat/link/**`                     | link       | The link page: QR code, countdown, pairing code, refresh.                                |
-| `src/page/chat/list/**`                     | list       | The chat list: search, filter chips, rows.                                               |
-| `src/page/chat/thread/**`                   | thread     | The conversation: header, messages and their media, loading older ones, the composer.    |
-| `src/domain/account.ts`                     | data       | `AccountDetails`: what the credentials say about the account and this device.            |
-| `src/domain/directorySummary.ts`            | data       | `DirectorySummary`: counts over the `Directory` for the WhatsApp settings page.          |
-| `src/page/settings/whatsapp/**`             | whatsapp   | The WhatsApp settings page: link, account details, unlink with confirmation.             |
-| `public/icon.svg`                           | integrator | The favicon.                                                                             |
-| `AGENTS.md`, `DESIGN.md`                    | integrator | These notes.                                                                             |
+| File                                        | Owner       | Role                                                                                         |
+| ------------------------------------------- | ----------- | -------------------------------------------------------------------------------------------- |
+| `index.html`, `src/styles.css`              | integrator  | Document with the theme no-flash script; the design-system stylesheet.                       |
+| `vite.config.ts`                            | integrator  | Tailwind, Foldkit, the module worker and the dependency pre-bundling rules.                  |
+| `src/route.ts`                              | integrator  | `AppRoute`, the routers, `urlToAppRoute`.                                                    |
+| `src/ai/engine.ts`                          | integrator  | `Engine` (client, cache, runtime), its layer, `acquire`, the tag, `EngineState`.             |
+| `src/ai/worker.ts`                          | integrator  | The dedicated worker entry.                                                                  |
+| `src/ai/download.ts`                        | integrator  | `DownloadBus` (progress of downloads) and `download`: one model in a worker of its own.      |
+| `src/domain/modelCatalogue.ts`              | integrator  | `ModelKind`, `ModelEntry`, `CATALOGUE`, `toSpec`.                                            |
+| `src/domain/downloadState.ts`               | integrator  | `DownloadState` and its reducer over `ProgressEvent`.                                        |
+| `src/domain/connectivity.ts`                | integrator  | `Connectivity`, read and stream.                                                             |
+| `src/domain/bytes.ts`                       | integrator  | `formatBytes`.                                                                               |
+| `src/domain/*.test.ts`, `src/route.test.ts` | domain      | Unit tests of the modules above; fixes to them come with a note.                             |
+| `src/entry.ts`, `src/main.ts`               | root        | `Runtime.makeApplication`; `Flags` and `init`.                                               |
+| `src/model.ts`, `src/message.ts`            | root        | The root Model and Message union.                                                            |
+| `src/update.ts`, `src/subscription.ts`      | root        | Routing, folds, the Engine Managed Resource, lifted subscriptions.                           |
+| `src/view.ts`, `src/layout/**`              | root        | The document, the shell (sidebar, top bar, sheet), the logo.                                 |
+| `src/page/home.ts`, `src/page/notFound.ts`  | root        | The landing page and the fallback.                                                           |
+| `src/page/settings/page.ts`                 | root        | The settings area: section nav and the Models and WhatsApp page slots.                       |
+| `src/page/otherTab.ts`                      | root        | The notice a tab shows instead of the app while Robotina runs in another tab.                |
+| `src/scene.test.ts`, `src/story.test.ts`    | root        | Cross-page flows: routes, engine lifecycle, connectivity.                                    |
+| `src/page/settings/models/**`               | models      | The Models page Submodel, its Commands, row view and tests.                                  |
+| `src/domain/session.ts`                     | integrator  | `Link`, `ConnectionSnapshot`, `SessionState` and its transitions.                            |
+| `src/domain/chatJid.ts`                     | integrator  | `ChatJid`: a well-formed chat address, decoded once at the boundary.                         |
+| `src/domain/contact.ts`                     | directory   | `Contact`: what the phone knows about a person, and the name to show.                        |
+| `src/domain/chat.ts`                        | directory   | `Chat`, `Mute`, `LastMessage` and the reducers over history and app state.                   |
+| `src/domain/directory.ts`                   | directory   | `Directory`: every chat and contact, name resolution, the event reducers.                    |
+| `src/domain/phoneNumber.ts`                 | directory   | `PhoneNumber`: digits from a JID, formatted for display.                                     |
+| `src/domain/chatFilter.ts`                  | directory   | `ChatFilter`: the chips over the list and the predicate each one applies.                    |
+| `src/domain/chatMessage.ts`                 | thread      | `ChatMessage`, `MessageContent`, `DeliveryStatus`: a stored message decoded for the UI.      |
+| `src/domain/thread.ts`                      | thread      | `Thread`: the loaded messages of one chat and where older ones come from.                    |
+| `src/domain/messageTime.ts`                 | thread      | Clock, list and day labels for message timestamps.                                           |
+| `src/domain/mediaSize.ts`                   | thread      | `MediaSize`: an image's recorded size and the box the thread draws it in.                    |
+| `src/domain/waveform.ts`                    | thread      | `Waveform`: a voice note's loudness samples and the bar heights drawn from them.             |
+| `src/domain/mediaState.ts`                  | thread      | `MediaState`: where the media of one message stands in the open thread.                      |
+| `src/domain/playback.ts`                    | thread      | `Playback`: the thread's one note player (audio, video notes) and its transitions.           |
+| `src/domain/ownership.ts`                   | integrator  | `Ownership`: whether Robotina runs in this tab, and the tab lock's requirements.             |
+| `src/whatsapp/tabLock.ts`                   | integrator  | The two Web Locks: the `TabLock` resource, `evictOtherTab`, `databaseLock`.                  |
+| `src/whatsapp/database.ts`                  | integrator  | The PGlite database, the `Database` resource, `DatabaseState`.                               |
+| `src/whatsapp/session.ts`                   | integrator  | The WhatsApp client as the `Session` resource; the browser layers.                           |
+| `src/whatsapp/events.ts`                    | integrator  | `WhatsAppEvent` → root and chat-page Messages.                                               |
+| `src/whatsapp/chatStore.ts`                 | store       | `ChatStore`: the `Directory` held in memory and persisted in SQL.                            |
+| `src/whatsapp/projector.ts`                 | store       | Folds the client's events into the `ChatStore`.                                              |
+| `src/whatsapp/mediaCache.ts`                | integrator  | `MediaCache`: decrypted media in the Cache API and the object URLs it is shown from.         |
+| `src/domain/classifier.ts`                  | integrator  | `Classifier`, `Kind`: a question in one of three shapes, as an `effect/ai` `Decision`.       |
+| `src/domain/verdict.ts`                     | integrator  | `Verdict`, `Answer`: what the model answered for one message and one classifier.             |
+| `src/domain/classificationInput.ts`         | integrator  | `Input`: the JSON state the model reads; eligibility, context and the budget cut.            |
+| `src/domain/classificationState.ts`         | integrator  | `ClassificationState`: where the worker stands, for the shell's icon.                        |
+| `src/classification/store.ts`               | integrator  | `ClassificationStore`: classifiers, the work queue and the verdicts, in SQL or memory.       |
+| `src/classification/worker.ts`              | integrator  | The worker: drains the queue through the decision model on the engine; its state stream.     |
+| `src/classification/fixture.ts`             | integrator  | The spike's three classifiers, for the tests.                                                |
+| `src/domain/classifierDraft.ts`             | integrator  | `Draft`: the editor's form state, its issues and warnings, and the `Classifier` it saves as. |
+| `src/domain/classifierSample.ts`            | integrator  | `Sample`: a try-it message with context, and the `Input` the model reads for it.             |
+| `src/page/settings/classifiers/page.ts`     | classifiers | The Classifiers section: the list, the status line, the stale notice, the editor slot.       |
+| `src/page/settings/classifiers/editor.ts`   | editor      | The classifier editor: the Define form, the try-it panel, save and delete.                   |
+| `src/page/chat/page.ts`                     | integrator  | The chat area: link page or list + thread, the forwarded events, the clock.                  |
+| `src/page/chat/link/**`                     | link        | The link page: QR code, countdown, pairing code, refresh.                                    |
+| `src/page/chat/list/**`                     | list        | The chat list: search, filter chips, rows.                                                   |
+| `src/page/chat/thread/**`                   | thread      | The conversation: header, messages and their media, loading older ones, the composer.        |
+| `src/domain/account.ts`                     | data        | `AccountDetails`: what the credentials say about the account and this device.                |
+| `src/domain/directorySummary.ts`            | data        | `DirectorySummary`: counts over the `Directory` for the WhatsApp settings page.              |
+| `src/page/settings/whatsapp/**`             | whatsapp    | The WhatsApp settings page: link, account details, unlink with confirmation.                 |
+| `public/icon.svg`                           | integrator  | The favicon.                                                                                 |
+| `AGENTS.md`, `DESIGN.md`                    | integrator  | These notes.                                                                                 |
 
 A task touches only the files its owner column names. A contract another
 module depends on (an export, a type, a Message) changes through the
@@ -103,23 +107,30 @@ integrator.
 
 ## Routes
 
-| URL                         | Route                     | Shows                                                                        |
-| --------------------------- | ------------------------- | ---------------------------------------------------------------------------- |
-| `/`                         | `Home`                    | A welcome card that points at the models.                                    |
-| `/settings`                 | `Settings`                | The settings landing: the root replaces the URL with the default Models tab. |
-| `/settings/models/language` | `SettingsModels { kind }` | The Models page, language tab.                                               |
-| `/settings/models/decision` | `SettingsModels { kind }` | The Models page, decision tab.                                               |
-| `/settings/whatsapp`        | `SettingsWhatsApp`        | The WhatsApp settings page: link the account, or its details and unlink.     |
-| `/chat`                     | `Chat`                    | The chat area: the link page, or the chat list with no chat open.            |
-| `/chat/<jid>`               | `ChatThread { jid }`      | The chat area with that chat open beside the list.                           |
-| anything else               | `NotFound { path }`       | The fallback with a link home.                                               |
+| URL                          | Route                       | Shows                                                                        |
+| ---------------------------- | --------------------------- | ---------------------------------------------------------------------------- |
+| `/`                          | `Home`                      | A welcome card that points at the models.                                    |
+| `/settings`                  | `Settings`                  | The settings landing: the root replaces the URL with the default Models tab. |
+| `/settings/models/language`  | `SettingsModels { kind }`   | The Models page, language tab.                                               |
+| `/settings/models/decision`  | `SettingsModels { kind }`   | The Models page, decision tab.                                               |
+| `/settings/whatsapp`         | `SettingsWhatsApp`          | The WhatsApp settings page: link the account, or its details and unlink.     |
+| `/settings/classifiers`      | `SettingsClassifiers`       | The Classifiers section: the list, the status line, the stale notices.       |
+| `/settings/classifiers/new`  | `SettingsClassifierNew`     | The editor for a fresh classifier.                                           |
+| `/settings/classifiers/<id>` | `SettingsClassifier { id }` | The editor for a stored classifier.                                          |
+| `/chat`                      | `Chat`                      | The chat area: the link page, or the chat list with no chat open.            |
+| `/chat/<jid>`                | `ChatThread { jid }`        | The chat area with that chat open beside the list.                           |
+| anything else                | `NotFound { path }`         | The fallback with a link home.                                               |
 
 `kind` is a `schemaSegment` over `ModelKind`, so a misspelt kind is
 `NotFound`, not a page with an empty tab. `settingsModelsRouter({ kind })`
 prints a tab's address; `defaultSettingsHref()` is where `Settings` lands;
 `settingsWhatsAppRouter()` prints the WhatsApp section's.
+`settingsClassifiersRouter()`, `settingsClassifierNewRouter()` and
+`settingsClassifierRouter({ id })` print the Classifiers section's; `new` is
+parsed before an id, so no classifier is ever addressed as `new`.
 `SettingsRoute` is `AppRoute.subset(['Settings', 'SettingsModels',
-'SettingsWhatsApp'])`.
+'SettingsWhatsApp', 'SettingsClassifiers', 'SettingsClassifierNew',
+'SettingsClassifier'])` and `ClassifiersRoute` the last three.
 `jid` is a `schemaSegment` over `ChatJid` (`src/domain/chat.ts`), so only a
 well-formed WhatsApp JID (`5491112345678@s.whatsapp.net`, `1234@lid`,
 `1234-5678@g.us`, `...@broadcast`) is a route; `chatRouter()` and
@@ -264,26 +275,32 @@ of total` otherwise) and a link-style `Cancel` beside the value.
 ## The settings area and the root
 
 `src/page/settings/page.ts` (root task) holds `{ models: Models.Model,
-whatsapp: WhatsApp.Model }`, folds both pages (forwarding their
-OutMessages as its own union: `RequestedKind`, `RequestedEngineRestart`,
-`RequestedUnlink`, `RequestedReconnect`), lifts the Models subscriptions,
-exposes `refresh` (the Models page) and `refreshWhatsApp`, and renders the
-area: a heading, a vertical `Nav` of sections (`Models`, current on
-`Settings` and `SettingsModels`, linking to the default tab; `WhatsApp`,
-current on `SettingsWhatsApp`) and the current section's page beside it.
-Below the `@3xl` container width the nav stacks above the content. Its
-`ViewInputs` are `{ route: SettingsRoute, engine, connectivity, whatsapp:
-Omit<WhatsApp.ViewInputs, 'toLinkPage'>, toLinkPage }`: Foldkit allows a
-function only at the top level of `viewInputs`, where it is scoped to the
-boundary that passed it, so the link page keeps dispatching the root's
-Messages.
+classifiers: Classifiers.Model, whatsapp: WhatsApp.Model }`, folds the
+three pages (forwarding their OutMessages as its own union:
+`RequestedKind`, `RequestedEngineRestart`, `RequestedUnlink`,
+`RequestedReconnect`, `RequestedNavigate { href }`), lifts the Models
+subscriptions, exposes `refresh` (the Models page), `refreshWhatsApp`,
+`enterClassifiersRoute(model, route)` and `refreshClassifiers`, and
+renders the area: a heading, a vertical `Nav` of sections (`Models`,
+current on `Settings` and `SettingsModels`, linking to the default tab;
+`Classifiers`, current on the three `SettingsClassifier*` routes;
+`WhatsApp`, current on `SettingsWhatsApp`) and the current section's page
+beside it. Below the `@3xl` container width the nav stacks above the
+content. Its `ViewInputs` are `{ route: SettingsRoute, engine,
+connectivity, classification, whatsapp: Omit<WhatsApp.ViewInputs,
+'toLinkPage'>, toLinkPage }`: Foldkit allows a function only at the top
+level of `viewInputs`, where it is scoped to the boundary that passed it,
+so the link page keeps dispatching the root's Messages.
 
 The root (`src/update.ts`) folds the settings page, navigates on
-`RequestedKind` (`pushUrl(settingsModelsRouter({ kind }))`), restarts the
-engine on `RequestedEngineRestart`, replaces the URL on entering `Settings`,
-keeps the page's Model across visits (as the design app's `enterRoute` does),
-and calls `Settings.refresh` when `StartedEngine` arrives and when a
-`Settings*` route is entered while the engine is `Ready`.
+`RequestedKind` (`pushUrl(settingsModelsRouter({ kind }))`) and on
+`RequestedNavigate`, restarts the engine on `RequestedEngineRestart`,
+replaces the URL on entering `Settings`, keeps the page's Model across
+visits (as the design app's `enterRoute` does), calls `Settings.refresh`
+when `StartedEngine` arrives and when a `Settings*` route is entered while
+the engine is `Ready`, `Settings.enterClassifiersRoute` on entering any
+Classifiers address, and `Settings.refreshClassifiers` when the database
+becomes ready while one is shown.
 
 The shell (`src/layout/shell.ts`) is a Submodel modelled on the design app's
 sidebar block: a sidebar in the `sidebar-*` tokens with the brand and a
@@ -1393,8 +1410,8 @@ mappings and the app state's `LidMapping` and `Contact` actions.
 The plan and the spike behind it are in [`CLASSIFICATION.md`](./CLASSIFICATION.md);
 this section holds what the first slice built and the contracts it added.
 Robotina scores every incoming message with text against the enabled
-classifiers (questions the person writes; the fixture's three until the
-editor exists), with the kev 0.6B decision model on the shared engine, and
+classifiers (questions the person writes in the Classifiers section of
+the settings), with the kev 0.6B decision model on the shared engine, and
 files one `Verdict` per message and classifier.
 
 - **Domain** (`src/domain/`): `Classifier` (`id`, `name`, `question`,
@@ -1421,8 +1438,8 @@ label, strength, data)`. `classifiers` is a `SubscriptionRef`;
   `settle(job, verdicts)` writes the verdicts and deletes the job in one
   transaction and publishes them on `verdicts`; `fail(job, reason)` counts
   an attempt; `verdictsOf(messageIds)`; `clear` forgets jobs and verdicts
-  (the account wipe calls it) but keeps the classifiers. An empty
-  classifier table is seeded with `FIXTURE_CLASSIFIERS` when the layer builds.
+  (the account wipe calls it) but keeps the classifiers. `FIXTURE_CLASSIFIERS`
+  (the spike's three) are what the tests save; nothing is seeded.
 - **The projector** enqueues the eligible messages of every `MessagesUpsert`
   after folding it into the directory (`Projector.run` takes the store).
 - **The worker** (`src/classification/worker.ts`) is a root subscription,
@@ -1453,6 +1470,336 @@ label, strength, data)`. `classifiers` is a `SubscriptionRef`;
   per classifier with `showsInChat` that has a verdict (`Área: ventas 86%`,
   the distribution as the title), and `Row.estimatedHeightPx` takes
   whether a row has chips.
+
+### The Classifiers section
+
+The second slice (`CLASSIFICATION.md`, milestone 2) replaces the fixture
+with the person's own questions: the store starts empty, and the settings
+area gains a **Classifiers** section at `/settings/classifiers` with the
+list and the editor. What it added to the modules above:
+
+- **`Classifier`** gains `KindTag` (`'Choice' | 'Score' | 'YesNo'`, the
+  `_tag` of a `Kind`) with `KIND_TAGS`, `tagOf`, `tagLabel` (`One of a
+list`, `A level on a scale`, `Yes or no`) and `tagDescription` (one
+  sentence each); `MIN_OPTIONS` (2) and `MAX_LEVELS` (5);
+  `isCatchAllLabel` (`other`, `otro`, `none`, `ninguno`, …);
+  `isSameDefinition(a, b)` (question and kind equal, so a verdict of one is
+  valid for the other); `byName`. `toDecisions` no longer filters: it takes
+  whatever it is given, and the worker passes `enabledOf` the classifiers.
+- **`Verdict`** gains `Bar = { label, probability }` and `distribution(answer,
+kind)`: the whole distribution in the kind's order (the options as
+  listed, the levels lowest first, `yes` then `no`), unknown labels
+  appended; `maybeConfidence` (a choice's or a scale's) and `maybeRating`
+  (a scale's expected level).
+- **`ClassifierDraft`** (`src/domain/classifierDraft.ts`): what the editor
+  holds.
+
+  ```ts
+  export const ListKind = Schema.Literals(['Choice', 'Score']) // the kinds that list options
+  export const OptionDraft = Schema.Struct({ label, description }) // both plain strings
+  export const Draft = Schema.Struct({
+    name,
+    question,
+    kind: KindTag, // the kind being edited; every kind's fields are kept
+    options: Schema.Array(OptionDraft), // a choice's
+    levels: Schema.Array(OptionDraft), // a scale's, lowest first
+    yes,
+    no, // what a yes and a no look like
+    isEnabled,
+    showsInChat,
+  })
+  export const Direction = Schema.Literals(['Up', 'Down'])
+  export const empty: () => Draft // Choice, 2 empty options, 3 empty levels, enabled, shown in chat
+  export const fromClassifier: (classifier) => Draft
+  export const listOf: (draft, kind: ListKind) => ReadonlyArray<OptionDraft>
+  export const maybeListKind: (draft) => Option<ListKind> // None for YesNo
+  export const canAddOption: (draft, kind) => boolean // a scale stops at MAX_LEVELS
+  export const canRemoveOption: (draft, kind) => boolean // never below MIN_OPTIONS
+  export const setName, setQuestion, selectKind, setLabel(draft, kind, index, value), setDescription(draft, kind, index, value),
+    addOption(draft, kind), removeOption(draft, kind, index), moveOption(draft, kind, index, direction), setYes, setNo, setEnabled, setShowsInChat
+  export const Issue = defineTaggedUnion({ MissingName, MissingQuestion, TooFewOptions { kind, minimum }, TooManyLevels { maximum }, MissingLabel { kind, index }, DuplicateLabel { kind, index, label } })
+  export const issues: (draft) => ReadonlyArray<Issue> // for the selected kind only; labels compared trimmed and case-insensitively
+  export const isValid: (draft) => boolean
+  export const describeIssue: (issue) => string
+  export const Warning = defineTaggedUnion({ CatchAllLabel { kind, index, label } })
+  export const warnings, describeWarning
+  export const toKind: (draft) => Kind // trimmed; empty descriptions become None
+  export const toClassifier: (draft, id, maybeExisting: Option<Classifier>, nowSeconds) => Classifier // version 1 when new; existing.version + 1 when the question or the kind changed, else kept
+  export const changesDefinition: (draft, existing) => boolean // whether saving bumps the version
+  ```
+
+- **`ClassifierSample`** (`src/domain/classifierSample.ts`): `Sample = {
+text, context }` (the message to judge and the earlier messages, one per
+  line as `from: text`); `empty`, `hasText`, `CONTACT` (`Contact`, the
+  sample's sender) and `CHAT_NAME`; `parseContext` (blank lines skipped, a
+  line without a sender is the contact's, `You:` / `yo:` / `me:` is `YOU`);
+  `toInput(sample, sentAt)`, the `Input` the model reads, so the panel
+  shows what the worker would score.
+- **The store** gains `saveClassifier(classifier)` (upsert by id),
+  `deleteClassifier(id)` (the row and its verdicts), `staleCounts` (id →
+  verdicts from a version before the classifier's; ids without any
+  absent) and `requeueStale(id)` (queues the messages whose verdict for
+  that classifier is stale; how many). `app_verdicts` gains a `key` column
+  (the job's `MessageKey` as JSON, added with `ALTER TABLE … IF NOT
+EXISTS`), so a stale verdict can name its message again; a row from
+  before the column is re-keyed from its chat and message id. The fixture
+  is no longer seeded: an empty table stays empty.
+- **The worker** exports `isModelCached(engine, modelId)`, `decideOnce(engine,
+modelId, input, classifiers)` (loads the model for the call and scores the
+  classifiers given, enabled or not: the try-it panel's way to run an
+  unsaved definition) and `MODEL_NOT_DOWNLOADED`, the `Off` reason the
+  Classifiers page recognises.
+
+#### The page (`src/page/settings/classifiers/page.ts`, classifiers task)
+
+```ts
+export const Target = defineTaggedUnion({ New: {}, Existing: { id } }) // what the route asks the editor to open
+export const Loaded = defineTaggedUnion({
+  Idle: {},
+  Loading: {},
+  Loaded: { classifiers: Schema.Array(Classifier), staleCounts: Schema.Record(Schema.String, Schema.Int) },
+  Failed: { reason },
+})
+export const Notice = defineTaggedUnion({ Queued: { id, count }, Failed: { reason } })
+export const Model = Schema.Struct({
+  loaded: Loaded,
+  maybeTarget: Schema.Option(Target), // from the route
+  maybeEditor: Schema.Option(Editor.Model), // built from the target once the list is loaded
+  busy: Schema.Array(ClassifierId), // an enable toggle or a re-run in flight
+  maybeNotice: Schema.Option(Notice),
+})
+export const Message = defineMessageUnion({
+  GotEditorMessage: { message: Editor.Message },
+  ToggledEnabled: { id, isEnabled },
+  ClickedRerun: { id },
+  ClickedRetryLoad: {},
+  ClickedDismissNotice: {},
+  CompletedLoadClassifiers: { classifiers, staleCounts },
+  FailedLoadClassifiers: { reason },
+  CompletedUpdateClassifier: { classifier },
+  FailedUpdateClassifier: { id, reason },
+  CompletedRequeueStale: { id, count },
+  FailedRequeueStale: { id, reason },
+})
+export const OutMessage = defineTaggedUnion({ RequestedNavigate: { href } })
+export const init: () => Model
+export const update: (model, message) => Update.ReturnWithOutMessage<Model, Message, OutMessage, DatabaseService | EngineService>
+export const enterRoute: (model, route: ClassifiersRoute) => Update.Return<…> // sets the target, syncs the editor, issues LoadClassifiers
+export const refresh: (model) => Update.Return<…> // LoadClassifiers again; the root calls it when the database becomes ready while the section is shown
+export const classifiersOf: (model) => ReadonlyArray<Classifier>
+export type ViewInputs = Readonly<{ route: ClassifiersRoute; classification: ClassificationState; engine: EngineState }>
+export const view: Submodel.View<Model, Message, ViewInputs>
+```
+
+- **Commands**: `LoadClassifiers` (`Database.get` →
+  `SubscriptionRef.get(classification.classifiers)` and
+  `classification.staleCounts` → `CompletedLoadClassifiers` or
+  `FailedLoadClassifiers`; `ResourceNotAvailable` reads "The database is
+  not open yet."); `UpdateClassifier { classifier }` (`saveClassifier` →
+  `CompletedUpdateClassifier` or `FailedUpdateClassifier`; the enable
+  toggle, which never bumps the version); `RequeueStale { id }`
+  (`requeueStale` → `CompletedRequeueStale { id, count }` or
+  `FailedRequeueStale`).
+- **The editor is synced from the target and the list**: after
+  `enterRoute` and after `CompletedLoadClassifiers`, a target `New` builds
+  `Editor.init(Source.New())` unless an editor for `New` is already open;
+  a target `Existing { id }` builds `Editor.init(Source.Existing {
+classifier })` from the loaded list unless an editor for that id is
+  already open (so a reload of the list never discards edits); an id the
+  list does not hold leaves `maybeEditor` `None` and the view says the
+  classifier no longer exists, with a link to the list; no target closes
+  the editor. The editor's `Saved { classifier }` replaces or adds the
+  classifier in `loaded`, emits `RequestedNavigate` to the list and issues
+  `LoadClassifiers` again, so the stale count of a classifier whose
+  version was bumped shows at once. `Deleted { id }` removes it from
+  `loaded` and navigates to the list.
+- **`ToggledEnabled`** updates the classifier in `loaded` at once, adds the
+  id to `busy` and issues `UpdateClassifier`; the result (or a failure,
+  which restores the previous value and shows a `Failed` notice) takes it
+  out of `busy`. **`ClickedRerun`** adds the id to `busy` and issues
+  `RequeueStale`; `CompletedRequeueStale` sets the classifier's stale
+  count to 0 and shows `Notice.Queued`.
+- **The view**, on `SettingsClassifiers`: a heading ("Classifiers") and a
+  description, the status line (`ClassificationState`: `Off` with the
+  reason, and when the reason is `MODEL_NOT_DOWNLOADED` a link to
+  `/settings/models/decision` reading "Download kev 0.6B"; `Idle`; `Working
+· 42 pending`; `Failed` with the reason), a `New classifier` link styled as
+  a button (`settingsClassifierNewRouter()`), the notice when some
+  (`Alert`, with a dismiss button), and the list: `Loaded` → an
+  `Item.group` of rows, one per classifier sorted `byName`, each an `Item`
+  whose content links to `settingsClassifierRouter({ id })` (the name as
+  the title, the question as the description), a `Badge` with
+  `kindLabel`, the `Switch` (`Enabled`, disabled while busy) in the
+  actions slot, and, when `staleCounts` has the id, an `Item.footer` with
+  "312 messages scored with the previous version" and a `Re-run` button
+  (a spinner while busy); an empty list is an `Empty` ("No classifiers
+  yet", "Write a question about your messages and Robotina scores every
+  incoming one.", the `New classifier` link); `Loading`/`Idle` → a
+  `Skeleton` list; `Failed` → an `Alert` with `Try again`
+  (`ClickedRetryLoad`). On `SettingsClassifierNew` and
+  `SettingsClassifier`: a back link to the list (`Icon.arrowLeft`,
+  "Classifiers"), a heading ("New classifier" or the name), and the editor
+  slot (`h.submodel` over `Editor.view` with `{ engine, listHref }`), or
+  the not-found notice, or a `Skeleton` while the list loads.
+
+#### The editor (`src/page/settings/classifiers/editor.ts`, editor task)
+
+```ts
+export const Source = defineTaggedUnion({
+  New: {},
+  Existing: { classifier: Classifier },
+})
+export const FieldId = Schema.Literals([
+  'name',
+  'question',
+  'options',
+  'levels',
+  'yes',
+  'no',
+])
+export const SaveState = defineTaggedUnion({ Idle, Saving, Failed: { reason } })
+export const DeleteState = defineTaggedUnion({
+  Idle,
+  Deleting,
+  Failed: { reason },
+})
+export const TryFailure = defineTaggedUnion({
+  ModelNotDownloaded: {},
+  EngineUnavailable: {},
+  Other: { reason },
+})
+export const TryState = defineTaggedUnion({
+  Idle: {},
+  Running: {},
+  Done: { input: Input, answer: Answer },
+  Unanswered: { input: Input }, // the model read the state but could not score the question
+  Failed: { failure: TryFailure },
+})
+export const Model = Schema.Struct({
+  source: Source,
+  draft: Draft,
+  touched: Schema.Array(FieldId), // a field's issues show once it was edited, or after a Save click
+  kindRadio: RadioGroup.Model,
+  sample: Sample,
+  isContextOpen: Schema.Boolean, // the "Earlier messages" disclosure
+  isStateOpen: Schema.Boolean, // the "What the model read" disclosure
+  tryState: TryState,
+  save: SaveState,
+  confirmDelete: Dialog.Model,
+  deletion: DeleteState,
+})
+export const KIND_RADIO_ID, CONFIRM_DELETE_DIALOG_ID
+export const init: (source: Source) => Model
+export const maybeId: (model) => Option<ClassifierId>
+export const Message = defineMessageUnion({
+  UpdatedName: { value },
+  UpdatedQuestion: { value },
+  GotKindRadioMessage: { message: RadioGroup.Message },
+  SelectedKind: { kind: KindTag },
+  UpdatedLabel: { kind: ListKind, index, value },
+  UpdatedDescription: { kind, index, value },
+  ClickedAddOption: { kind },
+  ClickedRemoveOption: { kind, index },
+  ClickedMoveOption: { kind, index, direction },
+  UpdatedYes: { value },
+  UpdatedNo: { value },
+  ToggledEnabled: { isEnabled },
+  ToggledShowsInChat: { showsInChat },
+  ClickedSave: {},
+  CompletedSaveClassifier: { classifier },
+  FailedSaveClassifier: { reason },
+  ClickedDelete: {},
+  GotConfirmDeleteMessage: { message: Dialog.Message },
+  ClickedConfirmDelete: {},
+  CompletedDeleteClassifier: { id },
+  FailedDeleteClassifier: { reason },
+  UpdatedSampleText: { value },
+  UpdatedSampleContext: { value },
+  ToggledContext: { isOpen },
+  ToggledState: { isOpen },
+  ClickedTry: {},
+  CompletedTryClassifier: { input, maybeAnswer: Schema.Option(Answer) },
+  FailedTryClassifier: { failure },
+})
+export const OutMessage = defineTaggedUnion({
+  Saved: { classifier },
+  Deleted: { id },
+})
+export const update: (
+  model,
+  message,
+) => Update.ReturnWithOutMessage<
+  Model,
+  Message,
+  OutMessage,
+  DatabaseService | EngineService
+>
+export type ViewInputs = Readonly<{ engine: EngineState; listHref: string }>
+export const view: Submodel.View<Model, Message, ViewInputs>
+```
+
+- **The kind radio** is `RadioGroup.create<KindTag>()` at module scope; its
+  `Selected` OutMessage is folded into `selectKind`. `SelectedKind` exists
+  for the same change from elsewhere (tests).
+- **Commands**: `SaveClassifier { draft, maybeExisting: Schema.Option(Classifier) }`:
+  in `execute`, the id is the existing one or `crypto.randomUUID()` and
+  `nowSeconds` comes from `Clock`; `toClassifier`, then `Database.get` →
+  `classification.saveClassifier` → `CompletedSaveClassifier { classifier }`
+  or `FailedSaveClassifier`. `ClickedSave` on an invalid draft marks every
+  field touched and issues nothing; on a valid one sets `Saving` and
+  issues the Command. `DeleteClassifier { id }`: `deleteClassifier` →
+  `CompletedDeleteClassifier` or `FailedDeleteClassifier`; `ClickedDelete`
+  opens the confirmation `Dialog`, `ClickedConfirmDelete` closes it, sets
+  `Deleting` and issues the Command. `TryClassifier { draft, sample }`:
+  `Engine.get` (→ `EngineUnavailable`), `isModelCached(engine,
+DECISION_MODEL_ID)` (→ `ModelNotDownloaded`), `sentAt` from `Clock`
+  formatted as the worker does (`dayKey` and `clock` of `messageTime`),
+  `ClassifierSample.toInput`, `toClassifier(draft, 'try', None, now)`
+  (`isEnabled` is irrelevant: `decideOnce` scores what it is given),
+  `decideOnce` → `CompletedTryClassifier { input, maybeAnswer }` or
+  `FailedTryClassifier { failure: Other }`. `ClickedTry` with no sample
+  text or an invalid draft issues nothing; otherwise `Running`.
+- **The view**: a two-column grid (`@4xl:grid-cols-[minmax(0,1fr)_22rem]`,
+  the panel below the form at narrower widths) inside the section's
+  `@container`. The form: `Name` (`Input`), `Question` (`Textarea`, the
+  hint "Ask about _message_, as a question: _Which part of the business is
+  message for?_ _Does message need a person to answer today?_", and a
+  second line: "Write it in the language of the messages."); the kind as a
+  `RadioGroup` of the three `KIND_TAGS` with `tagLabel` and
+  `tagDescription`; under it the kind's editor: for `Choice` the option
+  rows (each a label `Input` and a description `Input`, a remove icon
+  button, `Add option` below, the note "Don't add an _other_ option: the
+  model tends to pick it. Messages that fit none get a low probability on
+  every option, and the filter's minimum leaves them out." and the
+  `CatchAllLabel` warning inline under the row); for `Score` the same rows
+  lowest to highest with move up / move down icon buttons, "lowest" /
+  "highest" captions on the ends, at most five, and the note "Three levels
+  score better than five. If a yes/no says the same thing (_does this
+  need an answer today?_), it scores better still."; for `YesNo` two
+  `Textarea`s, "What a yes looks like" and "What a no looks like". Then
+  the `Enabled` and `Show in chat` `Switch`es, the version note when
+  `changesDefinition` ("Saving changes the question; earlier verdicts will
+  be marked stale."), the `Save` button (disabled while invalid or saving,
+  a spinner while saving), a `Cancel` link to `listHref`, the save failure
+  as an `Alert`, and for an existing classifier a `Delete` button
+  (destructive, outline) that opens the dialog ("Delete this classifier?",
+  what is lost: its verdicts; `Cancel` and a destructive `Delete`).
+  Issues show under their fields once touched (`describeIssue`), the
+  duplicate and missing labels on their rows. The try-it panel: a `Card`
+  with "Try it", a `Textarea` for the message, a `Disclosure` "Earlier
+  messages" (a `Textarea`, "One per line, as _Lucía: got it, thanks_; _You:_
+  for your side"), the `Try` button (disabled without text or while
+  invalid; a spinner while `Running`), and the result: `Done` → the
+  winning label (`labelOf`) in `Typography.large` with its probability as
+  a percentage, a `Progress` row per `distribution` bar with the
+  percentage as `valueLabel`, the confidence or the rating underneath
+  when some, and a `Disclosure` "What the model read" with
+  `DecisionQuestions.render(input)` in a `pre`; `Unanswered` → "The model
+  could not score this question" with the same disclosure; `Failed` →
+  `ModelNotDownloaded`: "kev 0.6B is not downloaded" with a link to
+  `/settings/models/decision`; `EngineUnavailable`: "The engine is not
+  running"; `Other`: the reason. While the engine is not `Ready` the Try
+  button is disabled and the panel says so.
 
 ## The WhatsApp settings page
 

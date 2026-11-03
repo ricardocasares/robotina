@@ -9,31 +9,35 @@ import { Icon, Nav, Typography } from '@robotina/ui'
 
 import type { DownloadBus } from '../../ai/download'
 import type { EngineService, EngineState } from '../../ai/engine'
+import type { ClassificationState } from '../../domain/classificationState'
 import type { Connectivity } from '../../domain/connectivity'
 import { DEFAULT_KIND, ModelKind } from '../../domain/modelCatalogue'
 import {
+  type ClassifiersRoute,
   type SettingsRoute,
+  settingsClassifiersRouter,
   settingsModelsRouter,
   settingsWhatsAppRouter,
 } from '../../route'
 import type { DatabaseService } from '../../whatsapp/database'
+import * as Classifiers from './classifiers/page'
 import * as Models from './models/page'
 import * as WhatsApp from './whatsapp/page'
 
 /**
  * The settings area: a heading, a vertical `Nav` of sections and the page of
  * the current section beside it (below the `@3xl` container width the nav
- * stacks above the content). The sections are Models and WhatsApp, and the
- * route says which one is current.
+ * stacks above the content). The sections are Models, Classifiers and
+ * WhatsApp, and the route says which one is current.
  *
- * It is a Submodel. It folds both pages, forwards their OutMessages as its
- * own (the root navigates, restarts the engine, unlinks and reconnects), and
- * lifts the Models page's Subscriptions.
+ * It is a Submodel. It folds the three pages, forwards their OutMessages as
+ * its own (the root navigates, restarts the engine, unlinks and reconnects),
+ * and lifts the Models page's Subscriptions.
  */
 
 // DOMAIN
 
-const Section = Schema.Literals(['Models', 'WhatsApp'])
+const Section = Schema.Literals(['Models', 'Classifiers', 'WhatsApp'])
 type Section = typeof Section.Type
 
 const SECTIONS: ReadonlyArray<Section> = Section.literals
@@ -42,6 +46,12 @@ const sectionOf = (route: SettingsRoute): Section =>
   Match.value(route).pipe(
     Match.withReturnType<Section>(),
     Match.tag('Settings', 'SettingsModels', () => 'Models'),
+    Match.tag(
+      'SettingsClassifiers',
+      'SettingsClassifierNew',
+      'SettingsClassifier',
+      () => 'Classifiers',
+    ),
     Match.tag('SettingsWhatsApp', () => 'WhatsApp'),
     Match.exhaustive,
   )
@@ -50,12 +60,14 @@ const sectionOf = (route: SettingsRoute): Section =>
 
 export const Model = Schema.Struct({
   models: Models.Model,
+  classifiers: Classifiers.Model,
   whatsapp: WhatsApp.Model,
 })
 export type Model = typeof Model.Type
 
 export const init = (): Model => ({
   models: Models.init(),
+  classifiers: Classifiers.init(),
   whatsapp: WhatsApp.init(),
 })
 
@@ -63,16 +75,18 @@ export const init = (): Model => ({
 
 export const Message = defineMessageUnion({
   GotModelsMessage: { message: Models.Message },
+  GotClassifiersMessage: { message: Classifiers.Message },
   GotWhatsAppMessage: { message: WhatsApp.Message },
 })
 export type Message = typeof Message.Type
 
-/** What the root must act on: a Models tab was chosen, the engine should start again, the account should be unlinked, or the connection should come back. */
+/** What the root must act on: a Models tab was chosen, the engine should start again, the account should be unlinked, the connection should come back, or the Classifiers section wants another address shown. */
 export const OutMessage = defineTaggedUnion({
   RequestedKind: { kind: ModelKind },
   RequestedEngineRestart: {},
   RequestedUnlink: {},
   RequestedReconnect: {},
+  RequestedNavigate: { href: Schema.String },
 })
 export type OutMessage = typeof OutMessage.Type
 
@@ -131,10 +145,33 @@ const foldWhatsAppRefresh = Update.foldChildStep({
   ...whatsappFold,
 })
 
+const classifiersFold = {
+  read: (model: Model) => Option.some(model.classifiers),
+  write: (model: Model, nextClassifiers: Classifiers.Model): Model =>
+    modifyFields(model, { classifiers: () => nextClassifiers }),
+  toParentMessage: (message: Classifiers.Message): Message =>
+    Message.GotClassifiersMessage({ message }),
+}
+
+const foldClassifiers = Update.foldChild({
+  update: Classifiers.update,
+  ...classifiersFold,
+  toParentOutMessage: Classifiers.OutMessage.match<OutMessage>({
+    RequestedNavigate: ({ href }) => OutMessage.RequestedNavigate({ href }),
+  }),
+})
+
+const foldClassifiersRefresh = Update.foldChildStep({
+  update: Classifiers.refresh,
+  ...classifiersFold,
+})
+
 export const update = (model: Model, message: Message) =>
   Message.match<UpdateReturn>(message, {
     GotModelsMessage: ({ message: modelsMessage }) =>
       foldModels(model, modelsMessage),
+    GotClassifiersMessage: ({ message: classifiersMessage }) =>
+      foldClassifiers(model, classifiersMessage),
     GotWhatsAppMessage: ({ message: whatsappMessage }) =>
       foldWhatsApp(model, whatsappMessage),
   })
@@ -148,6 +185,22 @@ export const refresh = (
 export const refreshWhatsApp = (
   model: Model,
 ): Update.Return<Model, Message, Requirements> => foldWhatsAppRefresh(model)
+
+/** The Classifiers section was entered at one of its addresses: it opens or closes the editor and reads the list. */
+export const enterClassifiersRoute = (
+  model: Model,
+  route: ClassifiersRoute,
+): Update.Return<Model, Message, Requirements> =>
+  Update.foldChildStep({
+    update: (classifiers: Classifiers.Model) =>
+      Classifiers.enterRoute(classifiers, route),
+    ...classifiersFold,
+  })(model)
+
+/** Reads the classifiers again. The root calls it when the database becomes ready while the section is shown. */
+export const refreshClassifiers = (
+  model: Model,
+): Update.Return<Model, Message, Requirements> => foldClassifiersRefresh(model)
 
 // SUBSCRIPTION
 
@@ -164,6 +217,7 @@ export const subscriptions = Subscription.lift(Models.subscriptions)<
 const sectionHref = (section: Section): string =>
   Match.value(section).pipe(
     Match.when('Models', () => settingsModelsRouter({ kind: DEFAULT_KIND })),
+    Match.when('Classifiers', () => settingsClassifiersRouter()),
     Match.when('WhatsApp', () => settingsWhatsAppRouter()),
     Match.exhaustive,
   )
@@ -172,6 +226,7 @@ const sectionIcon = (section: Section): Html =>
   Match.value(section).pipe(
     Match.withReturnType<Html>(),
     Match.when('Models', () => Icon.cpu('')),
+    Match.when('Classifiers', () => Icon.tags('')),
     Match.when('WhatsApp', () => Icon.smartphone('')),
     Match.exhaustive,
   )
@@ -195,9 +250,24 @@ export type ViewInputs = Readonly<{
   route: SettingsRoute
   engine: EngineState
   connectivity: Connectivity
+  classification: ClassificationState
   whatsapp: Omit<WhatsApp.ViewInputs, 'toLinkPage'>
   toLinkPage: () => Html
 }>
+
+const classifiersPage = (
+  model: Model,
+  { engine, classification }: ViewInputs,
+  route: ClassifiersRoute,
+  h: HtmlBuilder<Message>,
+): Html =>
+  h.submodel({
+    slotId: 'classifiers',
+    model: model.classifiers,
+    view: Classifiers.view,
+    viewInputs: { route, classification, engine },
+    toParentMessage: message => Message.GotClassifiersMessage({ message }),
+  })
 
 const sectionPage = (
   model: Model,
@@ -209,6 +279,12 @@ const sectionPage = (
     Match.tag('Settings', () => modelsPage(model, inputs, DEFAULT_KIND, h)),
     Match.tag('SettingsModels', ({ kind }) =>
       modelsPage(model, inputs, kind, h),
+    ),
+    Match.tag(
+      'SettingsClassifiers',
+      'SettingsClassifierNew',
+      'SettingsClassifier',
+      route => classifiersPage(model, inputs, route, h),
     ),
     Match.tag('SettingsWhatsApp', () =>
       h.submodel({
@@ -248,7 +324,7 @@ export const view = Submodel.defineView<Model, Message, ViewInputs>(
             h.p(
               [h.Class(Typography.muted)],
               [
-                'Choose the models Robotina runs, link your WhatsApp, and see what this browser keeps for both.',
+                'Choose the models Robotina runs, write the questions it asks of every message, link your WhatsApp, and see what this browser keeps.',
               ],
             ),
           ],
