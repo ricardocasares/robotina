@@ -21,6 +21,20 @@ This is a Bun workspaces monorepo orchestrated by Turborepo.
 - Each workspace's `lint` script patches oxlint for the Effect rules, and every workspace shares one patched copy under the root `node_modules`. Patching it from several tasks at once races (`PatcherError: Transaction source does not exist`) on a fresh install, which is the state CI starts in. So `lint` depends on the root `//#lint:patch` task, which patches once before the workspace lint tasks run in parallel; the per-workspace patch then finds it already applied. Keep that task `cache: false`, or a cache hit would skip the patch on a fresh install.
 - New workspaces go in `apps/*` (deployables) or `packages/*` (shared code), and get a task entry in `turbo.json` only if they need one beyond the shared defaults.
 
+## Branch Names
+
+Name a branch after what it does: a kind, a slash, then a brief description in kebab case.
+
+```
+feat/one-tab-at-a-time
+fix/on-demand-history
+chore/bump-effect
+```
+
+- The kind is what the work is (`feat`, `fix`, `chore`, `docs`, `test`, `refactor`) or the area it is all about (`db`, `whatsapp`, `ui`, `ci`).
+- Keep the description to a few words that say what changes, not how.
+- Rename a generated branch (`claude/<adjective>-<name>-<hash>`, a worktree's default) with `git branch -m` before committing to it.
+
 ## Commit Messages
 
 Use scoped commit messages:
