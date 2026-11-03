@@ -260,6 +260,8 @@ export class MessageStore extends Context.Service<MessageStore, {
   list(chatJid: string, options?: { limit?: number; before?: number }): Effect<ReadonlyArray<StoredMessage>, MessageStoreError>  // newest first
   updateStatus(key: MessageKey, status: number): Effect<void, MessageStoreError>
   delete(keys: ReadonlyArray<MessageKey>): Effect<void, MessageStoreError>
+  readonly summary: Effect<MessageStoreSummary, MessageStoreError>  // { messages, chats (distinct chat_jid), oldest?, newest? (seconds; absent when empty) }
+  readonly clear: Effect<void, MessageStoreError>  // every message
 }>()('@robotina/whatsapp/MessageStore') {
   static readonly layerMemory: Layer<MessageStore>
   static readonly layerSql: Layer<MessageStore, MessageStoreError, SqlClient.SqlClient>

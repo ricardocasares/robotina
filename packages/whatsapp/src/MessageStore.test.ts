@@ -551,6 +551,302 @@ const sqlBehaviours = (
   )
 }
 
+/** A store with nothing in it, for tests that look at the store as a whole. */
+const emptied = Effect.gen(function* () {
+  const store = yield* MessageStore
+  yield* store.clear
+  return store
+})
+
+// The summary covers the whole store, so these run over a store of their own
+// (see the blocks at the end of the file), the empty one first.
+const summaryBehaviours = (it: Vitest.MethodsNonLive<MessageStore>) => {
+  it.effect('summarises an empty store without timestamps', () =>
+    Effect.gen(function* () {
+      const store = yield* MessageStore
+      const summary = yield* store.summary
+      assert.deepStrictEqual(summary, { messages: 0, chats: 0 })
+      assert.notProperty(summary, 'oldest')
+      assert.notProperty(summary, 'newest')
+    }),
+  )
+
+  it.effect('counts the messages and the chats they belong to', () =>
+    Effect.gen(function* () {
+      const store = yield* emptied
+      const [one, two, three] = ['sum-one', 'sum-two', 'sum-three'].map(chatOf)
+      yield* store.upsert([
+        message(one!, 'A', 1),
+        message(one!, 'B', 2),
+        message(two!, 'A', 3),
+        message(three!, 'A', 4),
+        message(three!, 'B', 5),
+        message(three!, 'C', 6),
+      ])
+      const summary = yield* store.summary
+      assert.strictEqual(summary.messages, 6)
+      assert.strictEqual(summary.chats, 3)
+    }),
+  )
+
+  it.effect(
+    'counts messages that differ only in direction or participant',
+    () =>
+      Effect.gen(function* () {
+        const store = yield* emptied
+        const chat = chatOf('sum-keys')
+        const plain = message(chat, 'SAME', 1)
+        yield* store.upsert([
+          plain,
+          { ...plain, key: { ...plain.key, fromMe: true } },
+          { ...plain, key: { ...plain.key, participant: 'p@lid' } },
+        ])
+        assert.deepStrictEqual(yield* store.summary, {
+          messages: 3,
+          chats: 1,
+          oldest: 1,
+          newest: 1,
+        })
+      }),
+  )
+
+  it.effect('reports the oldest and newest timestamps across chats', () =>
+    Effect.gen(function* () {
+      const store = yield* emptied
+      yield* store.upsert([
+        message(chatOf('sum-a'), 'A', 500),
+        message(chatOf('sum-b'), 'A', 100),
+        message(chatOf('sum-a'), 'B', 900),
+        message(chatOf('sum-b'), 'B', 300),
+      ])
+      assert.deepStrictEqual(yield* store.summary, {
+        messages: 4,
+        chats: 2,
+        oldest: 100,
+        newest: 900,
+      })
+    }),
+  )
+
+  it.effect('reports one message as both the oldest and the newest', () =>
+    Effect.gen(function* () {
+      const store = yield* emptied
+      yield* store.upsert([message(chatOf('sum-single'), 'ONLY', 42)])
+      assert.deepStrictEqual(yield* store.summary, {
+        messages: 1,
+        chats: 1,
+        oldest: 42,
+        newest: 42,
+      })
+    }),
+  )
+
+  it.effect('counts a message that is upserted again once', () =>
+    Effect.gen(function* () {
+      const store = yield* emptied
+      const chat = chatOf('sum-replace')
+      yield* store.upsert([message(chat, 'R', 10), message(chat, 'S', 20)])
+      yield* store.upsert([message(chat, 'R', 30, { status: 5 })])
+      assert.deepStrictEqual(yield* store.summary, {
+        messages: 2,
+        chats: 1,
+        oldest: 20,
+        newest: 30,
+      })
+    }),
+  )
+
+  it.effect('follows deletes in the counts and the timestamps', () =>
+    Effect.gen(function* () {
+      const store = yield* emptied
+      const first = message(chatOf('sum-first'), 'F1', 10)
+      const firstLater = message(chatOf('sum-first'), 'F2', 20)
+      const second = message(chatOf('sum-second'), 'S1', 30)
+      yield* store.upsert([first, firstLater, second])
+      assert.deepStrictEqual(yield* store.summary, {
+        messages: 3,
+        chats: 2,
+        oldest: 10,
+        newest: 30,
+      })
+
+      yield* store.delete([first.key])
+      assert.deepStrictEqual(yield* store.summary, {
+        messages: 2,
+        chats: 2,
+        oldest: 20,
+        newest: 30,
+      })
+
+      // the chat's last message goes: the chat no longer counts
+      yield* store.delete([second.key])
+      assert.deepStrictEqual(yield* store.summary, {
+        messages: 1,
+        chats: 1,
+        oldest: 20,
+        newest: 20,
+      })
+
+      yield* store.delete([firstLater.key])
+      assert.deepStrictEqual(yield* store.summary, { messages: 0, chats: 0 })
+    }),
+  )
+
+  it.effect('returns timestamps past 2038 as numbers', () =>
+    Effect.gen(function* () {
+      const store = yield* emptied
+      const chat = chatOf('sum-future')
+      // 2^31 does not fit a 32-bit integer; 4_102_444_800 is the year 2100
+      yield* store.upsert([
+        message(chat, 'F1', 2_147_483_648),
+        message(chat, 'F2', 4_102_444_800),
+      ])
+      const summary = yield* store.summary
+      assert.strictEqual(summary.oldest, 2_147_483_648)
+      assert.strictEqual(summary.newest, 4_102_444_800)
+      assert.typeOf(summary.messages, 'number')
+      assert.typeOf(summary.chats, 'number')
+    }),
+  )
+}
+
+const clearBehaviours = (it: Vitest.MethodsNonLive<MessageStore>) => {
+  it.effect('forgets every message of every chat', () =>
+    Effect.gen(function* () {
+      const store = yield* emptied
+      const [one, two] = ['clear-one', 'clear-two'].map(chatOf)
+      const stored = [
+        message(one!, 'A', 1),
+        message(one!, 'B', 2),
+        message(two!, 'A', 3),
+        {
+          ...message(two!, 'A', 4),
+          key: { remoteJid: two!, fromMe: true, id: 'A', participant: 'p@lid' },
+        },
+      ]
+      yield* store.upsert(stored)
+      assert.strictEqual((yield* store.summary).messages, 4)
+
+      yield* store.clear
+
+      assert.deepStrictEqual(yield* store.summary, { messages: 0, chats: 0 })
+      assert.deepStrictEqual(yield* store.list(one!), [])
+      assert.deepStrictEqual(yield* store.list(two!), [])
+      for (const found of stored) {
+        assert.isTrue(Option.isNone(yield* store.get(found.key)))
+      }
+    }),
+  )
+
+  it.effect('forgets a large store', () =>
+    Effect.gen(function* () {
+      const store = yield* emptied
+      const chat = chatOf('clear-bulk')
+      yield* store.upsert(
+        Array.from({ length: 1_200 }, (_, i) => message(chat, `B${i}`, i + 1)),
+      )
+      assert.strictEqual((yield* store.summary).messages, 1_200)
+      yield* store.clear
+      assert.deepStrictEqual(yield* store.list(chat), [])
+      assert.strictEqual((yield* store.summary).messages, 0)
+    }),
+  )
+
+  it.effect('clears a store that is already empty', () =>
+    Effect.gen(function* () {
+      const store = yield* emptied
+      yield* store.clear
+      assert.deepStrictEqual(yield* store.summary, { messages: 0, chats: 0 })
+    }),
+  )
+
+  it.effect('keeps working after a clear', () =>
+    Effect.gen(function* () {
+      const store = yield* MessageStore
+      const chat = chatOf('clear-after')
+      yield* store.upsert([message(chat, 'OLD', 1), message(chat, 'OLDER', 2)])
+      yield* store.clear
+
+      const fresh = message(chat, 'NEW', 9, { pushName: 'Again' })
+      const other = message(chat, 'NEXT', 10)
+      yield* store.upsert([fresh, other])
+      assert.deepStrictEqual(
+        Option.getOrUndefined(yield* store.get(fresh.key)),
+        fresh,
+      )
+      assert.deepStrictEqual(idsOf(yield* store.list(chat)), ['NEXT', 'NEW'])
+      assert.isTrue(
+        Option.isNone(yield* store.get(message(chat, 'OLD', 1).key)),
+      )
+
+      yield* store.updateStatus(fresh.key, 4)
+      assert.strictEqual(
+        Option.getOrUndefined(yield* store.get(fresh.key))?.status,
+        4,
+      )
+
+      yield* store.delete([other.key])
+      assert.deepStrictEqual(yield* store.summary, {
+        messages: 1,
+        chats: 1,
+        oldest: 9,
+        newest: 9,
+      })
+    }),
+  )
+
+  it.effect('waits for a write that is under way', () =>
+    Effect.gen(function* () {
+      const store = yield* MessageStore
+      const chat = chatOf('clear-race')
+      yield* store.upsert([message(chat, 'RACE', 1)])
+      // the status updates and the clear all take the write permit, so the
+      // clear never lands between an update's read and its write
+      yield* Effect.all(
+        [
+          ...[1, 2, 3, 4].map(status =>
+            store.updateStatus(message(chat, 'RACE', 1).key, status),
+          ),
+          store.clear,
+        ],
+        { concurrency: 'unbounded', discard: true },
+      )
+      assert.deepStrictEqual(yield* store.summary, { messages: 0, chats: 0 })
+      assert.isTrue(
+        Option.isNone(yield* store.get(message(chat, 'RACE', 1).key)),
+      )
+    }),
+  )
+}
+
+const sqlSummaryBehaviours = (
+  it: Vitest.MethodsNonLive<MessageStore | SqlClient.SqlClient>,
+) => {
+  it.effect('fails with MessageStoreError when the database does', () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const store = yield* MessageStore
+      yield* sql`ALTER TABLE wa_messages RENAME TO wa_messages_gone`
+      const failures = yield* Effect.all(
+        [Effect.flip(store.summary), Effect.flip(store.clear)],
+        { concurrency: 1 },
+      ).pipe(
+        Effect.ensuring(
+          Effect.orDie(sql`ALTER TABLE wa_messages_gone RENAME TO wa_messages`),
+        ),
+      )
+      for (const error of failures) {
+        assert.instanceOf(error, MessageStoreError)
+        assert.isDefined(error.cause)
+      }
+      assert.deepStrictEqual(
+        failures.map(error => error.reason),
+        ['summarise messages', 'clear messages'],
+      )
+    }),
+  )
+}
+
 describe('MessageStore', () => {
   it('re-exports the MessageKey of AuthCreds', () => {
     assert.strictEqual(MessageKey, MessageKeyFromCreds)
@@ -574,3 +870,26 @@ layer(MessageStore.layerSql.pipe(Layer.provideMerge(pglite)), options)(
     sqlBehaviours(it)
   },
 )
+
+// The summary and clear tests look at the whole store, so each block gets a
+// store of its own (no shared memo map, and its own in-memory Postgres).
+const ownStore = { timeout: '60 seconds' } as const
+
+layer(MessageStore.layerMemory, ownStore)(
+  'MessageStore.layerMemory (summary and clear)',
+  it => {
+    summaryBehaviours(it)
+    clearBehaviours(it)
+  },
+)
+
+layer(
+  MessageStore.layerSql.pipe(
+    Layer.provideMerge(PgliteClient.layer({ dataDir: 'memory://' })),
+  ),
+  ownStore,
+)('MessageStore.layerSql (pglite, summary and clear)', it => {
+  summaryBehaviours(it)
+  clearBehaviours(it)
+  sqlSummaryBehaviours(it)
+})

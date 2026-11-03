@@ -3,6 +3,7 @@ import {
   Context,
   Effect,
   HashMap,
+  HashSet,
   Layer,
   Option,
   Order,
@@ -44,8 +45,36 @@ export type StoredMessage = typeof StoredMessage.Type
 
 const storedMessageCodec = Schema.fromJsonString(StoredMessage)
 
+/** What the store holds: how many messages, across how many chats, and the timestamps (seconds) of the oldest and newest. */
+export const MessageStoreSummary = Schema.Struct({
+  messages: Schema.Int,
+  chats: Schema.Int,
+  oldest: Schema.optionalKey(Schema.Int),
+  newest: Schema.optionalKey(Schema.Int),
+})
+export type MessageStoreSummary = typeof MessageStoreSummary.Type
+
 const failed = (reason: string) => (cause: unknown) =>
   new MessageStoreError({ reason, cause })
+
+/** A summary whose timestamps are present only when the store is not empty. */
+const summaryOf = (
+  messages: number,
+  chats: number,
+  maybeOldest: Option.Option<number>,
+  maybeNewest: Option.Option<number>,
+): MessageStoreSummary => ({
+  messages,
+  chats,
+  ...Option.match(maybeOldest, {
+    onNone: () => ({}),
+    onSome: oldest => ({ oldest }),
+  }),
+  ...Option.match(maybeNewest, {
+    onNone: () => ({}),
+    onSome: newest => ({ newest }),
+  }),
+})
 
 // ---------------------------------------------------------------------------
 // Backends: dumb storage of JSON text, shared by the memory and SQL layers
@@ -86,6 +115,9 @@ interface Backend {
   readonly remove: (
     addresses: ReadonlyArray<Address>,
   ) => Effect.Effect<void, MessageStoreError>
+  readonly summary: Effect.Effect<MessageStoreSummary, MessageStoreError>
+  /** Removes every row. */
+  readonly clear: Effect.Effect<void, MessageStoreError>
 }
 
 const addressKey = (address: Address) =>
@@ -140,8 +172,41 @@ const makeMemoryBackend = Effect.gen(function* () {
       Ref.update(rows, current =>
         HashMap.removeMany(current, addresses.map(addressKey)),
       ),
+    summary: Ref.get(rows).pipe(
+      Effect.map(current => {
+        const stored = HashMap.toValues(current)
+        const timestamps = Option.liftPredicate(
+          Arr.map(stored, row => row.timestamp),
+          Arr.isArrayNonEmpty,
+        )
+        return summaryOf(
+          stored.length,
+          HashSet.size(
+            HashSet.fromIterable(Arr.map(stored, row => row.chatJid)),
+          ),
+          Option.map(timestamps, found => Arr.min(found, Order.Number)),
+          Option.map(timestamps, found => Arr.max(found, Order.Number)),
+        )
+      }),
+    ),
+    clear: Ref.set(rows, HashMap.empty()),
   } satisfies Backend
 })
+
+/**
+ * The one row of the summary query. The counts are cast to `INTEGER` and
+ * the timestamps (a `BIGINT` column) to `DOUBLE PRECISION`, which every
+ * driver returns as a number; a bigint or a string would not decode. The
+ * timestamps are `NULL` while the table is empty.
+ */
+const SummaryRows = Schema.Tuple([
+  Schema.Struct({
+    messages: Schema.Int,
+    chats: Schema.Int,
+    oldest: Schema.NullOr(Schema.Int),
+    newest: Schema.NullOr(Schema.Int),
+  }),
+])
 
 const makeSqlBackend = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient
@@ -212,7 +277,26 @@ const makeSqlBackend = Effect.gen(function* () {
       )
       .pipe(Effect.mapError(failed('delete messages')))
 
-  return { upsert, get, list, remove } satisfies Backend
+  const summary =
+    sql`SELECT CAST(COUNT(*) AS INTEGER) AS messages, CAST(COUNT(DISTINCT chat_jid) AS INTEGER) AS chats, CAST(MIN(timestamp) AS DOUBLE PRECISION) AS oldest, CAST(MAX(timestamp) AS DOUBLE PRECISION) AS newest FROM wa_messages`.pipe(
+      Effect.flatMap(Schema.decodeUnknownEffect(SummaryRows)),
+      Effect.map(([row]) =>
+        summaryOf(
+          row.messages,
+          row.chats,
+          Option.fromNullOr(row.oldest),
+          Option.fromNullOr(row.newest),
+        ),
+      ),
+      Effect.mapError(failed('summarise messages')),
+    )
+
+  const clear = sql`DELETE FROM wa_messages`.pipe(
+    Effect.asVoid,
+    Effect.mapError(failed('clear messages')),
+  )
+
+  return { upsert, get, list, remove, summary, clear } satisfies Backend
 })
 
 // ---------------------------------------------------------------------------
@@ -306,12 +390,20 @@ const makeMessageStore = Effect.fnUntraced(function* (backend: Backend) {
     yield* writes.withPermit(backend.remove(keys.map(addressOf)))
   })
 
+  const summary = backend.summary.pipe(Effect.withSpan('MessageStore.summary'))
+
+  const clear = writes
+    .withPermit(backend.clear)
+    .pipe(Effect.withSpan('MessageStore.clear'))
+
   return MessageStore.of({
     upsert,
     get,
     list,
     updateStatus,
     delete: remove,
+    summary,
+    clear,
   })
 })
 
@@ -345,6 +437,10 @@ export class MessageStore extends Context.Service<
     delete(
       keys: ReadonlyArray<MessageKey>,
     ): Effect.Effect<void, MessageStoreError>
+    /** How many messages are stored, across how many chats, and the oldest and newest timestamps. */
+    readonly summary: Effect.Effect<MessageStoreSummary, MessageStoreError>
+    /** Forgets every stored message. */
+    readonly clear: Effect.Effect<void, MessageStoreError>
   }
 >()('@robotina/whatsapp/MessageStore') {
   /** Keeps everything in memory; nothing survives the layer's scope. */
