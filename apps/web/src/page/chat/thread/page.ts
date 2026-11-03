@@ -957,8 +957,8 @@ const composer = (
               error: Option.getOrUndefined(
                 Option.map(sendFailure(model.send), reason => [reason]),
               ),
-              className: 'min-w-0 flex-1 gap-1',
-              textareaClassName: 'max-h-32 min-h-8 py-1.5',
+              className: 'min-w-0 flex-1 gap-1 [&>label]:sr-only',
+              textareaClassName: 'max-h-32 min-h-8 py-1.25',
               textareaAttributes: [
                 h.OnKeyDownPreventDefault((key, { shiftKey }) =>
                   key === 'Enter' && !shiftKey
@@ -971,11 +971,10 @@ const composer = (
           ),
           Button.view(
             {
-              size: 'icon',
+              size: 'lg',
               isDisabled: !canSend(model, session),
               onClick: Message.ClickedSend(),
-              attributes: [h.AriaLabel('Send')],
-              children: [Icon.send('')],
+              children: ['Send'],
             },
             h,
           ),
