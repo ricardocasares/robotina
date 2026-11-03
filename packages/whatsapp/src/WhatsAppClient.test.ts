@@ -437,8 +437,12 @@ const repliesTo = (server: FakeServer, id: string) =>
   )
 
 /** The phone: device 0 of our own account, attached so the client can fetch its keys. */
+/**
+ * Our phone, at our LID: it keeps its session with us there, so peer
+ * messages are encrypted for it on the LID even though they go to ME_USER.
+ */
 const attachPhone = Effect.fnUntraced(function* (h: Harness) {
-  const phone = yield* makePeer({ jid: ME_USER })
+  const phone = yield* makePeer({ jid: ME_LID })
   yield* phone.attach(h.server, { me: { id: ME, lid: ME_LID } })
   return phone
 })
@@ -2950,11 +2954,12 @@ layer(Fixtures.layer.pipe(Layer.provideMerge(layerTestCrypto)))(
           .pipe(Effect.orDie)
         assert.deepStrictEqual(imported, Option.some(event.chunk.messages[0]))
 
-        // The chunk is noted, and the LID it names is remembered both ways.
+        // The chunk is noted under the chat it came from (the phone sits at
+        // our LID), and the LID it names is remembered both ways.
         const creds = yield* storedCreds(h.stores)
         assert.deepStrictEqual(creds.processedHistoryMessages, [
           {
-            key: { remoteJid: ME_USER, fromMe: true, id: 'HS-1' },
+            key: { remoteJid: ME_LID, fromMe: true, id: 'HS-1' },
             messageTimestamp: NOW_S,
           },
         ])
@@ -3509,6 +3514,7 @@ layer(Fixtures.layer.pipe(Layer.provideMerge(layerTestCrypto)))(
           type: 'text',
           category: 'peer',
           push_priority: 'high_force',
+          privacy_sensitive: '1',
         })
         // One enc for the phone, directly in the stanza; no participants. The
         // first message to the phone starts a session, so it carries our identity.

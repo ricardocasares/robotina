@@ -26,6 +26,7 @@ import {
   encodeMessage,
   encryptForDevices,
   encryptForGroup,
+  encryptForPeer,
   encryptKeysQuery,
   generateMessageId,
   messageStanza,
@@ -34,6 +35,7 @@ import {
   parseUsyncDevices,
   participantHash,
   participantNode,
+  peerPriority,
   peerStanza,
   protoKey,
   quoteContext,
@@ -56,6 +58,8 @@ import { SignalError, SignalRepository } from './SignalRepository'
 import { ADVSignedDeviceIdentity } from './proto/Adv'
 import {
   Message,
+  PeerDataOperationRequestType,
+  ProtocolMessageType,
   WebMessageInfo,
   WebMessageInfoStatus,
   WebMessageInfoStubType,
@@ -2016,7 +2020,6 @@ describe('peerStanza', () => {
     to: phone,
     type: 'text',
     category: 'peer',
-    push_priority: 'high_force',
   }
 
   it.effect('puts the enc straight under the stanza, then the meta node', () =>
@@ -2058,6 +2061,23 @@ describe('peerStanza', () => {
     }),
   )
 
+  it.effect('says how urgently the server pushes it', () =>
+    Effect.sync(() => {
+      const stanza = peerStanza({
+        id: '3EB0PEER',
+        to: phone,
+        enc,
+        pushPriority: 'high_force',
+        privacySensitive: true,
+      })
+      assert.deepStrictEqual(stanza.attrs, {
+        ...attrs,
+        push_priority: 'high_force',
+        privacy_sensitive: '1',
+      })
+    }),
+  )
+
   it.effect('survives the binary codec', () =>
     Effect.sync(() => {
       const stanza = peerStanza({
@@ -2065,11 +2085,60 @@ describe('peerStanza', () => {
         to: phone,
         enc,
         deviceIdentity: bytes(9, 1),
+        pushPriority: 'high',
       })
       assert.deepStrictEqual(
         Result.getOrThrow(decodeUncompressed(encodeNode(stanza))),
         stanza,
       )
+    }),
+  )
+})
+
+describe('peerPriority', () => {
+  const peerData = (
+    peerDataOperationRequestType: PeerDataOperationRequestType,
+  ): Message => ({
+    protocolMessage: {
+      type: ProtocolMessageType.PEER_DATA_OPERATION_REQUEST_MESSAGE,
+      peerDataOperationRequestMessage: { peerDataOperationRequestType },
+    },
+  })
+
+  it.effect('pushes a key request high', () =>
+    Effect.sync(() => {
+      assert.deepStrictEqual(
+        peerPriority({
+          protocolMessage: {
+            type: ProtocolMessageType.APP_STATE_SYNC_KEY_REQUEST,
+            appStateSyncKeyRequest: { keyIds: [] },
+          },
+        }),
+        { pushPriority: 'high' },
+      )
+    }),
+  )
+
+  it.effect('forces a history request through and marks it sensitive', () =>
+    Effect.sync(() => {
+      assert.deepStrictEqual(
+        peerPriority(
+          peerData(PeerDataOperationRequestType.HISTORY_SYNC_ON_DEMAND),
+        ),
+        { pushPriority: 'high_force', privacySensitive: true },
+      )
+    }),
+  )
+
+  it.effect('leaves other peer messages alone', () =>
+    Effect.sync(() => {
+      assert.deepStrictEqual(
+        peerPriority(
+          peerData(PeerDataOperationRequestType.PLACEHOLDER_MESSAGE_RESEND),
+        ),
+        {},
+      )
+      assert.deepStrictEqual(peerPriority(textMessage('hi')), {})
     }),
   )
 })
@@ -2650,6 +2719,52 @@ describe('encryptForDevices and decryptStanza, 1:1', () => {
         Effect.flip,
       )
       assert.strictEqual(decode.reason, 'Decode')
+    }).pipe(Effect.provide(layerTestCrypto)),
+  )
+})
+
+describe('encryptForPeer', () => {
+  it.effect('encrypts a request for the phone as it is, unwrapped', () =>
+    Effect.gen(function* () {
+      const laptop = yield* makeDevice('15551230001', 1)
+      const phone = yield* makeDevice('15551230001')
+      yield* establish(laptop, [phone])
+
+      const request: Message = {
+        protocolMessage: {
+          type: ProtocolMessageType.PEER_DATA_OPERATION_REQUEST_MESSAGE,
+          peerDataOperationRequestMessage: {
+            peerDataOperationRequestType:
+              PeerDataOperationRequestType.HISTORY_SYNC_ON_DEMAND,
+          },
+        },
+      }
+      const { enc, isPreKey } = yield* encryptForPeer(phone.jid, request).pipe(
+        as(laptop),
+      )
+      // The first message starts the session.
+      assert.isTrue(isPreKey)
+      assert.strictEqual(enc.tag, 'enc')
+      assert.deepStrictEqual(enc.attrs, { v: '2', type: 'pkmsg' })
+
+      const raw = yield* phone.repo.decryptMessage(
+        laptop.jid,
+        'pkmsg',
+        enc.content instanceof Uint8Array ? enc.content : new Uint8Array(0),
+      )
+      // No DeviceSentMessage around it: it is the request itself.
+      assert.deepStrictEqual(Result.getOrThrow(decodeMessage(raw)), request)
+    }).pipe(Effect.provide(layerTestCrypto)),
+  )
+
+  it.effect('fails with Encrypt without a session', () =>
+    Effect.gen(function* () {
+      const laptop = yield* makeDevice('15551230001', 1)
+      const error = yield* encryptForPeer(
+        '15551230001@s.whatsapp.net',
+        textMessage('x'),
+      ).pipe(as(laptop), Effect.flip)
+      assert.strictEqual(error.reason, 'Encrypt')
     }).pipe(Effect.provide(layerTestCrypto)),
   )
 })

@@ -144,11 +144,13 @@ import {
   encodeDeviceIdentity,
   encryptForDevices,
   encryptForGroup,
+  encryptForPeer,
   encryptKeysQuery,
   generateMessageId,
   messageStanza,
   parsePreKeyBundles,
   parseUsyncDevices,
+  peerPriority,
   peerStanza,
   quoteContext,
   receiptStanza,
@@ -1025,9 +1027,12 @@ const relayGroup = Effect.fn('WhatsAppClient.relayGroup')(function* (
 /**
  * A peer message: encrypted for our own phone only (device 0 of our account)
  * and sent with its single `<enc>` directly under the stanza, the way
- * requests to the primary device travel (`peerStanza`). Like the copy of a
- * message to our other devices it is wrapped in a `DeviceSentMessage`, which
- * is what `encryptForDevices` does for our own devices.
+ * requests to the primary device travel (`peerStanza`). The stanza goes to
+ * the phone's number, but once we have a LID the message is encrypted on the
+ * session with the phone under our LID, as whatsmeow does (Baileys files
+ * every session of a number under its LID). The phone keeps its sessions
+ * with our devices there: a request on the number's session went unanswered,
+ * without even a receipt.
  */
 const relayPeer = Effect.fn('WhatsAppClient.relayPeer')(function* (
   env: Env,
@@ -1036,24 +1041,19 @@ const relayPeer = Effect.fn('WhatsAppClient.relayPeer')(function* (
   message: Message,
 ) {
   const phone = Jid.normalizeUser(me.id)
-  yield* assertSessions(env, [phone])
-  const fanOut = yield* encryptForDevices([phone], me.id, message, {
-    destinationJid: phone,
-    ...(me.lid === undefined ? {} : { meLid: me.lid }),
-  }).pipe(Effect.mapError(toSendError))
-  const enc = fanOut.nodes.flatMap(entry => children(entry, 'enc'))[0]
-  if (enc === undefined) {
-    return yield* sendError('Signal', `nothing encrypted for ${phone}`)
-  }
-  const deviceIdentity = fanOut.shouldIncludeDeviceIdentity
-    ? yield* deviceIdentityOf(creds)
-    : undefined
+  const recipient = me.lid === undefined ? phone : Jid.normalizeUser(me.lid)
+  yield* assertSessions(env, [recipient])
+  const { enc, isPreKey } = yield* encryptForPeer(recipient, message).pipe(
+    Effect.mapError(toSendError),
+  )
+  const deviceIdentity = isPreKey ? yield* deviceIdentityOf(creds) : undefined
   yield* send(
     env,
     peerStanza({
       id,
       to: phone,
       enc,
+      ...peerPriority(message),
       ...(deviceIdentity === undefined ? {} : { deviceIdentity }),
     }),
   )

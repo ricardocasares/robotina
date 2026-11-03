@@ -54,7 +54,9 @@ import type { PreKeyBundle, SignalError } from './SignalRepository'
 import { ADVSignedDeviceIdentity } from './proto/Adv'
 import {
   Message,
+  PeerDataOperationRequestType,
   MessageKey as ProtoMessageKey,
+  ProtocolMessageType,
   WebMessageInfo,
   WebMessageInfoStatus,
   WebMessageInfoStubType,
@@ -1435,6 +1437,29 @@ export interface PeerStanzaOptions {
   readonly enc: BinaryNode
   /** `encodeDeviceIdentity(account)`, required when the `<enc>` is a `pkmsg`. */
   readonly deviceIdentity?: Uint8Array
+  /** `push_priority`, see `peerPriority`; absent leaves the attribute out. */
+  readonly pushPriority?: 'high' | 'high_force'
+  /** Adds `privacy_sensitive="1"`, see `peerPriority`. */
+  readonly privacySensitive?: boolean
+}
+
+/**
+ * How urgently the server pushes a peer message to the phone, as whatsmeow
+ * sends them: `high` for an app-state key request, `high_force` and
+ * `privacy_sensitive` for a history request, nothing for the rest.
+ */
+export const peerPriority = (
+  message: Message,
+): Pick<PeerStanzaOptions, 'pushPriority' | 'privacySensitive'> => {
+  const protocol = message.protocolMessage
+  if (protocol?.type === ProtocolMessageType.APP_STATE_SYNC_KEY_REQUEST) {
+    return { pushPriority: 'high' }
+  }
+  return protocol?.peerDataOperationRequestMessage
+    ?.peerDataOperationRequestType ===
+    PeerDataOperationRequestType.HISTORY_SYNC_ON_DEMAND
+    ? { pushPriority: 'high_force', privacySensitive: true }
+    : {}
 }
 
 /**
@@ -1442,7 +1467,7 @@ export interface PeerStanzaOptions {
  * to our own phone:
  *
  * ```
- * <message id to type="text" category="peer" push_priority="high_force">
+ * <message id to type="text" category="peer" push_priority? privacy_sensitive?>
  *   <enc v="2" type="pkmsg|msg"/>
  *   <device-identity/>   (only for a pkmsg)
  *   <meta appdata="default"/>
@@ -1462,7 +1487,10 @@ export const peerStanza = (options: PeerStanzaOptions): BinaryNode =>
       to: options.to,
       type: 'text',
       category: 'peer',
-      push_priority: 'high_force',
+      ...(options.pushPriority === undefined
+        ? {}
+        : { push_priority: options.pushPriority }),
+      ...(options.privacySensitive === true ? { privacy_sensitive: '1' } : {}),
     },
     [
       options.enc,
@@ -1572,6 +1600,26 @@ export const encryptForDevices = Effect.fn('Messages.encryptForDevices')(
     } satisfies EncryptedForDevices
   },
 )
+
+/**
+ * Pads and encrypts a peer message for our phone (`jid`, its device 0) as it
+ * is: a request to the phone is not a copy of something we sent to a chat,
+ * so unlike `encryptForDevices` it gets no `DeviceSentMessage` (whatsmeow's
+ * `preparePeerMessageNode`). The session must exist already. Returns the
+ * `<enc>` for `peerStanza` and whether it is a `pkmsg`, which makes the
+ * stanza carry `<device-identity>`.
+ */
+export const encryptForPeer = Effect.fn('Messages.encryptForPeer')(function* (
+  jid: string,
+  message: Message,
+) {
+  const repository = yield* SignalRepository
+  const bytes = yield* encodeMessage(message)
+  const enc = yield* repository
+    .encryptMessage(jid, bytes)
+    .pipe(Effect.mapError(encryptFailed))
+  return { enc: encNode(enc), isPreKey: enc.type === 'pkmsg' }
+})
 
 /**
  * Pads and encrypts `message` with our sender key for the group, creating the
