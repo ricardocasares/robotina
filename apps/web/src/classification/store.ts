@@ -30,6 +30,7 @@ import {
 } from '../domain/classificationRun'
 import { Classifier, type ClassifierId } from '../domain/classifier'
 import * as ClassifierColor from '../domain/classifierColor'
+import * as ClassifierFilter from '../domain/classifierFilter'
 import { TestCase, type TestCaseId } from '../domain/classifierTest'
 import { Verdict, labelOf, strengthOf, topLabelOf } from '../domain/verdict'
 
@@ -136,10 +137,9 @@ export interface ClassificationStoreService {
   verdictsOf(
     messageIds: ReadonlyArray<string>,
   ): Effect.Effect<ReadonlyArray<Verdict>, ClassificationStoreError>
-  /** Every message whose verdict of the classifier gives `answer` the highest probability, at any version, in no particular order. */
+  /** Every message with a verdict the filter matches (`ClassifierFilter.matches`), at any version, in no particular order. */
   answering(
-    classifierId: ClassifierId,
-    answer: string,
+    filter: ClassifierFilter.ClassifierFilter,
   ): Effect.Effect<ReadonlyArray<AnsweredMessage>, ClassificationStoreError>
   /** Every batch of verdicts settled from now on. */
   readonly verdicts: Stream.Stream<ReadonlyArray<Verdict>>
@@ -298,8 +298,7 @@ interface Backend {
     messageIds: ReadonlyArray<string>,
   ) => Effect.Effect<ReadonlyArray<Verdict>, ClassificationStoreError>
   readonly answering: (
-    classifierId: ClassifierId,
-    answer: string,
+    filter: ClassifierFilter.ClassifierFilter,
   ) => Effect.Effect<ReadonlyArray<AnsweredMessage>, ClassificationStoreError>
   readonly loadTests: Effect.Effect<
     ReadonlyArray<TestCase>,
@@ -506,17 +505,13 @@ const makeMemoryBackend: Effect.Effect<Backend> = Effect.gen(function* () {
           ),
         ),
       ),
-    answering: (classifierId, answer) =>
+    answering: filter =>
       Ref.get(verdicts).pipe(
         Effect.map(current =>
           pipe(
             Record.values(current),
             Array.map(({ verdict }) => verdict),
-            Array.filter(
-              verdict =>
-                verdict.classifierId === classifierId &&
-                topLabelOf(verdict.answer) === answer,
-            ),
+            Array.filter(verdict => ClassifierFilter.matches(filter, verdict)),
             Array.map(({ chatJid, messageId, timestamp }) => ({
               chatJid,
               messageId,
@@ -958,8 +953,21 @@ const makeSqlBackend: Effect.Effect<
       ),
     ).pipe(Effect.map(Array.flatten))
 
-  const answering = (classifierId: ClassifierId, answer: string) =>
-    sql`SELECT chat_jid, message_id, timestamp FROM app_verdicts WHERE classifier_id = ${classifierId} AND top_label = ${answer}`.pipe(
+  const answering = ({
+    classifierId,
+    maybeAnswer,
+    minConfidence,
+  }: ClassifierFilter.ClassifierFilter) =>
+    sql`SELECT chat_jid, message_id, timestamp FROM app_verdicts WHERE ${sql.and(
+      [
+        sql`classifier_id = ${classifierId}`,
+        sql`strength >= ${minConfidence}`,
+        ...Option.match(maybeAnswer, {
+          onNone: () => [],
+          onSome: answer => [sql`top_label = ${answer}`],
+        }),
+      ],
+    )}`.pipe(
       Effect.mapError(failed('load answered messages')),
       Effect.flatMap(rows =>
         Schema.decodeUnknownEffect(AnsweredRows)(rows).pipe(
@@ -1243,8 +1251,7 @@ const makeStore = Effect.fnUntraced(function* (backend: Backend) {
     pending: semaphore.withPermits(1)(backend.pending),
     verdictsOf: messageIds =>
       semaphore.withPermits(1)(backend.verdictsOf(messageIds)),
-    answering: (classifierId, answer) =>
-      semaphore.withPermits(1)(backend.answering(classifierId, answer)),
+    answering: filter => semaphore.withPermits(1)(backend.answering(filter)),
     verdicts: Stream.fromPubSub(settled),
     awaitWork,
     tests: semaphore.withPermits(1)(backend.loadTests),

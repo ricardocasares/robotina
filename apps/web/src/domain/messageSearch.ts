@@ -21,7 +21,7 @@ import { Verdict } from './verdict'
 /**
  * What the chat list looks for across every stored message, and what it finds.
  * A message matches when its words hold the query and every classifier filter
- * got the answer it asks for from that very message, in a chat the chips keep.
+ * got the verdict it asks for from that very message, in a chat the chips keep.
  * With a classifier filter on, the query may also name the message's chat, so
  * it narrows the answers to one chat. The matches come newest first.
  */

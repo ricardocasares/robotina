@@ -34,8 +34,9 @@ export const search = Effect.fn('MessageSearch.search')(function* (
   const wordMatches = String.isEmpty(criteria.needle)
     ? []
     : yield* messages.search(criteria.needle)
-  const answers = yield* Effect.forEach(criteria.filters, filter =>
-    classification.answering(filter.classifierId, filter.answer),
+  const answers = yield* Effect.forEach(
+    criteria.filters,
+    classification.answering,
   )
   const selected = MessageSearch.select(
     directory,

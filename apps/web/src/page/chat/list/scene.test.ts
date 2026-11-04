@@ -10,6 +10,7 @@ import {
   filter,
   first,
   given,
+  keydown,
   nth,
   role,
   scene,
@@ -23,13 +24,12 @@ import { modifyFields } from 'foldkit/struct'
 import { describe, expect as expectValue, test } from 'vitest'
 
 import {
-  AnchorMenu,
+  AnchorPopover,
   DetectMovementOrAnimationEnd,
   FocusButton,
-  FocusItems,
-  PortalMenuBackdrop,
-} from '@foldkit/ui/menu'
-import { Animation, Menu } from '@robotina/ui'
+  PortalPopoverBackdrop,
+} from '@foldkit/ui/popover'
+import { Animation, Popover } from '@robotina/ui'
 
 import { FIXTURE_CLASSIFIERS } from '../../../classification/fixture'
 import * as Chat from '../../../domain/chat'
@@ -47,6 +47,7 @@ import {
   findById,
 } from '../../../domain/classifier'
 import { answerHue } from '../../../domain/classifierColor'
+import { ofAnswer } from '../../../domain/classifierFilter'
 import * as Contact from '../../../domain/contact'
 import * as Directory from '../../../domain/directory'
 import * as MessageSearch from '../../../domain/messageSearch'
@@ -1030,20 +1031,19 @@ const areaMenuButton = role('button', { name: 'Área' })
 
 const urgentToggle = role('button', { name: 'Urgente' })
 
-const menuItem = (name: string) => role('menuitem', { name })
+const answerRow = (name: string) => role('button', { name })
 
 const acknowledgeAnchor = Mount.resolve(
-  AnchorMenu,
-  Menu.Message.CompletedAnchorMenu(),
+  AnchorPopover,
+  Popover.Message.CompletedAnchorPopover(),
 )
 
 const acknowledgeBackdrop = Mount.resolve(
-  PortalMenuBackdrop,
-  Menu.Message.CompletedPortalMenuBackdrop(),
+  PortalPopoverBackdrop,
+  Popover.Message.CompletedPortalPopoverBackdrop(),
 )
 
 const settledOpening = Command.resolveAll(
-  [FocusItems, Menu.Message.CompletedFocusItems()],
   [
     Animation.WaitForPaint,
     Animation.Message.CompletedWaitForPaint({ generation: 1 }),
@@ -1055,35 +1055,47 @@ const settledOpening = Command.resolveAll(
 )
 
 const settledClosing = Command.resolveAll(
-  [FocusButton, Menu.Message.CompletedFocusButton()],
+  [FocusButton, Popover.Message.CompletedFocusButton()],
   [
     Animation.WaitForPaint,
     Animation.Message.CompletedWaitForPaint({ generation: 2 }),
   ],
   [
     DetectMovementOrAnimationEnd,
-    Menu.Message.GotAnimationMessage({
+    Popover.Message.GotAnimationMessage({
       message: Animation.Message.EndedAnimation({ generation: 2 }),
     }),
   ],
 )
 
-const openedMenu = [
+const openedPanel = [
   settledOpening,
   acknowledgeAnchor,
   acknowledgeBackdrop,
 ] as const
 
 // NOTE: `Mount.expectEnded` consumes its matchers, so each scene needs its own step.
-const closedMenu = () =>
-  [settledClosing, Mount.expectEnded(AnchorMenu, PortalMenuBackdrop)] as const
+const closedPanel = () =>
+  [
+    settledClosing,
+    Mount.expectEnded(AnchorPopover, PortalPopoverBackdrop),
+  ] as const
 
 const classifierOf = (id: ClassifierId): Classifier =>
   Option.getOrThrow(findById(FIXTURE_CLASSIFIERS, id))
 
 const filtered = (id: ClassifierId, answer: string) =>
   modifyFields(init(), {
-    classifierFilters: () => [{ classifierId: id, answer }],
+    classifierFilters: () => [ofAnswer(id, answer)],
+  })
+
+const sureOf = (
+  id: ClassifierId,
+  maybeAnswer: Option.Option<string>,
+  minConfidence: number,
+) =>
+  modifyFields(init(), {
+    classifierFilters: () => [{ classifierId: id, maybeAnswer, minConfidence }],
   })
 
 const area = classifierOf('area')
@@ -1160,19 +1172,93 @@ describe('the classifier bar', () => {
   })
 })
 
-describe('the menu of a list or a scale', () => {
-  test('opens from a button named after the classifier, with its answers', () => {
+describe('the panel of a list or a scale', () => {
+  test('opens from a button named after the classifier, with its answers under its name', () => {
+    const answers = role('group', { name: 'Área' })
+
     scene(
       { update, view: classifierView },
       given(init()),
-      expect(areaMenuButton).toHaveAttr('aria-haspopup', 'menu'),
+      expect(areaMenuButton).toHaveAttr('aria-expanded', 'false'),
       expect(areaMenuButton).toHaveClass('border-input'),
       click(areaMenuButton),
-      ...openedMenu,
-      expect(menuItem('contabilidad')).toExist(),
-      expect(menuItem('soporte')).toExist(),
-      expect(menuItem('ventas')).toExist(),
-      expect(menuItem('Clear')).toBeAbsent(),
+      ...openedPanel,
+      expect(within(answers, answerRow('contabilidad'))).toExist(),
+      expect(within(answers, answerRow('soporte'))).toExist(),
+      expect(within(answers, answerRow('ventas'))).toExist(),
+      expect(answerRow('Clear')).toBeAbsent(),
+    )
+  })
+
+  test('holds a slider for how sure the classifier has to be, after a separator', () => {
+    const confidence = role('group', { name: 'Confidence' })
+
+    scene(
+      { update, view: classifierView },
+      given(init()),
+      click(areaMenuButton),
+      ...openedPanel,
+      expect(role('separator')).toExist(),
+      expect(within(confidence, text('Any'))).toExist(),
+      expect(role('slider', { name: 'Confidence' })).toHaveAttr(
+        'aria-valuenow',
+        '0',
+      ),
+    )
+  })
+
+  test('moving the slider stays in the panel, says how sure and shows the messages found', () => {
+    const confidence = role('group', { name: 'Confidence' })
+    const slider = role('slider', { name: 'Confidence' })
+
+    scene(
+      { update, view: classifierView },
+      given(withHits(init(), [ventasOfAna])),
+      click(areaMenuButton),
+      ...openedPanel,
+      keydown(slider, 'ArrowRight'),
+      expect(slider).toHaveAttr('aria-valuenow', '0.01'),
+      expect(slider).toHaveAttr('aria-valuetext', 'At least 1%'),
+      expect(within(confidence, text('≥ 1%'))).toExist(),
+      expect(role('button', { name: 'Área, at least 1%' })).toHaveText(
+        'Área ≥ 1%',
+      ),
+      expect(answerRow('Clear')).toExist(),
+      expectAll(rows).toHaveCount(1),
+      expect(inRow('Ana Souza', text('Área: ventas 80%'))).toExist(),
+    )
+  })
+
+  test('says the answer and how sure on the button, in the colour of the answer', () => {
+    const button = role('button', { name: 'Área: ventas, at least 80%' })
+
+    scene(
+      { update, view: classifierView },
+      given(sureOf('area', Option.some('ventas'), 0.8)),
+      expect(button).toHaveText('ventas ≥ 80%'),
+      expect(button).toHaveClass('bg-tint-soft'),
+      expect(
+        first(filter(all.selector('[data-tint]'), { has: button })),
+      ).toHaveStyle('--tint-hue', `${answerHueOf('ventas')}`),
+      click(button),
+      ...openedPanel,
+      expect(role('slider', { name: 'Confidence' })).toHaveAttr(
+        'aria-valuenow',
+        '0.8',
+      ),
+    )
+  })
+
+  test('colours a filter by confidence alone with the classifier', () => {
+    const button = role('button', { name: 'Área, at least 80%' })
+
+    scene(
+      { update, view: classifierView },
+      given(sureOf('area', Option.none(), 0.8)),
+      expect(button).toHaveClass('bg-tint-soft'),
+      expect(
+        first(filter(all.selector('[data-tint]'), { has: button })),
+      ).toHaveStyle('--tint-hue', `${area.hue}`),
     )
   })
 
@@ -1181,12 +1267,12 @@ describe('the menu of a list or a scale', () => {
       { update, view: classifierView },
       given(init()),
       click(areaMenuButton),
-      ...openedMenu,
+      ...openedPanel,
       expect(
-        within(menuItem('ventas'), selector('[data-slot="tint-dot"]')),
+        within(answerRow('ventas'), selector('[data-slot="tint-dot"]')),
       ).toHaveStyle('--tint-hue', `${answerHueOf('ventas')}`),
       expect(
-        within(menuItem('soporte'), selector('[data-slot="tint-dot"]')),
+        within(answerRow('soporte'), selector('[data-slot="tint-dot"]')),
       ).toHaveStyle('--tint-hue', `${answerHueOf('soporte')}`),
     )
 
@@ -1211,23 +1297,22 @@ describe('the menu of a list or a scale', () => {
       { update, view: sceneView({ classifiers: [priority] }) },
       given(init()),
       click(role('button', { name: 'Prioridad' })),
-      ...openedMenu,
-      expect(menuItem('baja')).toExist(),
-      expect(menuItem('media')).toExist(),
-      expect(menuItem('alta')).toExist(),
+      ...openedPanel,
+      expect(answerRow('baja')).toExist(),
+      expect(answerRow('media')).toExist(),
+      expect(answerRow('alta')).toExist(),
     )
   })
 
-  test('selecting an answer turns the button into it, in its colour, and shows the messages found', () => {
+  test('clicking an answer turns the button into it, in its colour, and shows the messages found', () => {
     const ventasButton = role('button', { name: 'Área: ventas' })
 
     scene(
       { update, view: classifierView },
       given(withHits(init(), [ventasOfAna, ventasOfCarla])),
       click(areaMenuButton),
-      ...openedMenu,
-      click(menuItem('ventas')),
-      ...closedMenu(),
+      ...openedPanel,
+      click(answerRow('ventas')),
       expect(ventasButton).toHaveText('ventas'),
       expect(ventasButton).toHaveClass('bg-tint-soft'),
       expect(ventasButton).toHaveClass('text-tint-text'),
@@ -1249,11 +1334,13 @@ describe('the menu of a list or a scale', () => {
       given(withHits(filtered('area', 'ventas'), [ventasOfAna, ventasOfCarla])),
       expectAll(rows).toHaveCount(2),
       click(ventasButton),
-      ...openedMenu,
-      expect(within(menuItem('ventas'), selector('svg'))).toExist(),
-      expect(within(menuItem('soporte'), selector('svg'))).toBeAbsent(),
-      click(menuItem('Clear')),
-      ...closedMenu(),
+      ...openedPanel,
+      expect(answerRow('ventas')).toHaveAttr('aria-pressed', 'true'),
+      expect(within(answerRow('ventas'), selector('svg'))).toExist(),
+      expect(answerRow('soporte')).toHaveAttr('aria-pressed', 'false'),
+      expect(within(answerRow('soporte'), selector('svg'))).toBeAbsent(),
+      click(answerRow('Clear')),
+      ...closedPanel(),
       expect(areaMenuButton).toHaveText('Área'),
       expect(areaMenuButton).toHaveClass('border-input'),
       expectAll(rows).toHaveCount(4),
@@ -1266,10 +1353,11 @@ describe('the menu of a list or a scale', () => {
       { update, view: classifierView },
       given(filtered('area', 'ventas')),
       click(role('button', { name: 'Área: ventas' })),
-      ...openedMenu,
-      click(menuItem('soporte')),
-      ...closedMenu(),
+      ...openedPanel,
+      click(answerRow('soporte')),
       expect(role('button', { name: 'Área: soporte' })).toExist(),
+      expect(answerRow('soporte')).toHaveAttr('aria-pressed', 'true'),
+      expect(answerRow('ventas')).toHaveAttr('aria-pressed', 'false'),
     )
   })
 
@@ -1339,8 +1427,8 @@ describe('the classifier filters together', () => {
         withHits(
           modifyFields(filtered('area', 'ventas'), {
             classifierFilters: () => [
-              { classifierId: 'area', answer: 'ventas' },
-              { classifierId: 'urgent', answer: 'yes' },
+              ofAnswer('area', 'ventas'),
+              ofAnswer('urgent', 'yes'),
             ],
           }),
           [ventasOfCarla],

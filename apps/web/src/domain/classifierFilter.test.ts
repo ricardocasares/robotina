@@ -11,11 +11,16 @@ import {
   findTarget,
   matches,
   maybeAnswerOf,
+  maybeFilterOf,
+  minConfidenceOf,
+  ofAnswer,
   targetKey,
   targetLabel,
   targetsOf,
   withAnswer,
+  withMinConfidence,
   without,
+  withoutAnswer,
 } from './classifierFilter'
 import { Answer, type Verdict } from './verdict'
 
@@ -158,18 +163,72 @@ describe('maybeAnswerOf, withAnswer and without', () => {
       'yes',
     )
 
-    expect(without(filters, area.id)).toEqual([
-      { classifierId: urgent.id, answer: 'yes' },
-    ])
+    expect(without(filters, area.id)).toEqual([ofAnswer(urgent.id, 'yes')])
     expect(without(filters, 'gone')).toEqual(filters)
   })
 })
 
+describe('how sure a filter wants the classifier', () => {
+  const atLeastEighty = withMinConfidence([], area.id, 0.8)
+
+  test('asks nothing of a classifier without a filter', () => {
+    expect(minConfidenceOf([], area.id)).toBe(0)
+    expect(maybeFilterOf([], area.id)).toEqual(Option.none())
+  })
+
+  test('starts a filter that takes any answer', () => {
+    expect(atLeastEighty).toEqual([
+      {
+        classifierId: area.id,
+        maybeAnswer: Option.none(),
+        minConfidence: 0.8,
+      },
+    ])
+  })
+
+  test('stays when the answer changes, and the answer stays when it changes', () => {
+    const withVentas = withAnswer(atLeastEighty, area.id, 'ventas')
+
+    expect(minConfidenceOf(withVentas, area.id)).toBe(0.8)
+    expect(
+      maybeAnswerOf(withMinConfidence(withVentas, area.id, 0.5), area.id),
+    ).toEqual(Option.some('ventas'))
+    expect(minConfidenceOf(withoutAnswer(withVentas, area.id), area.id)).toBe(
+      0.8,
+    )
+  })
+
+  test('leaves no filter once nothing is asked of the classifier', () => {
+    expect(withMinConfidence(atLeastEighty, area.id, 0)).toEqual([])
+    expect(withoutAnswer(withAnswer([], area.id, 'ventas'), area.id)).toEqual(
+      [],
+    )
+  })
+
+  test('is asked of one classifier, leaving the others', () => {
+    const filters = withMinConfidence(
+      withAnswer([], urgent.id, 'yes'),
+      area.id,
+      0.8,
+    )
+
+    expect(minConfidenceOf(filters, urgent.id)).toBe(0)
+    expect(maybeAnswerOf(filters, urgent.id)).toEqual(Option.some('yes'))
+  })
+})
+
 describe('applicableOf', () => {
-  const ventas = { classifierId: area.id, answer: 'ventas' }
+  const ventas = ofAnswer(area.id, 'ventas')
 
   test('keeps a filter whose classifier can give its answer', () => {
     expect(applicableOf([ventas], [area, urgent])).toEqual([ventas])
+  })
+
+  test('keeps a filter that takes any answer while its classifier is there', () => {
+    const atLeastEighty = withMinConfidence([], area.id, 0.8)
+
+    expect(applicableOf(atLeastEighty, [area])).toEqual(atLeastEighty)
+    expect(applicableOf(atLeastEighty, [urgent])).toEqual([])
   })
 
   test('drops a filter whose classifier is gone', () => {
@@ -177,20 +236,52 @@ describe('applicableOf', () => {
   })
 
   test('drops a filter whose answer the classifier no longer lists', () => {
-    expect(
-      applicableOf([{ classifierId: area.id, answer: 'otro' }], [area]),
-    ).toEqual([])
+    expect(applicableOf([ofAnswer(area.id, 'otro')], [area])).toEqual([])
   })
 })
 
 describe('matches', () => {
+  test('a verdict at least as sure as the filter wants, by the figure it shows', () => {
+    const asking = (minConfidence: number) => ({
+      classifierId: area.id,
+      maybeAnswer: Option.some('ventas'),
+      minConfidence,
+    })
+
+    expect(matches(asking(0.7), sales)).toBe(true)
+    expect(matches(asking(0.75), sales)).toBe(false)
+  })
+
+  test('any answer of its classifier when the filter names none', () => {
+    const anyAnswer = (classifierId: string, minConfidence: number) => ({
+      classifierId,
+      maybeAnswer: Option.none(),
+      minConfidence,
+    })
+
+    expect(matches(anyAnswer(area.id, 0.7), sales)).toBe(true)
+    expect(matches(anyAnswer(area.id, 0.75), sales)).toBe(false)
+    expect(matches(anyAnswer(urgent.id, 0), sales)).toBe(false)
+  })
+
+  test('a yes/no by how sure it is of the answer it gives', () => {
+    const likelyNo = verdictOf(urgent.id, Answer.YesNo({ probability: 0.1 }))
+
+    expect(
+      matches(
+        {
+          classifierId: urgent.id,
+          maybeAnswer: Option.some('no'),
+          minConfidence: 0.9,
+        },
+        likelyNo,
+      ),
+    ).toBe(true)
+  })
+
   test('a choice whose highest probability is the option', () => {
-    expect(matches({ classifierId: area.id, answer: 'ventas' }, sales)).toBe(
-      true,
-    )
-    expect(matches({ classifierId: area.id, answer: 'soporte' }, sales)).toBe(
-      false,
-    )
+    expect(matches(ofAnswer(area.id, 'ventas'), sales)).toBe(true)
+    expect(matches(ofAnswer(area.id, 'soporte'), sales)).toBe(false)
   })
 
   test('the highest probability, whichever label the provider picked', () => {
@@ -203,52 +294,30 @@ describe('matches', () => {
       }),
     )
 
-    expect(
-      matches(
-        { classifierId: area.id, answer: 'ventas' },
-        pickedAgainstTheOdds,
-      ),
-    ).toBe(true)
-    expect(
-      matches(
-        { classifierId: area.id, answer: 'soporte' },
-        pickedAgainstTheOdds,
-      ),
-    ).toBe(false)
+    expect(matches(ofAnswer(area.id, 'ventas'), pickedAgainstTheOdds)).toBe(
+      true,
+    )
+    expect(matches(ofAnswer(area.id, 'soporte'), pickedAgainstTheOdds)).toBe(
+      false,
+    )
   })
 
   test('a scale whose highest probability is that one level, not the ones above it', () => {
-    expect(
-      matches({ classifierId: priority.id, answer: 'media' }, middling),
-    ).toBe(true)
-    expect(
-      matches({ classifierId: priority.id, answer: 'baja' }, middling),
-    ).toBe(false)
-    expect(
-      matches({ classifierId: priority.id, answer: 'alta' }, middling),
-    ).toBe(false)
+    expect(matches(ofAnswer(priority.id, 'media'), middling)).toBe(true)
+    expect(matches(ofAnswer(priority.id, 'baja'), middling)).toBe(false)
+    expect(matches(ofAnswer(priority.id, 'alta'), middling)).toBe(false)
   })
 
   test('yes above one half, no below it', () => {
     const likelyNo = verdictOf(urgent.id, Answer.YesNo({ probability: 0.25 }))
 
-    expect(matches({ classifierId: urgent.id, answer: 'yes' }, likelyYes)).toBe(
-      true,
-    )
-    expect(matches({ classifierId: urgent.id, answer: 'no' }, likelyYes)).toBe(
-      false,
-    )
-    expect(matches({ classifierId: urgent.id, answer: 'yes' }, likelyNo)).toBe(
-      false,
-    )
-    expect(matches({ classifierId: urgent.id, answer: 'no' }, likelyNo)).toBe(
-      true,
-    )
+    expect(matches(ofAnswer(urgent.id, 'yes'), likelyYes)).toBe(true)
+    expect(matches(ofAnswer(urgent.id, 'no'), likelyYes)).toBe(false)
+    expect(matches(ofAnswer(urgent.id, 'yes'), likelyNo)).toBe(false)
+    expect(matches(ofAnswer(urgent.id, 'no'), likelyNo)).toBe(true)
   })
 
   test('never a verdict of another classifier', () => {
-    expect(matches({ classifierId: urgent.id, answer: 'ventas' }, sales)).toBe(
-      false,
-    )
+    expect(matches(ofAnswer(urgent.id, 'ventas'), sales)).toBe(false)
   })
 })

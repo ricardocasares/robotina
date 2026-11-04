@@ -22,7 +22,7 @@ import { PgliteClient } from '@effect/sql-pglite'
 import { type ChatJid, decode } from '../domain/chatJid'
 import { Range, Run, finish, start } from '../domain/classificationRun'
 import { Classifier, Kind } from '../domain/classifier'
-import { Target } from '../domain/classifierFilter'
+import { Target, ofAnswer } from '../domain/classifierFilter'
 import { Outcome, type TestCase, make } from '../domain/classifierTest'
 import { Answer, type Verdict } from '../domain/verdict'
 import { FIXTURE_CLASSIFIERS } from './fixture'
@@ -181,7 +181,7 @@ const behaviour = (
           yield* store.settle(b, [verdictOf(b, 'area', soporte)])
           yield* store.settle(c, [verdictOf(c, 'area', choice)])
 
-          const found = yield* store.answering('area', 'ventas')
+          const found = yield* store.answering(ofAnswer('area', 'ventas'))
 
           expect(
             Array.sort(
@@ -195,11 +195,11 @@ const behaviour = (
             { chatJid: ANN, messageId: 'them-a', timestamp: 100 },
             { chatJid: ANN, messageId: 'them-c', timestamp: 300 },
           ])
-          expect(yield* store.answering('urgent', 'yes')).toEqual([
+          expect(yield* store.answering(ofAnswer('urgent', 'yes'))).toEqual([
             { chatJid: ANN, messageId: 'them-a', timestamp: 100 },
           ])
-          expect(yield* store.answering('urgent', 'no')).toEqual([])
-          expect(yield* store.answering('gone', 'ventas')).toEqual([])
+          expect(yield* store.answering(ofAnswer('urgent', 'no'))).toEqual([])
+          expect(yield* store.answering(ofAnswer('gone', 'ventas'))).toEqual([])
         }),
       ))
 
@@ -220,10 +220,72 @@ const behaviour = (
             ),
           ])
 
-          expect(yield* store.answering('area', 'soporte')).toEqual([])
-          expect(yield* store.answering('area', 'ventas')).toEqual([
+          expect(yield* store.answering(ofAnswer('area', 'soporte'))).toEqual(
+            [],
+          )
+          expect(yield* store.answering(ofAnswer('area', 'ventas'))).toEqual([
             { chatJid: ANN, messageId: 'them-a', timestamp: 100 },
           ])
+        }),
+      ))
+
+    it('finds what a filter asks of how sure the classifier is, with or without an answer', () =>
+      withStore(
+        Effect.gen(function* () {
+          const store = yield* ClassificationStore
+          const sure = jobOf('sure', 100)
+          const atTheStop = jobOf('stop', 200)
+          const unsure = jobOf('unsure', 300)
+          const other = jobOf('other', 400)
+          const areaOf = (label: string, probability: number) =>
+            Answer.Choice({
+              label,
+              probabilities: { [label]: probability, otros: 1 - probability },
+              confidence: 0,
+            })
+          yield* store.settle(sure, [
+            verdictOf(sure, 'area', areaOf('ventas', 0.9)),
+          ])
+          yield* store.settle(atTheStop, [
+            verdictOf(atTheStop, 'area', areaOf('ventas', 0.7)),
+          ])
+          yield* store.settle(unsure, [
+            verdictOf(unsure, 'area', areaOf('ventas', 0.6)),
+          ])
+          yield* store.settle(other, [
+            verdictOf(other, 'area', areaOf('soporte', 0.8)),
+          ])
+
+          const idsAnswering = (
+            maybeAnswer: Option.Option<string>,
+            minConfidence: number,
+          ) =>
+            store
+              .answering({ classifierId: 'area', maybeAnswer, minConfidence })
+              .pipe(
+                Effect.map(found =>
+                  Array.sort(
+                    Array.map(found, ({ messageId }) => messageId),
+                    Order.String,
+                  ),
+                ),
+              )
+
+          expect(yield* idsAnswering(Option.some('ventas'), 0.7)).toEqual([
+            'them-stop',
+            'them-sure',
+          ])
+          expect(yield* idsAnswering(Option.none(), 0.75)).toEqual([
+            'them-other',
+            'them-sure',
+          ])
+          expect(yield* idsAnswering(Option.none(), 0)).toEqual([
+            'them-other',
+            'them-stop',
+            'them-sure',
+            'them-unsure',
+          ])
+          expect(yield* idsAnswering(Option.some('ventas'), 1)).toEqual([])
         }),
       ))
 
@@ -767,18 +829,18 @@ describe('the SQL layer', () => {
         const idsOf = (answered: ReadonlyArray<AnsweredMessage>) =>
           Array.map(answered, ({ messageId }) => messageId)
 
-        expect(idsOf(yield* rebuilt.answering('area', 'ventas'))).toEqual([
-          'them-picked',
-        ])
-        expect(idsOf(yield* rebuilt.answering('area', 'soporte'))).toEqual([
-          'them-tied',
-        ])
-        expect(idsOf(yield* rebuilt.answering('area', 'otros'))).toEqual([
-          'them-unprobable',
-        ])
-        expect(idsOf(yield* rebuilt.answering('urgent', 'no'))).toEqual([
-          'them-urgent',
-        ])
+        expect(
+          idsOf(yield* rebuilt.answering(ofAnswer('area', 'ventas'))),
+        ).toEqual(['them-picked'])
+        expect(
+          idsOf(yield* rebuilt.answering(ofAnswer('area', 'soporte'))),
+        ).toEqual(['them-tied'])
+        expect(
+          idsOf(yield* rebuilt.answering(ofAnswer('area', 'otros'))),
+        ).toEqual(['them-unprobable'])
+        expect(
+          idsOf(yield* rebuilt.answering(ofAnswer('urgent', 'no'))),
+        ).toEqual(['them-urgent'])
       }),
     ))
 

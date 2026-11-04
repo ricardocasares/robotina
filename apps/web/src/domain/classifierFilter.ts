@@ -2,14 +2,15 @@ import { Array, Option, Schema } from 'effect'
 import { defineTaggedUnion } from 'foldkit/schema'
 
 import { type Classifier, ClassifierId, Kind, findById } from './classifier'
-import { type Verdict, topLabelOf } from './verdict'
+import { type Verdict, strengthOf, topLabelOf } from './verdict'
 
 /**
- * What the chat list asks of a message's verdict: a classifier and the answer
- * it should give the highest probability (an option, a level, yes or no). The
- * list holds at most one filter per classifier, and a message has to match all
- * of them. The same filters pick the messages `Next match` steps through in
- * the open thread.
+ * What the chat list asks of a message's verdict: a classifier, the answer it
+ * should give the highest probability (an option, a level, yes or no; any of
+ * them when none is named) and how sure it should be of its answer, read as
+ * the figure the verdict shows (`Verdict.strengthOf`). The list holds at most
+ * one filter per classifier, and a message has to match all of them. The same
+ * filters pick the messages `Next match` steps through in the open thread.
  *
  * `Target` names an answer from outside the list: a test's expected answer
  * (a level or anything above it counts there) and the key an address carries.
@@ -25,10 +26,22 @@ export type Target = typeof Target.Type
 
 export const ClassifierFilter = Schema.Struct({
   classifierId: ClassifierId,
-  /** The option, the level, or `yes` / `no`. */
-  answer: Schema.String,
+  /** The option, the level, or `yes` / `no`; `None` takes any answer. */
+  maybeAnswer: Schema.Option(Schema.String),
+  /** From 0 to 1; 0 takes any verdict. */
+  minConfidence: Schema.Number,
 })
 export type ClassifierFilter = typeof ClassifierFilter.Type
+
+/** A filter that looks for the answer however sure the classifier is of it. */
+export const ofAnswer = (
+  classifierId: ClassifierId,
+  answer: string,
+): ClassifierFilter => ({
+  classifierId,
+  maybeAnswer: Option.some(answer),
+  minConfidence: 0,
+})
 
 export const YES = 'yes'
 
@@ -80,15 +93,32 @@ export const targetLabel = (target: Target): string =>
 export const answersOf = (classifier: Classifier): ReadonlyArray<string> =>
   Array.map(targetsOf(classifier), targetAnswer)
 
+/** What the filters ask of a classifier. */
+export const maybeFilterOf = (
+  filters: ReadonlyArray<ClassifierFilter>,
+  classifierId: ClassifierId,
+): Option.Option<ClassifierFilter> =>
+  Array.findFirst(filters, filter => filter.classifierId === classifierId)
+
 /** The answer the filters look for from a classifier. */
 export const maybeAnswerOf = (
   filters: ReadonlyArray<ClassifierFilter>,
   classifierId: ClassifierId,
 ): Option.Option<string> =>
-  Option.map(
-    Array.findFirst(filters, filter => filter.classifierId === classifierId),
-    filter => filter.answer,
+  Option.flatMap(
+    maybeFilterOf(filters, classifierId),
+    filter => filter.maybeAnswer,
   )
+
+/** How sure the filters want a classifier to be; 0 when they ask nothing of it. */
+export const minConfidenceOf = (
+  filters: ReadonlyArray<ClassifierFilter>,
+  classifierId: ClassifierId,
+): number =>
+  Option.match(maybeFilterOf(filters, classifierId), {
+    onNone: () => 0,
+    onSome: filter => filter.minConfidence,
+  })
 
 /** The filters without the classifier's. */
 export const without = (
@@ -97,26 +127,69 @@ export const without = (
 ): ReadonlyArray<ClassifierFilter> =>
   Array.filter(filters, filter => filter.classifierId !== classifierId)
 
-/** The filters looking for `answer` from the classifier, in place of what they looked for before. */
+/** The filters with `filter` in place of what they asked of its classifier; one that asks nothing is left out. */
+const withFilter = (
+  filters: ReadonlyArray<ClassifierFilter>,
+  filter: ClassifierFilter,
+): ReadonlyArray<ClassifierFilter> =>
+  Option.isNone(filter.maybeAnswer) && filter.minConfidence === 0
+    ? without(filters, filter.classifierId)
+    : Array.append(without(filters, filter.classifierId), filter)
+
+/** The filters looking for `answer` from the classifier, in place of the answer they looked for before. */
 export const withAnswer = (
   filters: ReadonlyArray<ClassifierFilter>,
   classifierId: ClassifierId,
   answer: string,
 ): ReadonlyArray<ClassifierFilter> =>
-  Array.append(without(filters, classifierId), { classifierId, answer })
+  withFilter(filters, {
+    classifierId,
+    maybeAnswer: Option.some(answer),
+    minConfidence: minConfidenceOf(filters, classifierId),
+  })
 
-/** The filters that still mean something: their classifier is among `classifiers` and can still give their answer. */
+/** The filters taking any answer from the classifier. */
+export const withoutAnswer = (
+  filters: ReadonlyArray<ClassifierFilter>,
+  classifierId: ClassifierId,
+): ReadonlyArray<ClassifierFilter> =>
+  withFilter(filters, {
+    classifierId,
+    maybeAnswer: Option.none(),
+    minConfidence: minConfidenceOf(filters, classifierId),
+  })
+
+/** The filters wanting the classifier at least this sure. */
+export const withMinConfidence = (
+  filters: ReadonlyArray<ClassifierFilter>,
+  classifierId: ClassifierId,
+  minConfidence: number,
+): ReadonlyArray<ClassifierFilter> =>
+  withFilter(filters, {
+    classifierId,
+    maybeAnswer: maybeAnswerOf(filters, classifierId),
+    minConfidence,
+  })
+
+/** The filters that still mean something: their classifier is among `classifiers` and can still give the answer they name. */
 export const applicableOf = (
   filters: ReadonlyArray<ClassifierFilter>,
   classifiers: ReadonlyArray<Classifier>,
 ): ReadonlyArray<ClassifierFilter> =>
   Array.filter(filters, filter =>
     Option.exists(findById(classifiers, filter.classifierId), classifier =>
-      Array.contains(answersOf(classifier), filter.answer),
+      Option.match(filter.maybeAnswer, {
+        onNone: () => true,
+        onSome: answer => Array.contains(answersOf(classifier), answer),
+      }),
     ),
   )
 
-/** Whether a verdict of the filter's classifier gives the filter's answer the highest probability. */
+/** Whether a verdict of the filter's classifier gives the filter's answer the highest probability, as sure as the filter wants. */
 export const matches = (filter: ClassifierFilter, verdict: Verdict): boolean =>
   verdict.classifierId === filter.classifierId &&
-  topLabelOf(verdict.answer) === filter.answer
+  strengthOf(verdict.answer) >= filter.minConfidence &&
+  Option.match(filter.maybeAnswer, {
+    onNone: () => true,
+    onSome: answer => topLabelOf(verdict.answer) === answer,
+  })

@@ -780,9 +780,19 @@ const linkSubscriptions = Subscription.lift(LinkPage.subscriptions)<
   toParentMessage: message => Message.GotLinkMessage({ message }),
 })
 
+/** The list's slider, whose drag follows the pointer across the document. */
+const listSubscriptions = Subscription.lift(ListPage.subscriptions)<
+  Model,
+  Message
+>({
+  read: model => Option.some(model.list),
+  toParentMessage: message => Message.GotListMessage({ message }),
+})
+
 export const subscriptions = Subscription.aggregate(
   ownSubscriptions,
   linkSubscriptions,
+  listSubscriptions,
 )
 
 // VIEW

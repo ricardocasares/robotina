@@ -2318,9 +2318,9 @@ describe('next match', () => {
     Array.findFirst(FIXTURE_CLASSIFIERS, ({ id }) => id === 'area'),
   )
 
-  const ventas = { classifierId: area.id, answer: 'ventas' }
+  const ventas = ClassifierFilter.ofAnswer(area.id, 'ventas')
 
-  const nothing = { classifierId: area.id, answer: 'soporte' }
+  const nothing = ClassifierFilter.ofAnswer(area.id, 'soporte')
 
   const verdictFor = (message: ChatMessage, probability: number): Verdict => ({
     chatJid: CHAT,

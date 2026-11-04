@@ -8,7 +8,7 @@ import {
   String,
   pipe,
 } from 'effect'
-import { Command, Dom, Submodel, Update } from 'foldkit'
+import { Command, Dom, Submodel, Subscription, Update } from 'foldkit'
 import { type Html, type HtmlBuilder, inertHtml as ih } from 'foldkit/html'
 import { defineMessageUnion } from 'foldkit/message'
 import { modifyFields } from 'foldkit/struct'
@@ -23,7 +23,9 @@ import {
   InputGroup,
   Item,
   Menu,
+  Popover,
   Progress,
+  Slider,
   Spinner,
   Tint,
   Toggle,
@@ -56,6 +58,10 @@ import { chatThreadHref } from '../../../route'
  * chat, newest activity first with the pinned ones on top. A row is a link to
  * the chat's address, so which chat is open lives in the URL.
  *
+ * A list or a scale filters from a panel: its answers under its name, then a
+ * slider for how sure it has to be. The panel is a `Popover` drawn like a menu,
+ * because a `Menu` keeps the arrow keys and the focus for its items.
+ *
  * A query or a classifier filter turns the list into results: the chats the
  * query names, then one row per matching message of the whole store, newest
  * first, each a link to that message. The chat area runs the search and hands
@@ -68,17 +74,28 @@ export const Model = Schema.Struct({
   query: Schema.String,
   filter: ChatFilter.ChatFilter,
   classifierFilters: Schema.Array(ClassifierFilter.ClassifierFilter),
-  answerMenus: Schema.Record(ClassifierId, Menu.Model), // made on first use
+  answerPanels: Schema.Record(ClassifierId, Popover.Model), // made on first use
+  confidenceSlider: Slider.Model, // one for every panel: only one is open at a time
+  maybeConfidenceClassifierId: Schema.Option(ClassifierId), // whose panel opened last: what the slider changes
   results: MessageSearch.Results,
   limit: Schema.Int, // how many hits the list asks for
 })
 export type Model = typeof Model.Type
 
+const CONFIDENCE_STEP = 0.01
+
 export const init = (): Model => ({
   query: '',
   filter: 'All',
   classifierFilters: [],
-  answerMenus: {},
+  answerPanels: {},
+  confidenceSlider: Slider.init({
+    id: 'chat-list-confidence',
+    min: 0,
+    max: 1,
+    step: CONFIDENCE_STEP,
+  }),
+  maybeConfidenceClassifierId: Option.none(),
   results: MessageSearch.Results.Searching(),
   limit: MessageSearch.PAGE_SIZE,
 })
@@ -89,7 +106,13 @@ export const Message = defineMessageUnion({
   UpdatedQuery: { value: Schema.String },
   ClickedClearQuery: {},
   SelectedFilter: { filter: ChatFilter.ChatFilter },
-  GotAnswerMenuMessage: { classifierId: ClassifierId, message: Menu.Message },
+  GotAnswerPanelMessage: {
+    classifierId: ClassifierId,
+    message: Popover.Message,
+  },
+  GotConfidenceSliderMessage: { message: Slider.Message },
+  ClickedAnswer: { classifierId: ClassifierId, answer: Schema.String },
+  ClickedClearClassifierFilter: { classifierId: ClassifierId },
   ToggledYesNoFilter: { classifierId: ClassifierId, isPressed: Schema.Boolean },
   ClickedShowMore: {},
   CompletedFocusSearch: {},
@@ -112,63 +135,86 @@ export const FocusSearch = Command.define('FocusSearch', {
 
 // UPDATE
 
-/** A classifier's menu of answers: the items are the answers, then Clear while one is selected. */
-const AnswerMenu = Menu.create<string>()
-
-const ANSWER_ITEM_PREFIX = 'answer:'
-
-const CLEAR_ITEM = 'clear'
-
 const CLEAR_LABEL = 'Clear'
 
-const answerItem = (answer: string): string => `${ANSWER_ITEM_PREFIX}${answer}`
-
-/** The answer a menu item names; `None` for Clear. */
-const maybeAnswerOfItem = (item: string): Option.Option<string> =>
-  String.startsWith(ANSWER_ITEM_PREFIX)(item)
-    ? Option.some(String.slice(ANSWER_ITEM_PREFIX.length)(item))
-    : Option.none()
-
-const answerMenuOf = (model: Model, classifierId: ClassifierId): Menu.Model =>
-  Option.getOrElse(Record.get(model.answerMenus, classifierId), () =>
-    Menu.init({
-      id: `chat-list-answer-menu-${classifierId}`,
+const answerPanelOf = (
+  model: Model,
+  classifierId: ClassifierId,
+): Popover.Model =>
+  Option.getOrElse(Record.get(model.answerPanels, classifierId), () =>
+    Popover.init({
+      id: `chat-list-answer-panel-${classifierId}`,
       isAnimated: true,
     }),
   )
 
-const foldAnswerMenuOutMessage = (classifierId: ClassifierId) =>
-  Menu.OutMessage.match<Update.Step<Model, Message>>({
-    Selected:
-      ({ value }) =>
-      stepModel => ({
-        model: modifyFields(stepModel, {
-          classifierFilters: filters =>
-            Option.match(maybeAnswerOfItem(value), {
-              onNone: () => ClassifierFilter.without(filters, classifierId),
-              onSome: answer =>
-                ClassifierFilter.withAnswer(filters, classifierId, answer),
-            }),
-          limit: () => MessageSearch.PAGE_SIZE,
-        }),
-      }),
+const withAnswerPanel = (
+  model: Model,
+  classifierId: ClassifierId,
+  nextAnswerPanel: Popover.Model,
+): Model =>
+  modifyFields(model, {
+    answerPanels: answerPanels =>
+      Record.set(answerPanels, classifierId, nextAnswerPanel),
   })
 
-const foldAnswerMenu = Update.foldChildAt({
-  update: AnswerMenu.update,
-  readAt: (model: Model, classifierId: ClassifierId) =>
-    Option.some(answerMenuOf(model, classifierId)),
-  writeAt: (model, classifierId, nextAnswerMenu) =>
-    modifyFields(model, {
-      answerMenus: answerMenus =>
-        Record.set(answerMenus, classifierId, nextAnswerMenu),
+const foldAnswerPanelOutMessage = (classifierId: ClassifierId) =>
+  Popover.OutMessage.match<Update.Step<Model, Message>>({
+    Opened: () => stepModel => ({
+      model: modifyFields(stepModel, {
+        maybeConfidenceClassifierId: () => Option.some(classifierId),
+      }),
     }),
+    Closed: () => stepModel => ({ model: stepModel }),
+  })
+
+const foldAnswerPanel = Update.foldChildAt({
+  update: Popover.update,
+  readAt: (model: Model, classifierId: ClassifierId) =>
+    Option.some(answerPanelOf(model, classifierId)),
+  writeAt: withAnswerPanel,
   toParentMessage: (classifierId, message): Message =>
-    Message.GotAnswerMenuMessage({ classifierId, message }),
-  foldOutMessage: foldAnswerMenuOutMessage,
+    Message.GotAnswerPanelMessage({ classifierId, message }),
+  foldOutMessage: foldAnswerPanelOutMessage,
 })
 
-const PERCENT = 100
+const foldAnswerPanelClose = (classifierId: ClassifierId) =>
+  Update.foldChildStep({
+    update: Popover.close,
+    read: (model: Model) => Option.some(answerPanelOf(model, classifierId)),
+    write: (model, nextAnswerPanel) =>
+      withAnswerPanel(model, classifierId, nextAnswerPanel),
+    toParentMessage: (message): Message =>
+      Message.GotAnswerPanelMessage({ classifierId, message }),
+    foldOutMessage: foldAnswerPanelOutMessage(classifierId),
+  })
+
+const foldConfidenceSliderOutMessage = Slider.OutMessage.match<
+  Update.Step<Model, Message>
+>({
+  ChangedValue:
+    ({ value }) =>
+    stepModel => ({
+      model: Option.match(stepModel.maybeConfidenceClassifierId, {
+        onNone: () => stepModel,
+        onSome: classifierId =>
+          modifyFields(stepModel, {
+            classifierFilters: filters =>
+              ClassifierFilter.withMinConfidence(filters, classifierId, value),
+            limit: () => MessageSearch.PAGE_SIZE,
+          }),
+      }),
+    }),
+})
+
+const foldConfidenceSlider = Update.foldChild({
+  update: Slider.update,
+  read: (model: Model) => Option.some(model.confidenceSlider),
+  write: (model, nextConfidenceSlider) =>
+    modifyFields(model, { confidenceSlider: () => nextConfidenceSlider }),
+  toParentMessage: message => Message.GotConfidenceSliderMessage({ message }),
+  foldOutMessage: foldConfidenceSliderOutMessage,
+})
 
 export const update = (model: Model, message: Message) =>
   Message.match<Update.Return<Model, Message>>(message, {
@@ -194,8 +240,33 @@ export const update = (model: Model, message: Message) =>
       }),
     }),
 
-    GotAnswerMenuMessage: ({ classifierId, message: answerMenuMessage }) =>
-      foldAnswerMenu(model, classifierId, answerMenuMessage),
+    GotAnswerPanelMessage: ({ classifierId, message: answerPanelMessage }) =>
+      foldAnswerPanel(model, classifierId, answerPanelMessage),
+
+    GotConfidenceSliderMessage: ({ message: confidenceSliderMessage }) =>
+      foldConfidenceSlider(model, confidenceSliderMessage),
+
+    ClickedAnswer: ({ classifierId, answer }) => ({
+      model: modifyFields(model, {
+        classifierFilters: filters =>
+          Option.contains(
+            ClassifierFilter.maybeAnswerOf(filters, classifierId),
+            answer,
+          )
+            ? ClassifierFilter.withoutAnswer(filters, classifierId)
+            : ClassifierFilter.withAnswer(filters, classifierId, answer),
+        limit: () => MessageSearch.PAGE_SIZE,
+      }),
+    }),
+
+    ClickedClearClassifierFilter: ({ classifierId }) =>
+      foldAnswerPanelClose(classifierId)(
+        modifyFields(model, {
+          classifierFilters: filters =>
+            ClassifierFilter.without(filters, classifierId),
+          limit: () => MessageSearch.PAGE_SIZE,
+        }),
+      ),
 
     ToggledYesNoFilter: ({ classifierId, isPressed }) => ({
       model: modifyFields(model, {
@@ -233,12 +304,12 @@ export const applyClassifierFilter = (
   target: ClassifierFilter.Target,
 ): Model =>
   modifyFields(model, {
-    classifierFilters: () =>
-      ClassifierFilter.withAnswer(
-        [],
+    classifierFilters: () => [
+      ClassifierFilter.ofAnswer(
         classifier.id,
         ClassifierFilter.targetAnswer(target),
       ),
+    ],
     limit: () => MessageSearch.PAGE_SIZE,
   })
 
@@ -261,6 +332,16 @@ export const receiveResults = (
   results: MessageSearch.Results,
 ): Model => modifyFields(model, { results: () => results })
 
+// SUBSCRIPTION
+
+export const subscriptions = Subscription.lift({
+  'confidence-pointer': Slider.subscriptions.dragPointer,
+  'confidence-escape': Slider.subscriptions.dragEscape,
+})<Model, Message>({
+  read: model => Option.some(model.confidenceSlider),
+  toParentMessage: message => Message.GotConfidenceSliderMessage({ message }),
+})
+
 // VIEW
 
 export type ViewInputs = Readonly<{
@@ -271,6 +352,10 @@ export type ViewInputs = Readonly<{
   maybeSyncProgress: Option.Option<number>
   classifiers: ReadonlyArray<Classifier>
 }>
+
+const PERCENT = 100
+
+const percentOf = (fraction: number): number => Math.round(fraction * PERCENT)
 
 const WHITESPACE = /\s+/
 
@@ -507,7 +592,7 @@ const verdictBadge = (
               h.span(
                 [],
                 [
-                  `${classifier.name}: ${Verdict.labelOf(verdict.answer)} ${Math.round(Verdict.strengthOf(verdict.answer) * PERCENT)}%`,
+                  `${classifier.name}: ${Verdict.labelOf(verdict.answer)} ${percentOf(Verdict.strengthOf(verdict.answer))}%`,
                 ],
               ),
             ],
@@ -943,68 +1028,219 @@ const ON_BUTTON_CLASS_NAME =
 const classifierButtonClassName = (isOn: boolean): string =>
   isOn ? ON_BUTTON_CLASS_NAME : OFF_BUTTON_CLASS_NAME
 
+const PANEL_CLASS_NAME = 'w-52 gap-0 p-1'
+
+const PANEL_ROW_CLASS_NAME = cn(
+  Menu.ITEM_CLASS_NAME,
+  'w-full text-left hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground',
+)
+
+const panelSeparator = (h: HtmlBuilder<Message>): Html =>
+  h.div([h.Role('separator'), h.Class(Menu.SEPARATOR_CLASS_NAME)])
+
 const answerRow = (
   classifier: Classifier,
   answer: string,
   isSelected: boolean,
+  h: HtmlBuilder<Message>,
 ): Html =>
-  ih.span(
-    [ih.Class('flex w-full items-center gap-2')],
+  h.keyed('button')(
+    answer,
     [
-      Tint.dot(ClassifierColor.answerHue(classifier, answer), ih),
-      ih.span([ih.Class('flex-1')], [answer]),
-      isSelected ? Icon.check('') : ih.empty,
+      h.Type('button'),
+      h.AriaPressed(isSelected ? 'true' : 'false'),
+      h.Class(PANEL_ROW_CLASS_NAME),
+      h.OnClick(Message.ClickedAnswer({ classifierId: classifier.id, answer })),
+    ],
+    [
+      Tint.dot(ClassifierColor.answerHue(classifier, answer), h),
+      h.span([h.Class('flex-1')], [answer]),
+      isSelected ? Icon.check('') : h.empty,
     ],
   )
 
-const clearRow = (): Html =>
-  ih.span([ih.Class('flex items-center gap-2')], [Icon.x(''), CLEAR_LABEL])
-
-const answerMenu = (
-  model: Model,
+const answerGroup = (
+  panelId: string,
   classifier: Classifier,
   maybeAnswer: Option.Option<string>,
   h: HtmlBuilder<Message>,
-): Html =>
-  h.submodel({
-    slotId: `answer-menu-${classifier.id}`,
-    model: answerMenuOf(model, classifier.id),
-    view: AnswerMenu.view,
-    viewInputs: {
-      items: [
-        ...Array.map(ClassifierFilter.answersOf(classifier), answerItem),
-        ...(Option.isSome(maybeAnswer) ? [CLEAR_ITEM] : []),
-      ],
-      itemToContent: item =>
-        Option.match(maybeAnswerOfItem(item), {
-          onNone: clearRow,
-          onSome: answer =>
-            answerRow(classifier, answer, Option.contains(maybeAnswer, answer)),
-        }),
-      itemToSearchText: item =>
-        Option.getOrElse(maybeAnswerOfItem(item), () => CLEAR_LABEL),
-      itemGroupKey: item =>
-        Option.isSome(maybeAnswerOfItem(item)) ? 'answers' : 'clear',
-      buttonContent: ih.span(
-        [ih.Class('flex items-center gap-1')],
+): Html => {
+  const headingId = `${panelId}-answers`
+
+  return h.div(
+    [h.Role('group'), h.AriaLabelledBy(headingId)],
+    [
+      h.div(
+        [h.Id(headingId), h.Class(Menu.HEADING_CLASS_NAME)],
+        [classifier.name],
+      ),
+      ...Array.map(ClassifierFilter.answersOf(classifier), answer =>
+        answerRow(classifier, answer, Option.contains(maybeAnswer, answer), h),
+      ),
+    ],
+  )
+}
+
+const ANY_CONFIDENCE_LABEL = 'Any'
+
+const atLeastLabel = (minConfidence: number): string =>
+  `≥ ${percentOf(minConfidence)}%`
+
+const confidenceLabel = (minConfidence: number): string =>
+  minConfidence === 0 ? ANY_CONFIDENCE_LABEL : atLeastLabel(minConfidence)
+
+const confidenceValueText = (minConfidence: number): string =>
+  minConfidence === 0
+    ? ANY_CONFIDENCE_LABEL
+    : `At least ${percentOf(minConfidence)}%`
+
+const confidenceGroup = (
+  model: Model,
+  panelId: string,
+  classifier: Classifier,
+  minConfidence: number,
+  h: HtmlBuilder<Message>,
+): Html => {
+  const headingId = `${panelId}-confidence`
+
+  return h.div(
+    [h.Role('group'), h.AriaLabelledBy(headingId)],
+    [
+      h.div(
         [
-          Option.getOrElse(maybeAnswer, () => classifier.name),
-          Icon.chevronDown('size-3'),
+          h.Class(
+            cn(Menu.HEADING_CLASS_NAME, 'flex items-center justify-between'),
+          ),
+        ],
+        [
+          h.span([h.Id(headingId)], ['Confidence']),
+          h.span([h.Class('tabular-nums')], [confidenceLabel(minConfidence)]),
         ],
       ),
-      buttonVariant: Option.isSome(maybeAnswer) ? 'tint' : 'outline',
+      h.div(
+        [h.Class('px-2 pt-0.5 pb-2')],
+        [
+          h.submodel({
+            slotId: `confidence-${classifier.id}`,
+            model: model.confidenceSlider,
+            view: Slider.view,
+            viewInputs: {
+              value: minConfidence,
+              ariaLabelledBy: headingId,
+              formatValue: confidenceValueText,
+            },
+            toParentMessage: message =>
+              Message.GotConfidenceSliderMessage({ message }),
+          }),
+        ],
+      ),
+    ],
+  )
+}
+
+const clearRow = (classifier: Classifier, h: HtmlBuilder<Message>): Html =>
+  h.button(
+    [
+      h.Type('button'),
+      h.Class(PANEL_ROW_CLASS_NAME),
+      h.OnClick(
+        Message.ClickedClearClassifierFilter({ classifierId: classifier.id }),
+      ),
+    ],
+    [Icon.x(''), CLEAR_LABEL],
+  )
+
+/** What a filter says beside its classifier: the answer it looks for, then how sure the classifier has to be. */
+const answerButtonLabel = (
+  classifier: Classifier,
+  maybeFilter: Option.Option<ClassifierFilter.ClassifierFilter>,
+): string =>
+  Option.match(maybeFilter, {
+    onNone: () => classifier.name,
+    onSome: ({ maybeAnswer, minConfidence }) =>
+      Array.join(
+        [
+          Option.getOrElse(maybeAnswer, () => classifier.name),
+          ...(minConfidence === 0 ? [] : [atLeastLabel(minConfidence)]),
+        ],
+        ' ',
+      ),
+  })
+
+const answerButtonAriaLabel = (
+  classifier: Classifier,
+  maybeFilter: Option.Option<ClassifierFilter.ClassifierFilter>,
+): string =>
+  Option.match(maybeFilter, {
+    onNone: () => classifier.name,
+    onSome: ({ maybeAnswer, minConfidence }) =>
+      Array.join(
+        [
+          Option.match(maybeAnswer, {
+            onNone: () => classifier.name,
+            onSome: answer => `${classifier.name}: ${answer}`,
+          }),
+          ...(minConfidence === 0
+            ? []
+            : [`at least ${percentOf(minConfidence)}%`]),
+        ],
+        ', ',
+      ),
+  })
+
+const answerPanel = (
+  model: Model,
+  classifier: Classifier,
+  filters: ReadonlyArray<ClassifierFilter.ClassifierFilter>,
+  h: HtmlBuilder<Message>,
+): Html => {
+  const panel = answerPanelOf(model, classifier.id)
+  const maybeFilter = ClassifierFilter.maybeFilterOf(filters, classifier.id)
+  const isOn = Option.isSome(maybeFilter)
+
+  return h.submodel({
+    slotId: `answer-panel-${classifier.id}`,
+    model: panel,
+    view: Popover.view,
+    viewInputs: {
+      buttonContent: [
+        ih.span(
+          [ih.Class('flex items-center gap-1')],
+          [
+            answerButtonLabel(classifier, maybeFilter),
+            Icon.chevronDown('size-3'),
+          ],
+        ),
+      ],
+      toContent: () => [
+        answerGroup(
+          panel.id,
+          classifier,
+          ClassifierFilter.maybeAnswerOf(filters, classifier.id),
+          h,
+        ),
+        panelSeparator(h),
+        confidenceGroup(
+          model,
+          panel.id,
+          classifier,
+          ClassifierFilter.minConfidenceOf(filters, classifier.id),
+          h,
+        ),
+        ...(isOn ? [panelSeparator(h), clearRow(classifier, h)] : []),
+      ],
+      buttonVariant: isOn ? 'tint' : 'outline',
       buttonSize: 'sm',
-      buttonClassName: classifierButtonClassName(Option.isSome(maybeAnswer)),
-      ariaLabel: Option.match(maybeAnswer, {
-        onNone: () => classifier.name,
-        onSome: answer => `${classifier.name}: ${answer}`,
-      }),
+      buttonClassName: classifierButtonClassName(isOn),
+      ariaLabel: answerButtonAriaLabel(classifier, maybeFilter),
       anchor: { placement: 'bottom-start', gap: 4, padding: 8 },
+      panelClassName: PANEL_CLASS_NAME,
       className: 'flex',
     },
     toParentMessage: message =>
-      Message.GotAnswerMenuMessage({ classifierId: classifier.id, message }),
+      Message.GotAnswerPanelMessage({ classifierId: classifier.id, message }),
   })
+}
 
 const yesNoToggle = (
   classifier: Classifier,
@@ -1043,23 +1279,34 @@ const classifierFilterControl = (
   filters: ReadonlyArray<ClassifierFilter.ClassifierFilter>,
   h: HtmlBuilder<Message>,
 ): Html => {
-  const maybeAnswer = ClassifierFilter.maybeAnswerOf(filters, classifier.id)
+  const maybeFilter = ClassifierFilter.maybeFilterOf(filters, classifier.id)
 
   return h.keyed('div')(
     classifier.id,
     [
       h.Class('flex shrink-0'),
-      ...Option.match(maybeAnswer, {
+      ...Option.match(maybeFilter, {
         onNone: () => [],
-        onSome: answer =>
-          Tint.attributes(ClassifierColor.answerHue(classifier, answer), h),
+        onSome: ({ maybeAnswer }) =>
+          Tint.attributes(
+            Option.match(maybeAnswer, {
+              onNone: () => classifier.hue,
+              onSome: answer => ClassifierColor.answerHue(classifier, answer),
+            }),
+            h,
+          ),
       }),
     ],
     [
       Kind.match<Html>(classifier.kind, {
-        Choice: () => answerMenu(model, classifier, maybeAnswer, h),
-        Score: () => answerMenu(model, classifier, maybeAnswer, h),
-        YesNo: () => yesNoToggle(classifier, maybeAnswer, h),
+        Choice: () => answerPanel(model, classifier, filters, h),
+        Score: () => answerPanel(model, classifier, filters, h),
+        YesNo: () =>
+          yesNoToggle(
+            classifier,
+            ClassifierFilter.maybeAnswerOf(filters, classifier.id),
+            h,
+          ),
       }),
     ],
   )
@@ -1132,7 +1379,7 @@ export const view = Submodel.defineView<Model, Message, ViewInputs>(
       inputs.classifiers,
       Array.sort(byName),
       Array.filter(classifier =>
-        Option.isSome(ClassifierFilter.maybeAnswerOf(filters, classifier.id)),
+        Option.isSome(ClassifierFilter.maybeFilterOf(filters, classifier.id)),
       ),
     )
     const maybeCriteria = MessageSearch.criteriaOf(

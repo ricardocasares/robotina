@@ -1827,21 +1827,37 @@ row, and a `Next match` control in the open thread. What it added:
   })
   export const ClassifierFilter = Schema.Struct({
     classifierId: ClassifierId,
-    answer: Schema.String, // the option, the level, or 'yes' / 'no'
+    maybeAnswer: Schema.Option(Schema.String), // the option, the level, or 'yes' / 'no'; None takes any answer
+    minConfidence: Schema.Number, // from 0 to 1, read as Verdict.strengthOf, the figure a verdict shows; 0 takes any verdict
   })
   export const YES: string
+  export const ofAnswer: (classifierId, answer) => ClassifierFilter // the answer, however sure the classifier is
   export const targetsOf: (classifier) => ReadonlyArray<Target> // what the classifier offers, in its order: every option as Label; every level as AtLeast, the highest as Label; yes then no as Label
   export const targetAnswer: (target) => string // the label, or the level an AtLeast starts at
   export const targetKey: (target) => string // 'label:ventas', 'atLeast:alta'; a <select> or an address carries it
   export const findTarget: (classifier, key) => Option<Target> // the target of `targetsOf` with that key
   export const targetLabel: (target) => string // 'ventas', 'alta or above'
   export const answersOf: (classifier) => ReadonlyArray<string> // the answers it can give, in its order
+  export const maybeFilterOf: (
+    filters,
+    classifierId,
+  ) => Option<ClassifierFilter>
   export const maybeAnswerOf: (filters, classifierId) => Option<string>
+  export const minConfidenceOf: (filters, classifierId) => number // 0 when they ask nothing of it
   export const withAnswer: (
     filters,
     classifierId,
     answer,
-  ) => ReadonlyArray<ClassifierFilter> // at most one per classifier: replaces what it asked before
+  ) => ReadonlyArray<ClassifierFilter> // at most one per classifier: replaces the answer and keeps minConfidence
+  export const withoutAnswer: (
+    filters,
+    classifierId,
+  ) => ReadonlyArray<ClassifierFilter> // keeps minConfidence; a filter left asking nothing is dropped
+  export const withMinConfidence: (
+    filters,
+    classifierId,
+    minConfidence,
+  ) => ReadonlyArray<ClassifierFilter> // keeps the answer; a filter left asking nothing is dropped
   export const without: (
     filters,
     classifierId,
@@ -1849,8 +1865,8 @@ row, and a `Next match` control in the open thread. What it added:
   export const applicableOf: (
     filters,
     classifiers,
-  ) => ReadonlyArray<ClassifierFilter> // drops a filter whose classifier is gone or no longer lists its answer
-  export const matches: (filter, verdict) => boolean // false when the verdict is another classifier's; otherwise `Verdict.topLabelOf` the answer is the filter's answer
+  ) => ReadonlyArray<ClassifierFilter> // drops a filter whose classifier is gone or no longer lists the answer it names
+  export const matches: (filter, verdict) => boolean // false when the verdict is another classifier's; otherwise `Verdict.strengthOf` reaches minConfidence and `Verdict.topLabelOf` the answer is the answer it names, if any
   ```
 
   `Target` stays for what names an answer from outside the list: a test's
@@ -1865,13 +1881,19 @@ row, and a `Next match` control in the open thread. What it added:
     query,
     filter: ChatFilter,
     classifierFilters: Schema.Array(ClassifierFilter), // at most one per classifier
-    answerMenus: Schema.Record(ClassifierId, Menu.Model), // made on first use, id 'chat-list-answer-menu-<classifier id>'
+    answerPanels: Schema.Record(ClassifierId, Popover.Model), // made on first use, id 'chat-list-answer-panel-<classifier id>'
+    confidenceSlider: Slider.Model, // one for every panel: only one is open at a time
+    maybeConfidenceClassifierId: Schema.Option(ClassifierId), // whose panel opened last: what the slider changes
   })
   export const Message = defineMessageUnion({
     …,
-    GotAnswerMenuMessage: { classifierId, message: Menu.Message },
+    GotAnswerPanelMessage: { classifierId, message: Popover.Message },
+    GotConfidenceSliderMessage: { message: Slider.Message },
+    ClickedAnswer: { classifierId, answer: Schema.String }, // again on the selected answer lets go of it
+    ClickedClearClassifierFilter: { classifierId }, // also closes the panel
     ToggledYesNoFilter: { classifierId, isPressed: Schema.Boolean },
   })
+  export const subscriptions // the slider's drag; the chat area lifts them
   export type ViewInputs = Readonly<{
     …,
     classifiers: ReadonlyArray<Classifier>
@@ -1882,18 +1904,26 @@ row, and a `Next match` control in the open thread. What it added:
   classifier, by `byName` (`role="group"`, "Filter by classifier"; absent
   while there are no classifiers). The row does not wrap: `overflow-x-auto`
   scrolls the chips and the controls sideways together when they do not fit,
-  and a menu's panel is portaled, so the row does not clip it. The chips and
+  and a panel is positioned against the page, so the row does not clip it. The chips and
   the controls share one spacing, and a control that is off takes
   `Toggle.className` (`outline`, `sm`), so the row reads as one set.
 
-  - A **choice or a scale** is a `Menu` whose button says the classifier's
-    name with `Icon.chevronDown`. The items are `answersOf` it, each with a
-    `Tint.dot` of `ClassifierColor.answerHue`, a check on the selected one,
-    and `Clear` after a separator while one is selected. An item's value is
-    `answer:<answer>` or `clear`, so no option's label can read as Clear.
-    With an answer selected the button says the answer and is the `tint`
-    `Button` variant, under a `Tint` of that answer's hue; a screen reader
-    hears `Área: ventas`.
+  - A **choice or a scale** is a `Popover` drawn like a menu (`Menu`'s item,
+    heading and separator classes), because a `Menu` keeps the arrow keys and
+    closes on blur, which a slider inside it cannot live with. Its button says
+    the classifier's name with `Icon.chevronDown`. The panel holds a group
+    headed by the classifier's name with `answersOf` it, each a button with
+    `aria-pressed`, a `Tint.dot` of `ClassifierColor.answerHue` and a check on
+    the selected one; a separator; a group headed `Confidence` with a `Slider`
+    from 0 to 1 in steps of 0.01 and its figure (`Any` at the start, then
+    `≥ 80%`); and `Clear` after another separator while the filter asks
+    anything. The panel stays open on an answer or the slider, so both can be
+    set in one go; Clear, Escape or a click outside closes it. The slider alone
+    is a filter too, taking any answer. With a filter on the button is the
+    `tint` `Button` variant, says the answer or else the name, then any
+    confidence (`ventas ≥ 80%`, `Área ≥ 80%`), and sits under a `Tint` of the
+    answer's hue or else the classifier's; a screen reader hears
+    `Área: ventas, at least 80%`.
   - A **yes/no** is a `Button` with `aria-pressed`. Off it is `outline`; on
     it looks for `yes`, in the `tint` variant under the hue of `yes`, and
     keeps the classifier's name. An address can ask for `no`: the button is
@@ -1972,9 +2002,9 @@ classifier answers about messages, so with a filter on there are no chat rows.
   export const snippetOf: (text, needle) => string // from shortly before the needle, so one line shows it
   ```
 
-  A message matches when its words hold the needle and every filter got its
-  answer (`Verdict.topLabelOf`) from that very message, in a chat the chips
-  keep. With a filter on, the needle may name the chat instead, so a query
+  A message matches when its words hold the needle and every filter got what
+  it asks (`ClassifierFilter.matches`) from that very message, in a chat the
+  chips keep. With a filter on, the needle may name the chat instead, so a query
   narrows the answers to one chat. A message of a chat the directory does not
   hold (`Directory.maybeChatOf`) is dropped; a LID finds the chat it is filed
   under.
@@ -1990,6 +2020,8 @@ classifier answers about messages, so with a filter on there are no chat rows.
   `top_label`, `Verdict.topLabelOf` the answer, indexed with the classifier for
   `answering`, and worked out in SQL for older rows when the store builds:
   `label` is the provider's pick, which need not be the most probable.
+  `answering` takes the whole filter and reads its `minConfidence` against the
+  `strength` column, `Verdict.strengthOf` the answer.
 - **The chat area** runs the search as its `search` subscription (the root
   gates it on a ready database and a chat route). Its dependencies are
   `ListPage.searchRequestOf(list, classifiers)`, so a change interrupts the

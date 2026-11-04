@@ -1146,7 +1146,7 @@ describe('the verdict filter', () => {
     Array.findFirst(FIXTURE_CLASSIFIERS, ({ id }) => id === 'area'),
   )
 
-  const ventas = { classifierId: area.id, answer: 'ventas' }
+  const ventas = ClassifierFilter.ofAnswer(area.id, 'ventas')
 
   const verdictFor = (message: ChatMessage, probability: number): Verdict => ({
     chatJid: ANA,

@@ -13,6 +13,7 @@ import { FIXTURE_CLASSIFIERS } from './classification/fixture'
 import { decode as decodeJid } from './domain/chatJid'
 import * as ClassificationRun from './domain/classificationRun'
 import { ClassificationState } from './domain/classificationState'
+import { ofAnswer } from './domain/classifierFilter'
 import { Ownership } from './domain/ownership'
 import { ConnectionSnapshot, Link, SessionState } from './domain/session'
 import * as Shell from './layout/shell'
@@ -1597,7 +1598,7 @@ describe('the chat list filter in the address', () => {
     )
 
     expect(entered.model.chat.list.classifierFilters).toStrictEqual([
-      { classifierId: 'area', answer: 'ventas' },
+      ofAnswer('area', 'ventas'),
     ])
   })
 

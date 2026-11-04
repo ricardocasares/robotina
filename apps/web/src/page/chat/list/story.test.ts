@@ -3,7 +3,8 @@ import { Command, given, message, model, story } from 'foldkit/story'
 import { modifyFields } from 'foldkit/struct'
 import { describe, expect, test } from 'vitest'
 
-import { Menu } from '@robotina/ui'
+import { DetectMovementOrAnimationEnd, FocusButton } from '@foldkit/ui/popover'
+import { Animation, Popover, Slider } from '@robotina/ui'
 
 import { FIXTURE_CLASSIFIERS } from '../../../classification/fixture'
 import { CHAT_FILTERS } from '../../../domain/chatFilter'
@@ -144,9 +145,9 @@ const AREA = classifierOf('area')
 
 const URGENT = classifierOf('urgent')
 
-const VENTAS = { classifierId: AREA.id, answer: 'ventas' }
+const VENTAS = ClassifierFilter.ofAnswer(AREA.id, 'ventas')
 
-const YES = { classifierId: URGENT.id, answer: 'yes' }
+const YES = ClassifierFilter.ofAnswer(URGENT.id, 'yes')
 
 const withVentasFilter = modifyFields(init(), {
   query: () => 'ana',
@@ -154,18 +155,54 @@ const withVentasFilter = modifyFields(init(), {
   classifierFilters: () => [VENTAS],
 })
 
-const selectedItem = (classifier: Classifier, index: number, item: string) =>
-  Message.GotAnswerMenuMessage({
+const clickedAnswer = (classifier: Classifier, answer: string) =>
+  Message.ClickedAnswer({ classifierId: classifier.id, answer })
+
+const openedPanel = (classifier: Classifier) =>
+  Message.GotAnswerPanelMessage({
     classifierId: classifier.id,
-    message: Menu.Message.SelectedItem({ index, item }),
+    message: Popover.Message.RequestedOpen(),
   })
 
+const steppedConfidence = (value: number) =>
+  Message.GotConfidenceSliderMessage({
+    message: Slider.Message.PressedKeyboardNavigation({
+      direction: 'StepIncrement',
+      value,
+    }),
+  })
+
+const settledOpening = Command.resolveAll(
+  [
+    Animation.WaitForPaint,
+    Animation.Message.CompletedWaitForPaint({ generation: 1 }),
+  ],
+  [
+    Animation.WaitForAnimationSettled,
+    Animation.Message.EndedAnimation({ generation: 1 }),
+  ],
+)
+
+const settledClosing = Command.resolveAll(
+  [FocusButton, Popover.Message.CompletedFocusButton()],
+  [
+    Animation.WaitForPaint,
+    Animation.Message.CompletedWaitForPaint({ generation: 2 }),
+  ],
+  [
+    DetectMovementOrAnimationEnd,
+    Popover.Message.GotAnimationMessage({
+      message: Animation.Message.EndedAnimation({ generation: 2 }),
+    }),
+  ],
+)
+
 describe('the classifier filters', () => {
-  test('take the answer selected in the menu of the classifier', () => {
+  test('take the answer clicked in the panel of the classifier', () => {
     story(
       update,
       given(init()),
-      message(selectedItem(AREA, 2, 'answer:ventas')),
+      message(clickedAnswer(AREA, 'ventas')),
       model(current => {
         expect(current.classifierFilters).toEqual([VENTAS])
       }),
@@ -180,11 +217,11 @@ describe('the classifier filters', () => {
           classifierFilters: () => [VENTAS, YES],
         }),
       ),
-      message(selectedItem(AREA, 1, 'answer:soporte')),
+      message(clickedAnswer(AREA, 'soporte')),
       model(current => {
         expect(current.classifierFilters).toEqual([
           YES,
-          { classifierId: AREA.id, answer: 'soporte' },
+          ClassifierFilter.ofAnswer(AREA.id, 'soporte'),
         ])
         expect(current.query).toBe('ana')
         expect(current.filter).toBe('Unread')
@@ -192,20 +229,34 @@ describe('the classifier filters', () => {
     )
   })
 
-  test('keep an answer whose label reads like the Clear item', () => {
+  test('let go of an answer clicked again, keeping how sure it has to be', () => {
     story(
       update,
-      given(init()),
-      message(selectedItem(AREA, 0, 'answer:clear')),
+      given(
+        modifyFields(init(), {
+          classifierFilters: () => [
+            {
+              classifierId: AREA.id,
+              maybeAnswer: Option.some('ventas'),
+              minConfidence: 0.8,
+            },
+          ],
+        }),
+      ),
+      message(clickedAnswer(AREA, 'ventas')),
       model(current => {
         expect(current.classifierFilters).toEqual([
-          { classifierId: AREA.id, answer: 'clear' },
+          {
+            classifierId: AREA.id,
+            maybeAnswer: Option.none(),
+            minConfidence: 0.8,
+          },
         ])
       }),
     )
   })
 
-  test('lose the classifier to Clear and keep the others', () => {
+  test('lose the classifier to Clear, which closes its panel, and keep the others', () => {
     story(
       update,
       given(
@@ -213,9 +264,113 @@ describe('the classifier filters', () => {
           classifierFilters: () => [VENTAS, YES],
         }),
       ),
-      message(selectedItem(AREA, 3, 'clear')),
+      message(openedPanel(AREA)),
+      settledOpening,
+      message(Message.ClickedClearClassifierFilter({ classifierId: AREA.id })),
       model(current => {
         expect(current.classifierFilters).toEqual([YES])
+        expect(
+          Option.exists(
+            Record.get(current.answerPanels, AREA.id),
+            panel => panel.isOpen,
+          ),
+        ).toBe(false)
+      }),
+      settledClosing,
+    )
+  })
+
+  test('take the confidence of the slider for the classifier whose panel opened', () => {
+    story(
+      update,
+      given(
+        modifyFields(init(), {
+          classifierFilters: () => [VENTAS, YES],
+          limit: () => MessageSearch.PAGE_SIZE * 2,
+        }),
+      ),
+      message(openedPanel(AREA)),
+      settledOpening,
+      message(steppedConfidence(0)),
+      model(current => {
+        expect(current.classifierFilters).toEqual([
+          YES,
+          {
+            classifierId: AREA.id,
+            maybeAnswer: Option.some('ventas'),
+            minConfidence: 0.01,
+          },
+        ])
+        expect(current.limit).toBe(MessageSearch.PAGE_SIZE)
+      }),
+    )
+  })
+
+  test('filter by confidence alone until the slider is back at the start', () => {
+    story(
+      update,
+      given(init()),
+      message(openedPanel(AREA)),
+      settledOpening,
+      message(steppedConfidence(0)),
+      model(current => {
+        expect(current.classifierFilters).toEqual([
+          {
+            classifierId: AREA.id,
+            maybeAnswer: Option.none(),
+            minConfidence: 0.01,
+          },
+        ])
+      }),
+      message(
+        Message.GotConfidenceSliderMessage({
+          message: Slider.Message.PressedKeyboardNavigation({
+            direction: 'Min',
+            value: 0.01,
+          }),
+        }),
+      ),
+      model(current => {
+        expect(current.classifierFilters).toEqual([])
+      }),
+    )
+  })
+
+  test('go back to what they asked when Escape cancels a drag and closes the panel', () => {
+    story(
+      update,
+      given(init()),
+      message(openedPanel(AREA)),
+      settledOpening,
+      message(
+        Message.GotConfidenceSliderMessage({
+          message: Slider.Message.PressedThumb({ originValue: 0 }),
+        }),
+      ),
+      message(
+        Message.GotConfidenceSliderMessage({
+          message: Slider.Message.MovedDragPointer({ value: 0.5 }),
+        }),
+      ),
+      model(current => {
+        expect(
+          ClassifierFilter.minConfidenceOf(current.classifierFilters, AREA.id),
+        ).toBe(0.5)
+      }),
+      message(
+        Message.GotAnswerPanelMessage({
+          classifierId: AREA.id,
+          message: Popover.Message.RequestedClose(),
+        }),
+      ),
+      settledClosing,
+      message(
+        Message.GotConfidenceSliderMessage({
+          message: Slider.Message.CancelledDrag(),
+        }),
+      ),
+      model(current => {
+        expect(current.classifierFilters).toEqual([])
       }),
     )
   })
@@ -247,21 +402,24 @@ describe('the classifier filters', () => {
     )
   })
 
-  test('give each classifier a menu of its own, made on first use', () => {
+  test('give each classifier a panel of its own, made on first use', () => {
     story(
       update,
       given(init()),
       message(
-        Message.GotAnswerMenuMessage({
+        Message.GotAnswerPanelMessage({
           classifierId: AREA.id,
-          message: Menu.Message.BlurredItems(),
+          message: Popover.Message.BlurredPanel(),
         }),
       ),
       model(current => {
-        expect(Object.keys(current.answerMenus)).toEqual([AREA.id])
+        expect(Object.keys(current.answerPanels)).toEqual([AREA.id])
         expect(
-          Option.map(Record.get(current.answerMenus, AREA.id), menu => menu.id),
-        ).toEqual(Option.some('chat-list-answer-menu-area'))
+          Option.map(
+            Record.get(current.answerPanels, AREA.id),
+            panel => panel.id,
+          ),
+        ).toEqual(Option.some('chat-list-answer-panel-area'))
       }),
     )
   })
@@ -276,7 +434,7 @@ describe('the classifier filters', () => {
     )
 
     expect(applied.classifierFilters).toEqual([
-      { classifierId: AREA.id, answer: 'soporte' },
+      ClassifierFilter.ofAnswer(AREA.id, 'soporte'),
     ])
     expect(
       applyClassifierFilter(
@@ -284,7 +442,7 @@ describe('the classifier filters', () => {
         AREA,
         ClassifierFilter.Target.AtLeast({ level: 'media' }),
       ).classifierFilters,
-    ).toEqual([{ classifierId: AREA.id, answer: 'media' }])
+    ).toEqual([ClassifierFilter.ofAnswer(AREA.id, 'media')])
   })
 })
 
@@ -292,7 +450,7 @@ describe('the search it asks for', () => {
   const area = Option.getOrThrow(
     Array.findFirst(FIXTURE_CLASSIFIERS, ({ id }) => id === 'area'),
   )
-  const ventas = { classifierId: area.id, answer: 'ventas' }
+  const ventas = ClassifierFilter.ofAnswer(area.id, 'ventas')
 
   test('is none while there is no query and no filter that means something', () => {
     expect(searchRequestOf(init(), FIXTURE_CLASSIFIERS).maybeCriteria).toEqual(
@@ -316,7 +474,7 @@ describe('the search it asks for', () => {
         filter: () => 'Unread',
         classifierFilters: () => [
           ventas,
-          { classifierId: 'gone', answer: 'yes' },
+          ClassifierFilter.ofAnswer('gone', 'yes'),
         ],
       }),
       FIXTURE_CLASSIFIERS,

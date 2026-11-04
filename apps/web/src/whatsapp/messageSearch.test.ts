@@ -9,6 +9,7 @@ import { ClassificationStore, jobOfMessage } from '../classification/store'
 import { type Chat, Mute } from '../domain/chat'
 import { type ChatJid, decode, kindOf } from '../domain/chatJid'
 import { type ChatMessage, fromStored, idOf } from '../domain/chatMessage'
+import { ofAnswer } from '../domain/classifierFilter'
 import * as Directory from '../domain/directory'
 import type { Criteria } from '../domain/messageSearch'
 import { Answer, type Verdict } from '../domain/verdict'
@@ -150,7 +151,7 @@ describe('search', () => {
 
   it('finds every message a classifier gave the answer, not only the latest of a chat', async () => {
     const found = await run(
-      searchFor({ filters: [{ classifierId: 'area', answer: 'ventas' }] }),
+      searchFor({ filters: [ofAnswer('area', 'ventas')] }),
     )
 
     expect(idsOf(found)).toEqual(['b-new', 'a-old'])
@@ -161,7 +162,7 @@ describe('search', () => {
     const found = await run(
       searchFor({
         needle: 'factura',
-        filters: [{ classifierId: 'area', answer: 'ventas' }],
+        filters: [ofAnswer('area', 'ventas')],
       }),
     )
 
@@ -172,7 +173,7 @@ describe('search', () => {
     const found = await run(
       searchFor({
         needle: 'ben',
-        filters: [{ classifierId: 'area', answer: 'ventas' }],
+        filters: [ofAnswer('area', 'ventas')],
       }),
     )
 

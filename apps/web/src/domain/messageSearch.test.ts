@@ -5,6 +5,7 @@ import { describe, expect, test } from 'vitest'
 import { type Chat, Mute } from './chat'
 import { type ChatJid, decode, kindOf } from './chatJid'
 import { type ChatMessage, MessageContent, idOf, keyOfId } from './chatMessage'
+import { ofAnswer } from './classifierFilter'
 import * as Directory from './directory'
 import {
   type Candidate,
@@ -73,7 +74,7 @@ const criteria = (fields: Partial<Criteria> = {}): Criteria => ({
 const idsOf = (candidates: ReadonlyArray<Candidate>) =>
   candidates.map(({ messageId }) => messageId)
 
-const AREA = { classifierId: 'area', answer: 'ventas' }
+const AREA = ofAnswer('area', 'ventas')
 
 describe('criteriaOf', () => {
   test('is none for no query and no filter: the plain list of chats', () => {
