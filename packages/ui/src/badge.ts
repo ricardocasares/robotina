@@ -1,4 +1,4 @@
-import type { Html, HtmlBuilder } from 'foldkit/html'
+import type { Attribute, Html, HtmlBuilder } from 'foldkit/html'
 
 import { cn } from './cn'
 
@@ -7,6 +7,7 @@ import { cn } from './cn'
  *
  * `view` renders a `<span>`. For a link that looks like a badge, put
  * `className({ variant })` on an `<a>`; the `[a]:hover:` rules light up there.
+ * `tint` needs a hue on it or on a parent: `attributes: Tint.attributes(hue, h)`.
  */
 
 export type Variant =
@@ -16,6 +17,7 @@ export type Variant =
   | 'outline'
   | 'ghost'
   | 'link'
+  | 'tint'
 
 const BASE_CLASS_NAME =
   'group/badge inline-flex h-5 w-fit shrink-0 items-center justify-center gap-1 overflow-hidden rounded-full border border-transparent px-2 py-0.5 text-[0.625rem] font-medium whitespace-nowrap transition-all focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&>svg]:pointer-events-none [&>svg]:size-2.5!'
@@ -29,6 +31,7 @@ const VARIANT_CLASS_NAME: Record<Variant, string> = {
     'border-border bg-input/20 text-foreground dark:bg-input/30 [a]:hover:bg-muted [a]:hover:text-muted-foreground',
   ghost: 'hover:bg-muted hover:text-muted-foreground dark:hover:bg-muted/50',
   link: 'text-primary underline-offset-4 hover:underline',
+  tint: 'bg-tint-soft text-tint-text [a]:hover:bg-tint-soft/80',
 }
 
 export type ClassNameOptions = Readonly<{
@@ -43,14 +46,15 @@ export const className = (options: ClassNameOptions = {}): string =>
     options.className,
   )
 
-export type ViewConfig = Readonly<{
+export type ViewConfig<Message> = Readonly<{
   children: ReadonlyArray<Html | string>
   variant?: Variant
   className?: string
+  attributes?: ReadonlyArray<Attribute<Message>>
 }>
 
 export const view = <Message>(
-  config: ViewConfig,
+  config: ViewConfig<Message>,
   h: HtmlBuilder<Message>,
 ): Html =>
   h.span(
@@ -60,6 +64,7 @@ export const view = <Message>(
       h.Class(
         className({ variant: config.variant, className: config.className }),
       ),
+      ...(config.attributes ?? []),
     ],
     config.children,
   )

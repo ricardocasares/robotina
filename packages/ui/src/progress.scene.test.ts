@@ -31,6 +31,7 @@ type Options = Readonly<{
   isIndeterminate?: boolean
   hasLabel?: boolean
   className?: string
+  indicatorClassName?: string
 }>
 
 const view =
@@ -118,6 +119,48 @@ describe('Progress', () => {
       given({ downloadedPercent: 50 }),
       expect(role('progressbar', { name: 'Model download' })).toExist(),
       expect(selector('#download-label')).toBeAbsent(),
+    )
+  })
+
+  test('indicatorClassName colours the bar and the default green gives way to it', () => {
+    scene(
+      { update, view: view({ indicatorClassName: 'bg-tint' }) },
+      given({ downloadedPercent: 50 }),
+      expect(indicator).toHaveClass('bg-tint'),
+      expect(indicator).not.toHaveClass('bg-primary'),
+      expect(indicator).toHaveClass('transition-all'),
+      expect(indicator).toHaveStyle('width', '50%'),
+    )
+  })
+
+  test('indicatorClassName does not touch the track or the wrapper', () => {
+    scene(
+      { update, view: view({ indicatorClassName: 'bg-tint' }) },
+      given({ downloadedPercent: 50 }),
+      expect(progress).toHaveClass('bg-muted'),
+      expect(progress).not.toHaveClass('bg-tint'),
+      expect(selector('.bg-tint')).toExist(),
+    )
+  })
+
+  test('indicatorClassName follows an indeterminate bar too', () => {
+    scene(
+      {
+        update,
+        view: view({ isIndeterminate: true, indicatorClassName: 'bg-tint' }),
+      },
+      given({ downloadedPercent: 0 }),
+      expect(indicator).toHaveClass('bg-tint'),
+      expect(indicator).toHaveAttr('data-indeterminate', ''),
+      expect(indicator).toHaveClass('data-indeterminate:animate-pulse'),
+    )
+  })
+
+  test('a bar without indicatorClassName keeps the primary colour', () => {
+    scene(
+      { update, view: view() },
+      given({ downloadedPercent: 50 }),
+      expect(indicator).toHaveClass('bg-primary'),
     )
   })
 

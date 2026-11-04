@@ -14,6 +14,10 @@
  * Token values follow shadcn/ui's neutral palette in OKLCH (the Mira style
  * declares no colours of its own). `--brand` is Robotina's wasabi green: the
  * mark, the cover and a few accents, never a replacement for `--primary`.
+ *
+ * `--tint*` colour data, not chrome: one hue an element carries (`Tint` sets
+ * `data-tint` and `--tint-hue`), with lightness and chroma fixed per theme so
+ * any hue reads alike and keeps its contrast in light and in dark.
  */
 
 @import 'tailwindcss';
@@ -57,6 +61,12 @@
   --sidebar-ring: oklch(0.708 0 0);
   --brand: oklch(0.74 0.14 125);
   --brand-foreground: oklch(0.22 0.05 125);
+  --tint-solid-lightness: 0.62;
+  --tint-solid-chroma: 0.15;
+  --tint-soft-lightness: 0.95;
+  --tint-soft-chroma: 0.035;
+  --tint-text-lightness: 0.4;
+  --tint-text-chroma: 0.11;
   --radius: 0.625rem;
 }
 
@@ -94,6 +104,25 @@
   --sidebar-ring: oklch(0.556 0 0);
   --brand: oklch(0.8 0.15 125);
   --brand-foreground: oklch(0.18 0.04 125);
+  --tint-solid-lightness: 0.74;
+  --tint-solid-chroma: 0.13;
+  --tint-soft-lightness: 0.3;
+  --tint-soft-chroma: 0.05;
+  --tint-text-lightness: 0.88;
+  --tint-text-chroma: 0.08;
+}
+
+/* Declared where the hue is set: a custom property resolves its var()s on the element that declares it. */
+[data-tint] {
+  --tint: oklch(
+    var(--tint-solid-lightness) var(--tint-solid-chroma) var(--tint-hue)
+  );
+  --tint-soft: oklch(
+    var(--tint-soft-lightness) var(--tint-soft-chroma) var(--tint-hue)
+  );
+  --tint-text: oklch(
+    var(--tint-text-lightness) var(--tint-text-chroma) var(--tint-hue)
+  );
 }
 
 @theme inline {
@@ -136,6 +165,9 @@
   --color-sidebar-ring: var(--sidebar-ring);
   --color-brand: var(--brand);
   --color-brand-foreground: var(--brand-foreground);
+  --color-tint: var(--tint);
+  --color-tint-soft: var(--tint-soft);
+  --color-tint-text: var(--tint-text);
 
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);

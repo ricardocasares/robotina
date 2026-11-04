@@ -45,6 +45,7 @@ export type ViewConfig<Message> = Omit<
     label?: ReadonlyArray<Html | string>
     valueLabel?: ReadonlyArray<Html | string>
     className?: string
+    indicatorClassName?: string
   }>
 
 export const view = <Message>(
@@ -55,6 +56,7 @@ export const view = <Message>(
     label,
     valueLabel,
     className: extraClassName,
+    indicatorClassName,
     ...foldkitConfig
   } = config
 
@@ -86,7 +88,12 @@ export const view = <Message>(
               : h.empty,
             h.div(
               [...attributes.progress, h.Class(TRACK_CLASS_NAME)],
-              [h.div([...attributes.indicator, h.Class(INDICATOR_CLASS_NAME)])],
+              [
+                h.div([
+                  ...attributes.indicator,
+                  h.Class(cn(INDICATOR_CLASS_NAME, indicatorClassName)),
+                ]),
+              ],
             ),
           ],
         ),
