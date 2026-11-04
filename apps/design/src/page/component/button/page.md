@@ -1,6 +1,6 @@
 # Button
 
-A button in six variants and eight sizes, including icon-only.
+A button in seven variants and eight sizes, including icon-only.
 
 Button wraps Foldkit's Button in the Mira style. Use it for an action: sending a reply, linking a device, confirming a dialog. It renders a real `<button>`. For a link that should look like a button, put `Button.className` on an `<a>` instead; the look is the same and the element stays a link.
 
@@ -15,6 +15,8 @@ Pass `onClick` a Message, not a handler. Foldkit dispatches it on click and leav
 ### Variants
 
 `default` is the primary action and there should be one per view. `secondary` and `outline` are for the actions beside it, `ghost` for quiet ones in toolbars and lists, `destructive` for things that cannot be undone, and `link` for an action that reads as text.
+
+`tint` wears a colour that belongs to the data, such as a filter set to one answer of a classifier. It reads the hue from the button or a parent, so pass `attributes: Tint.attributes(hue, h)` or wrap it in an element that has them. It is not in the demo below because it needs a hue to show anything.
 
 ::Demo{name="variants"}
 
@@ -78,17 +80,17 @@ Focus is native: `focus-visible:border-ring focus-visible:ring-2 focus-visible:r
 
 Foldkit's own fields come first.
 
-| Name          | Type                                                                                 | Default     | Description                                                                                                              |
-| ------------- | ------------------------------------------------------------------------------------ | ----------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `onClick`     | `Message`                                                                            | none        | The Message dispatched on click. Foldkit drops the handler while the button is disabled.                                 |
-| `isDisabled`  | `boolean`                                                                            | `false`     | Sets `aria-disabled` and `data-disabled`, and removes the click handler.                                                 |
-| `type`        | `'button' or 'submit' or 'reset'`                                                    | `'button'`  | The native button type.                                                                                                  |
-| `isAutofocus` | `boolean`                                                                            | `false`     | Focuses the button when it first renders.                                                                                |
-| `children`    | `ReadonlyArray<Html or string>`                                                      | required    | The button's content: text, an icon, or both.                                                                            |
-| `variant`     | `'default' or 'secondary' or 'outline' or 'ghost' or 'destructive' or 'link'`        | `'default'` | The colours and border.                                                                                                  |
-| `size`        | `'default' or 'xs' or 'sm' or 'lg' or 'icon' or 'icon-xs' or 'icon-sm' or 'icon-lg'` | `'default'` | The height, padding and icon size. The four `icon` sizes are square.                                                     |
-| `className`   | `string`                                                                             | none        | Merged last onto the `<button>`, so it wins over a default.                                                              |
-| `attributes`  | `ReadonlyArray<Attribute>`                                                           | none        | Spread after Foldkit's bundle and the classes, so a later attribute wins. Use it for `aria-label`, `title` and the like. |
+| Name          | Type                                                                                    | Default     | Description                                                                                                              |
+| ------------- | --------------------------------------------------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `onClick`     | `Message`                                                                               | none        | The Message dispatched on click. Foldkit drops the handler while the button is disabled.                                 |
+| `isDisabled`  | `boolean`                                                                               | `false`     | Sets `aria-disabled` and `data-disabled`, and removes the click handler.                                                 |
+| `type`        | `'button' or 'submit' or 'reset'`                                                       | `'button'`  | The native button type.                                                                                                  |
+| `isAutofocus` | `boolean`                                                                               | `false`     | Focuses the button when it first renders.                                                                                |
+| `children`    | `ReadonlyArray<Html or string>`                                                         | required    | The button's content: text, an icon, or both.                                                                            |
+| `variant`     | `'default' or 'secondary' or 'outline' or 'ghost' or 'destructive' or 'link' or 'tint'` | `'default'` | The colours and border.                                                                                                  |
+| `size`        | `'default' or 'xs' or 'sm' or 'lg' or 'icon' or 'icon-xs' or 'icon-sm' or 'icon-lg'`    | `'default'` | The height, padding and icon size. The four `icon` sizes are square.                                                     |
+| `className`   | `string`                                                                                | none        | Merged last onto the `<button>`, so it wins over a default.                                                              |
+| `attributes`  | `ReadonlyArray<Attribute>`                                                              | none        | Spread after Foldkit's bundle and the classes, so a later attribute wins. Use it for `aria-label`, `title` and the like. |
 
 `Button.className({ variant, size, className })` returns the same classes for another element.
 

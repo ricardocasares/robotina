@@ -69,6 +69,17 @@ describe('Button', () => {
     )
   })
 
+  test('the tint variant takes its colours from the hue it sits under', () => {
+    scene(
+      { update, view: view({ variant: 'tint' }) },
+      given({ saveCount: 0 }),
+      expect(save).toHaveClass('bg-tint-soft'),
+      expect(save).toHaveClass('text-tint-text'),
+      expect(save).toHaveClass('data-open:bg-tint-soft'),
+      expect(save).not.toHaveClass('bg-primary'),
+    )
+  })
+
   test("the consumer's className wins over a default", () => {
     scene(
       { update, view: view({ className: 'h-9' }) },

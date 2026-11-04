@@ -17,6 +17,8 @@ import { cn } from './cn'
  * Foldkit sets `data-disabled` (never the native `disabled`) and the floating
  * components set `data-open` on their trigger, so those are the state hooks the
  * classes target.
+ *
+ * `tint` needs a hue on the button or on a parent: `attributes: Tint.attributes(hue, h)`.
  */
 
 export type Variant =
@@ -26,6 +28,7 @@ export type Variant =
   | 'ghost'
   | 'destructive'
   | 'link'
+  | 'tint'
 
 export type Size =
   | 'default'
@@ -51,6 +54,7 @@ const VARIANT_CLASS_NAME: Record<Variant, string> = {
   destructive:
     'bg-destructive/10 text-destructive hover:bg-destructive/20 focus-visible:border-destructive/40 focus-visible:ring-destructive/20 dark:bg-destructive/20 dark:hover:bg-destructive/30 dark:focus-visible:ring-destructive/40',
   link: 'text-primary underline-offset-4 hover:underline',
+  tint: 'bg-tint-soft text-tint-text hover:bg-tint-soft/80 data-open:bg-tint-soft data-open:text-tint-text',
 }
 
 const SIZE_CLASS_NAME: Record<Size, string> = {
