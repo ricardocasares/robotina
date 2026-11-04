@@ -277,14 +277,17 @@ describe('without a classifier to answer with', () => {
 })
 
 describe('the range', () => {
-  test('offers the last 7 days, the last 30 days and everything, on the current one', () => {
+  test('offers from the last hour up to everything, on the current one', () => {
     scene(
       { update, view: sceneView() },
       given(counted(3)),
       expect(rangeSelect).toExist(),
-      expectAll(all.role('option')).toHaveCount(3),
-      expect(role('option', { name: 'Last 7 days' })).toExist(),
-      expect(role('option', { name: 'Last 30 days' })).toExist(),
+      expectAll(all.role('option')).toHaveCount(6),
+      expect(role('option', { name: 'Last hour' })).toExist(),
+      expect(role('option', { name: 'Last 6 hours' })).toExist(),
+      expect(role('option', { name: 'Last day' })).toExist(),
+      expect(role('option', { name: 'Last week' })).toExist(),
+      expect(role('option', { name: 'Last month' })).toExist(),
       expect(role('option', { name: 'Everything' })).toExist(),
       expect(rangeSelect).toHaveValue('days:7'),
     )
@@ -731,7 +734,7 @@ describe('a run in progress', () => {
       expect(stopButton).not.toExist(),
       expect(
         text(
-          `Last run: last 7 days, 128 messages, stopped ${longDate(NOW + 120)} ${clock(NOW + 120)}`,
+          `Last run: last week, 128 messages, stopped ${longDate(NOW + 120)} ${clock(NOW + 120)}`,
         ),
       ).toExist(),
       expect(text('Counting…')).toExist(),
@@ -779,7 +782,7 @@ describe('after a run', () => {
       given(afterRun()),
       expect(
         text(
-          `Last run: last 7 days, 128 messages, finished ${longDate(finishedAt)} ${clock(finishedAt)}`,
+          `Last run: last week, 128 messages, finished ${longDate(finishedAt)} ${clock(finishedAt)}`,
         ),
       ).toExist(),
       expect(stopButton).not.toExist(),

@@ -30,25 +30,37 @@ const urgent = Option.getOrThrow(Array.get(FIXTURE_CLASSIFIERS, 1))
 const NOW = 1_700_000_000
 
 describe('ranges', () => {
-  test('offers a week, a month and everything, the week by default', () => {
+  test('offers from an hour up to everything, the week by default', () => {
     expect(RANGES.map(rangeLabel)).toEqual([
-      'Last 7 days',
-      'Last 30 days',
+      'Last hour',
+      'Last 6 hours',
+      'Last day',
+      'Last week',
+      'Last month',
       'Everything',
     ])
     expect(DEFAULT_RANGE).toEqual(Range.Days({ days: 7 }))
   })
 
+  test('a span not offered still reads in days', () => {
+    expect(rangeLabel(Range.Days({ days: 90 }))).toBe('Last 90 days')
+  })
+
   test('a key names a range and finds it again', () => {
+    expect(rangeKey(Range.Hours({ hours: 6 }))).toBe('hours:6')
     expect(rangeKey(Range.Days({ days: 30 }))).toBe('days:30')
     expect(rangeKey(Range.All())).toBe('all')
+    expect(findRange('hours:6')).toEqual(Option.some(Range.Hours({ hours: 6 })))
     expect(findRange('days:30')).toEqual(Option.some(Range.Days({ days: 30 })))
+    expect(findRange('hours:3')).toEqual(Option.none())
     expect(findRange('days:3')).toEqual(Option.none())
   })
 
-  test('covers from now back the given days, or all time', () => {
+  test('covers from now back the given hours or days, or all time', () => {
+    expect(sinceOf(Range.Hours({ hours: 6 }), NOW)).toBe(NOW - 6 * 3_600)
     expect(sinceOf(Range.Days({ days: 7 }), NOW)).toBe(NOW - 7 * 86_400)
     expect(sinceOf(Range.All(), NOW)).toBe(0)
+    expect(sinceOf(Range.Hours({ hours: 1 }), 100)).toBe(0)
     expect(sinceOf(Range.Days({ days: 7 }), 100)).toBe(0)
   })
 })

@@ -481,7 +481,8 @@ three ways:
 fills the outcomes; the pass rate shows on the list. Outcomes clear when
 the classifier's version changes.
 
-**The History tab**: `Range` (`Last 7 days`, `Last 30 days`, `Everything`),
+**The History tab**: `Range` (`Last hour`, `Last 6 hours`, `Last day`,
+`Last week`, `Last month`, `Everything`),
 the count of eligible messages in range and a rough time estimate from the
 last pass's duration, `Run`. While a run is under way, a `Progress` bar
 with `done of total`, `Stop`. When done, the distribution: a row per
@@ -596,7 +597,7 @@ Each one is usable on its own and lands as its own branch.
    message gets `Use as test example` (a hover button on the bubble, a
    dialog for the classifier and the answer), with the last twelve lines
    of the thread as its context. The History tab counts the eligible
-   messages of a range (7 days, 30 days, everything) that the classifier
+   messages of a range (an hour up to a month, or everything) that the classifier
    has not scored at its current version, queues them under a run id (a
    `run_id` column on the queue, so progress is the run's rows left and
    Stop deletes them), polls the progress every second, and once the run

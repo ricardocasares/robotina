@@ -16,12 +16,16 @@ export const RunId = Schema.String
 export type RunId = typeof RunId.Type
 
 export const Range = defineTaggedUnion({
+  Hours: { hours: Schema.Int },
   Days: { days: Schema.Int },
   All: {},
 })
 export type Range = typeof Range.Type
 
 export const RANGES: ReadonlyArray<Range> = [
+  Range.Hours({ hours: 1 }),
+  Range.Hours({ hours: 6 }),
+  Range.Days({ days: 1 }),
   Range.Days({ days: 7 }),
   Range.Days({ days: 30 }),
   Range.All(),
@@ -29,11 +33,14 @@ export const RANGES: ReadonlyArray<Range> = [
 
 export const DEFAULT_RANGE: Range = Range.Days({ days: 7 })
 
+const SECONDS_PER_HOUR = 3_600
+
 const SECONDS_PER_DAY = 86_400
 
 /** A stable string for a range, so a `<select>` can carry it as its value. */
 export const rangeKey = (range: Range): string =>
   Range.match(range, {
+    Hours: ({ hours }) => `hours:${hours}`,
     Days: ({ days }) => `days:${days}`,
     All: () => 'all',
   })
@@ -43,13 +50,21 @@ export const findRange = (key: string): Option.Option<Range> =>
 
 export const rangeLabel = (range: Range): string =>
   Range.match(range, {
-    Days: ({ days }) => `Last ${days} days`,
+    Hours: ({ hours }) => (hours === 1 ? 'Last hour' : `Last ${hours} hours`),
+    Days: ({ days }) =>
+      Match.value(days).pipe(
+        Match.when(1, () => 'Last day'),
+        Match.when(7, () => 'Last week'),
+        Match.when(30, () => 'Last month'),
+        Match.orElse(() => `Last ${days} days`),
+      ),
     All: () => 'Everything',
   })
 
 /** The earliest timestamp (seconds) a range covers, from now; everything is 0. */
 export const sinceOf = (range: Range, nowSeconds: number): number =>
   Range.match(range, {
+    Hours: ({ hours }) => Math.max(0, nowSeconds - hours * SECONDS_PER_HOUR),
     Days: ({ days }) => Math.max(0, nowSeconds - days * SECONDS_PER_DAY),
     All: () => 0,
   })

@@ -2008,10 +2008,10 @@ corrected. What it adds:
 
   ```ts
   export const RunId = Schema.String
-  export const Range = defineTaggedUnion({ Days: { days }, All: {} })
-  export const RANGES // 7 days, 30 days, everything
+  export const Range = defineTaggedUnion({ Hours: { hours }, Days: { days }, All: {} })
+  export const RANGES // 1 hour, 6 hours, 1 day, 7 days, 30 days, everything
   export const DEFAULT_RANGE // 7 days
-  export const rangeKey, findRange, rangeLabel // 'days:7' / 'all'; 'Last 7 days', 'Everything'
+  export const rangeKey, findRange, rangeLabel // 'hours:6' / 'days:7' / 'all'; 'Last 6 hours', 'Last week', 'Everything'
   export const sinceOf: (range, nowSeconds) => number // 0 for All
   export const Status = defineTaggedUnion({ Running: {}, Done: { finishedAt }, Stopped: { stoppedAt } })
   export const Run = Schema.Struct({ id, classifierId, range, since, startedAt, total, status })
@@ -2261,7 +2261,7 @@ classifier.version, since)` → `distribution(counts, classifier.kind)` →
   `MODEL_NOT_DOWNLOADED` link). While the run is running: a `Progress`
   ("Scoring", `doneOf(run, remaining)` of `run.total`, the value label
   "42 of 128") and `Stop` (outline; a spinner while stopping). Once over
-  (`Done` or `Stopped`, with when): "Last run: last 7 days, 128 messages,
+  (`Done` or `Stopped`, with when): "Last run: last week, 128 messages,
   finished 3 November 2026 10:14" (`longDate` and `clock` of
   `messageTime`) and the distribution: `Loading` → a `Skeleton`; `Loaded` → one
   row per bucket, a link (`toChatHref(Target.Label({ label }))`; for a
