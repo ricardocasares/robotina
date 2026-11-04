@@ -54,6 +54,7 @@ import type { PreKeyBundle, SignalError } from './SignalRepository'
 import { ADVSignedDeviceIdentity } from './proto/Adv'
 import {
   Message,
+  MessageAssociationType,
   PeerDataOperationRequestType,
   MessageKey as ProtoMessageKey,
   ProtocolMessageType,
@@ -328,6 +329,45 @@ export const messageAssociation = (
     current = wrappedMessage(current)
   }
   return Option.none()
+}
+
+/** The associations that make a message another version of its parent: the HD copy of a photo or video, the video of a motion photo. */
+const ALTERNATE_VERSION_TYPES: ReadonlyArray<MessageAssociationType> = [
+  MessageAssociationType.HD_IMAGE_DUAL_UPLOAD,
+  MessageAssociationType.HD_VIDEO_DUAL_UPLOAD,
+  MessageAssociationType.HEVC_VIDEO_DUAL_UPLOAD,
+  MessageAssociationType.MOTION_PHOTO,
+]
+
+/** Whether a message is another version of its parent, which WhatsApp shows as one message. */
+export const isAlternateVersion = (message: Message): boolean =>
+  Option.exists(
+    messageAssociation(message),
+    ({ associationType }) =>
+      associationType !== undefined &&
+      ALTERNATE_VERSION_TYPES.includes(associationType),
+  )
+
+/**
+ * The words a person wrote in a message, seen through its wrappers: the text,
+ * the caption of a photo or a video, a document's file name and caption.
+ * `None` for a message without any, and for another version of a message,
+ * whose words are its parent's.
+ */
+export const textOf = (message: Message): Option.Option<string> => {
+  if (isAlternateVersion(message)) return Option.none()
+  const inner = unwrapMessage(message)
+  const words = [
+    inner.conversation,
+    inner.extendedTextMessage?.text,
+    inner.imageMessage?.caption,
+    inner.videoMessage?.caption,
+    inner.documentMessage?.fileName,
+    inner.documentMessage?.caption,
+  ].filter(part => part !== undefined && part !== '')
+  return Arr.isArrayNonEmpty(words)
+    ? Option.some(words.join(' '))
+    : Option.none()
 }
 
 /** What a quote keeps of the quoted message: its text, without its own context. */

@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, Option } from 'effect'
+import { Array as Arr, Context, Effect, Layer, Option, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { PgliteClient } from '@effect/sql-pglite'
@@ -7,7 +7,8 @@ import type { Vitest } from '@effect/vitest'
 
 import { MessageKey as MessageKeyFromCreds } from './AuthCreds'
 import { MessageKey, MessageStore, MessageStoreError } from './MessageStore'
-import type { StoredMessage } from './MessageStore'
+import { StoredMessage } from './MessageStore'
+import { Message, MessageAssociationType } from './proto/Message'
 
 const bytes = (length: number, seed: number) =>
   Uint8Array.from({ length }, (_, i) => (seed + i) & 0xff)
@@ -440,6 +441,386 @@ const behaviours = (it: Vitest.MethodsNonLive<MessageStore>) => {
     }),
   )
 }
+
+const withWords = (
+  chat: string,
+  id: string,
+  timestamp: number,
+  content: Parameters<typeof Message.encode>[0],
+  extra: Partial<StoredMessage> = {},
+): StoredMessage =>
+  message(chat, id, timestamp, { message: Message.encode(content), ...extra })
+
+const foundIds = (
+  matches: ReadonlyArray<{ readonly key: { readonly id: string } }>,
+) => matches.map(match => match.key.id)
+
+const searchBehaviours = (it: Vitest.MethodsNonLive<MessageStore>) => {
+  it.effect('finds every message holding the words, newest first', () =>
+    Effect.gen(function* () {
+      const store = yield* MessageStore
+      const chat = chatOf('every')
+      yield* store.upsert([
+        withWords(chat, 'S1', 10, { conversation: 'la factura de enero' }),
+        withWords(chat, 'S2', 30, { conversation: 'otra factura' }),
+        withWords(chat, 'S3', 20, { conversation: 'nada que ver' }),
+      ])
+      yield* store.upsert([
+        withWords(chatOf('other'), 'S4', 40, { conversation: 'factura ajena' }),
+      ])
+
+      const found = yield* store.search('factura')
+
+      assert.deepStrictEqual(foundIds(found), ['S4', 'S2', 'S1'])
+      assert.deepStrictEqual(found[2], {
+        key: { remoteJid: chat, fromMe: false, id: 'S1' },
+        timestamp: 10,
+      })
+    }),
+  )
+
+  it.effect('ignores case, in the message and in what is asked', () =>
+    Effect.gen(function* () {
+      const store = yield* MessageStore
+      yield* store.upsert([
+        withWords(chatOf('case'), 'C1', 1, { conversation: 'ÁREA de VENTAS' }),
+      ])
+
+      assert.deepStrictEqual(foundIds(yield* store.search('área de v')), ['C1'])
+      assert.deepStrictEqual(foundIds(yield* store.search('  ÁREA  ')), ['C1'])
+    }),
+  )
+
+  it.effect(
+    'finds the words of captions, file names and wrapped messages',
+    () =>
+      Effect.gen(function* () {
+        const store = yield* MessageStore
+        const chat = chatOf('kinds')
+        yield* store.upsert([
+          withWords(chat, 'K1', 1, {
+            extendedTextMessage: { text: 'kinds-extended' },
+          }),
+          withWords(chat, 'K2', 2, {
+            imageMessage: { caption: 'kinds-photo' },
+          }),
+          withWords(chat, 'K3', 3, {
+            videoMessage: { caption: 'kinds-video' },
+          }),
+          withWords(chat, 'K4', 4, {
+            documentMessage: {
+              fileName: 'kinds-file.pdf',
+              caption: 'kinds-doc',
+            },
+          }),
+          withWords(chat, 'K5', 5, {
+            ephemeralMessage: { message: { conversation: 'kinds-wrapped' } },
+          }),
+        ])
+
+        assert.deepStrictEqual(foundIds(yield* store.search('kinds-')), [
+          'K5',
+          'K4',
+          'K3',
+          'K2',
+          'K1',
+        ])
+        assert.deepStrictEqual(foundIds(yield* store.search('kinds-file')), [
+          'K4',
+        ])
+        assert.deepStrictEqual(foundIds(yield* store.search('kinds-doc')), [
+          'K4',
+        ])
+      }),
+  )
+
+  it.effect('treats the characters LIKE knows as themselves', () =>
+    Effect.gen(function* () {
+      const store = yield* MessageStore
+      const chat = chatOf('like')
+      yield* store.upsert([
+        withWords(chat, 'L1', 1, { conversation: 'like 100% sure' }),
+        withWords(chat, 'L2', 2, { conversation: 'like 100 sure' }),
+        withWords(chat, 'L3', 3, { conversation: 'like snake_case' }),
+        withWords(chat, 'L4', 4, { conversation: 'like snakeXcase' }),
+        withWords(chat, 'L5', 5, { conversation: 'like wow! ok' }),
+      ])
+
+      assert.deepStrictEqual(foundIds(yield* store.search('100%')), ['L1'])
+      assert.deepStrictEqual(foundIds(yield* store.search('snake_case')), [
+        'L3',
+      ])
+      assert.deepStrictEqual(foundIds(yield* store.search('wow!')), ['L5'])
+    }),
+  )
+
+  it.effect('finds nothing for a blank search', () =>
+    Effect.gen(function* () {
+      const store = yield* MessageStore
+      yield* store.upsert([
+        withWords(chatOf('blank'), 'B1', 1, { conversation: 'something' }),
+      ])
+
+      assert.deepStrictEqual(yield* store.search(''), [])
+      assert.deepStrictEqual(yield* store.search('   '), [])
+    }),
+  )
+
+  it.effect('leaves out what holds no words of its own', () =>
+    Effect.gen(function* () {
+      const store = yield* MessageStore
+      const chat = chatOf('wordless')
+      yield* store.upsert([
+        message(chat, 'W1', 1, { pushName: 'wordless-name' }),
+        message(chat, 'W2', 2, { message: bytes(8, 200) }),
+        withWords(chat, 'W3', 3, {
+          imageMessage: { caption: 'wordless-copy' },
+          messageContextInfo: {
+            messageAssociation: {
+              associationType: MessageAssociationType.HD_IMAGE_DUAL_UPLOAD,
+            },
+          },
+        }),
+      ])
+
+      assert.deepStrictEqual(yield* store.search('wordless'), [])
+    }),
+  )
+
+  it.effect('follows a message replaced or deleted', () =>
+    Effect.gen(function* () {
+      const store = yield* MessageStore
+      const chat = chatOf('follows')
+      const stored = withWords(chat, 'F1', 1, {
+        conversation: 'follows-before',
+      })
+      yield* store.upsert([stored])
+      yield* store.upsert([
+        withWords(chat, 'F1', 1, { conversation: 'follows-after' }),
+      ])
+
+      assert.deepStrictEqual(yield* store.search('follows-before'), [])
+      assert.deepStrictEqual(foundIds(yield* store.search('follows-after')), [
+        'F1',
+      ])
+
+      yield* store.updateStatus(stored.key, 4)
+      assert.deepStrictEqual(foundIds(yield* store.search('follows-after')), [
+        'F1',
+      ])
+
+      yield* store.delete([stored.key])
+      assert.deepStrictEqual(yield* store.search('follows-after'), [])
+    }),
+  )
+
+  it.effect('names a group message with its participant', () =>
+    Effect.gen(function* () {
+      const store = yield* MessageStore
+      const key = {
+        remoteJid: 'names@g.us',
+        fromMe: false,
+        id: 'N1',
+        participant: '15551234567@s.whatsapp.net',
+      }
+      yield* store.upsert([
+        withWords(
+          'names@g.us',
+          'N1',
+          1,
+          { conversation: 'names-group' },
+          { key },
+        ),
+      ])
+
+      const [found] = yield* store.search('names-group')
+
+      assert.deepStrictEqual(found?.key, key)
+    }),
+  )
+
+  it.effect('reads the messages of many keys at once', () =>
+    Effect.gen(function* () {
+      const store = yield* MessageStore
+      const chat = chatOf('many')
+      const stored = Array.from({ length: 450 }, (_, index) =>
+        message(chat, `M${index}`, index),
+      )
+      yield* store.upsert(stored)
+
+      const found = yield* store.getMany([
+        ...stored.map(({ key }) => key),
+        message(chat, 'unknown', 1).key,
+      ])
+
+      assert.strictEqual(found.length, 450)
+      assert.deepStrictEqual(
+        found.find(({ key }) => key.id === 'M7'),
+        stored[7],
+      )
+      assert.deepStrictEqual(yield* store.getMany([]), [])
+    }),
+  )
+
+  it.effect('finds a message under a key without its participant', () =>
+    Effect.gen(function* () {
+      const store = yield* MessageStore
+      const stored = message('getmany@g.us', 'G1', 1, {
+        key: {
+          remoteJid: 'getmany@g.us',
+          fromMe: false,
+          id: 'G1',
+          participant: '15551234567@s.whatsapp.net',
+        },
+      })
+      yield* store.upsert([stored])
+
+      assert.deepStrictEqual(
+        yield* store.getMany([
+          { remoteJid: 'getmany@g.us', fromMe: false, id: 'G1' },
+        ]),
+        [stored],
+      )
+      assert.deepStrictEqual(
+        yield* store.getMany([
+          { remoteJid: 'getmany@g.us', fromMe: true, id: 'G1' },
+        ]),
+        [],
+      )
+    }),
+  )
+
+  it.effect('has nothing to backfill for what it wrote itself', () =>
+    Effect.gen(function* () {
+      const store = yield* MessageStore
+      yield* store.upsert([
+        withWords(chatOf('nothing'), 'NB1', 1, {
+          conversation: 'nothing-to-backfill',
+        }),
+      ])
+
+      yield* store.backfillText
+
+      assert.deepStrictEqual(
+        foundIds(yield* store.search('nothing-to-backfill')),
+        ['NB1'],
+      )
+    }),
+  )
+}
+
+const encodedRow = (stored: StoredMessage) =>
+  Schema.encodeEffect(Schema.fromJsonString(StoredMessage))(stored).pipe(
+    Effect.map(data => ({
+      chat_jid: stored.key.remoteJid,
+      id: stored.key.id,
+      from_me: stored.key.fromMe ? 1 : 0,
+      participant: stored.key.participant ?? '',
+      timestamp: stored.timestamp,
+      data,
+    })),
+  )
+
+/** A store as it was before `search`: the same table without the text column. */
+const legacyTable = (rows: ReadonlyArray<StoredMessage>) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`CREATE TABLE wa_messages (chat_jid TEXT, id TEXT, from_me INTEGER, participant TEXT, timestamp BIGINT, data TEXT, PRIMARY KEY (chat_jid, id, from_me, participant))`
+    const encoded = yield* Effect.forEach(rows, encodedRow)
+    yield* Effect.forEach(
+      Arr.chunksOf(encoded, 100),
+      batch => sql`INSERT INTO wa_messages ${sql.insert(batch)}`,
+      { discard: true },
+    )
+  })
+
+const storeOverLegacyTable = Effect.gen(function* () {
+  const context = yield* Layer.build(Layer.fresh(MessageStore.layerSql))
+
+  return Context.get(context, MessageStore)
+})
+
+describe('MessageStore.backfillText', () => {
+  const legacy = (it: Vitest.MethodsNonLive<SqlClient.SqlClient>) => {
+    it.effect(
+      'gives the messages of an older table their words, keeping the rest',
+      () =>
+        Effect.gen(function* () {
+          const chat = chatOf('legacy')
+          const old = Array.from({ length: 1300 }, (_, index) =>
+            withWords(
+              chat,
+              `O${index}`,
+              index,
+              { conversation: `legacy message ${index}` },
+              { pushName: 'Kept' },
+            ),
+          )
+          const undecodable = message(chat, 'BAD', 5000, {
+            message: bytes(8, 200),
+          })
+          yield* legacyTable([...old, undecodable])
+
+          const store = yield* storeOverLegacyTable
+
+          assert.deepStrictEqual(
+            yield* store.search('legacy'),
+            [],
+            'nothing is found before the backfill',
+          )
+
+          yield* store.backfillText
+
+          const found = yield* store.search('legacy')
+
+          assert.strictEqual(found.length, 1300)
+          assert.deepStrictEqual(found[0]?.key.id, 'O1299')
+          assert.deepStrictEqual(foundIds(yield* store.search('message 129')), [
+            'O1299',
+            'O1298',
+            'O1297',
+            'O1296',
+            'O1295',
+            'O1294',
+            'O1293',
+            'O1292',
+            'O1291',
+            'O1290',
+            'O129',
+          ])
+          assert.deepStrictEqual(
+            Option.getOrUndefined(yield* store.get(old[3]!.key)),
+            old[3],
+            'the row is otherwise untouched',
+          )
+          assert.isTrue(
+            Option.isSome(yield* store.get(undecodable.key)),
+            'a row that does not decode stays',
+          )
+
+          const sql = yield* SqlClient.SqlClient
+          const left = yield* sql<{
+            readonly count: number
+          }>`SELECT CAST(COUNT(*) AS INTEGER) AS count FROM wa_messages WHERE search_text IS NULL`
+          assert.strictEqual(left[0]?.count, 0)
+        }),
+      60_000,
+    )
+
+    it.effect('builds again over a table that has the column', () =>
+      Effect.gen(function* () {
+        const store = yield* storeOverLegacyTable
+        yield* store.backfillText
+
+        assert.isTrue((yield* store.search('legacy')).length > 0)
+      }),
+    )
+  }
+
+  layer(PgliteClient.layer({ dataDir: 'memory://' }), {
+    timeout: '60 seconds',
+  })('over pglite', legacy)
+})
 
 const memoryBehaviours = (it: Vitest.MethodsNonLive<MessageStore>) => {
   it.effect('shares nothing between two builds of the layer', () =>
@@ -946,6 +1327,9 @@ describe('MessageStore', () => {
   })
 })
 
+// Search looks at the whole store, so it gets a store of its own.
+const ownStoreOptions = { timeout: '60 seconds' } as const
+
 // One in-memory Postgres serves every block in this file.
 const memoMap = Layer.makeMemoMapUnsafe()
 const pglite = PgliteClient.layer({ dataDir: 'memory://' })
@@ -963,6 +1347,18 @@ layer(MessageStore.layerSql.pipe(Layer.provideMerge(pglite)), options)(
     sqlBehaviours(it)
   },
 )
+
+layer(MessageStore.layerMemory, ownStoreOptions)(
+  'MessageStore.layerMemory (search)',
+  searchBehaviours,
+)
+
+layer(
+  MessageStore.layerSql.pipe(
+    Layer.provideMerge(PgliteClient.layer({ dataDir: 'memory://' })),
+  ),
+  ownStoreOptions,
+)('MessageStore.layerSql (pglite, search)', searchBehaviours)
 
 // The summary and clear tests look at the whole store, so each block gets a
 // store of its own (no shared memo map, and its own in-memory Postgres).

@@ -8,14 +8,17 @@ import {
   Option,
   Order,
   Ref,
+  Result,
   Schema,
   Semaphore,
 } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { MessageKey } from './AuthCreds'
+import { textOf } from './Messages'
 import { Bytes } from './Types'
 import { DataRows, batches } from './internal/sqlStore'
+import { Message } from './proto/Message'
 
 export { MessageKey } from './AuthCreds'
 
@@ -54,6 +57,14 @@ export const MessageStoreSummary = Schema.Struct({
 })
 export type MessageStoreSummary = typeof MessageStoreSummary.Type
 
+/** A message `search` found: what names it and when it was sent. */
+export const MessageMatch = Schema.Struct({
+  key: MessageKey,
+  /** Seconds since the epoch. */
+  timestamp: Schema.Int,
+})
+export type MessageMatch = typeof MessageMatch.Type
+
 const failed = (reason: string) => (cause: unknown) =>
   new MessageStoreError({ reason, cause })
 
@@ -87,9 +98,15 @@ interface Address {
   readonly participant: string
 }
 
-interface Row extends Address {
+/** A row before its text is known: what a store written before the text column holds. */
+interface RowWithoutText extends Address {
   readonly timestamp: number
   readonly data: string
+}
+
+interface Row extends RowWithoutText {
+  /** The words of the message in lower case, what `search` looks in; `''` when it has none. */
+  readonly text: string
 }
 
 interface ListQuery {
@@ -116,6 +133,22 @@ interface Backend {
   readonly incomingSince: (
     since: number,
   ) => Effect.Effect<ReadonlyArray<string>, MessageStoreError>
+  /** The rows whose text holds `needle`, which is in lower case, newest first. */
+  readonly search: (
+    needle: string,
+  ) => Effect.Effect<ReadonlyArray<MessageMatch>, MessageStoreError>
+  /** The data of the rows with these keys, in no particular order; the participant is not looked at. */
+  readonly getMany: (
+    keys: ReadonlyArray<MessageKey>,
+  ) => Effect.Effect<ReadonlyArray<string>, MessageStoreError>
+  /** Up to `limit` rows whose text was never worked out. */
+  readonly withoutText: (
+    limit: number,
+  ) => Effect.Effect<ReadonlyArray<RowWithoutText>, MessageStoreError>
+  /** Writes the text of rows, leaving everything else in them as it is. */
+  readonly writeText: (
+    rows: ReadonlyArray<Row>,
+  ) => Effect.Effect<void, MessageStoreError>
   readonly remove: (
     addresses: ReadonlyArray<Address>,
   ) => Effect.Effect<void, MessageStoreError>
@@ -131,6 +164,13 @@ const addressKey = (address: Address) =>
     address.fromMe,
     address.participant,
   ])
+
+const keyOf = (address: Address): MessageKey => ({
+  remoteJid: address.chatJid,
+  fromMe: address.fromMe,
+  id: address.id,
+  ...(address.participant === '' ? {} : { participant: address.participant }),
+})
 
 /** Newest first; ties fall back to the id so pages are deterministic. */
 const newestFirst: Order.Order<Row> = Order.combine(
@@ -181,6 +221,32 @@ const makeMemoryBackend = Effect.gen(function* () {
           ).map(row => row.data),
         ),
       ),
+    search: needle =>
+      Ref.get(rows).pipe(
+        Effect.map(current =>
+          Arr.sort(
+            Arr.filter(HashMap.toValues(current), row =>
+              row.text.includes(needle),
+            ),
+            newestFirst,
+          ).map(row => ({ key: keyOf(row), timestamp: row.timestamp })),
+        ),
+      ),
+    getMany: keys =>
+      Ref.get(rows).pipe(
+        Effect.map(current =>
+          Arr.filter(HashMap.toValues(current), row =>
+            keys.some(
+              key =>
+                key.remoteJid === row.chatJid &&
+                key.id === row.id &&
+                key.fromMe === row.fromMe,
+            ),
+          ).map(row => row.data),
+        ),
+      ),
+    withoutText: () => Effect.succeed([]),
+    writeText: () => Effect.void,
     remove: addresses =>
       Ref.update(rows, current =>
         HashMap.removeMany(current, addresses.map(addressKey)),
@@ -221,15 +287,48 @@ const SummaryRows = Schema.Tuple([
   }),
 ])
 
+/** The columns of a row, with the timestamp as a number for the reason above. */
+const AddressRow = Schema.Struct({
+  chat_jid: Schema.String,
+  id: Schema.String,
+  from_me: Schema.Number,
+  participant: Schema.String,
+  timestamp: Schema.Number,
+})
+
+const MatchRows = Schema.Array(AddressRow)
+
+const RowsWithoutText = Schema.Array(
+  Schema.Struct({ ...AddressRow.fields, data: Schema.String }),
+)
+
+/** The characters `LIKE` treats as wildcards, and the one that escapes them. */
+const LIKE_SPECIAL = /[!%_]/g
+
+/** A `LIKE` pattern for the rows containing `needle`, whatever it holds. */
+const containing = (needle: string): string =>
+  `%${needle.replace(LIKE_SPECIAL, special => `!${special}`)}%`
+
 const makeSqlBackend = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient
 
-  yield* sql`CREATE TABLE IF NOT EXISTS wa_messages (chat_jid TEXT, id TEXT, from_me INTEGER, participant TEXT, timestamp BIGINT, data TEXT, PRIMARY KEY (chat_jid, id, from_me, participant))`.pipe(
+  yield* sql`CREATE TABLE IF NOT EXISTS wa_messages (chat_jid TEXT, id TEXT, from_me INTEGER, participant TEXT, timestamp BIGINT, data TEXT, search_text TEXT, PRIMARY KEY (chat_jid, id, from_me, participant))`.pipe(
+    Effect.andThen(
+      // A table made before the column has none; SQLite cannot say `ADD COLUMN IF NOT EXISTS`.
+      sql`SELECT search_text FROM wa_messages LIMIT 0`.pipe(
+        Effect.catch(
+          () => sql`ALTER TABLE wa_messages ADD COLUMN search_text TEXT`,
+        ),
+      ),
+    ),
     Effect.andThen(
       sql`CREATE INDEX IF NOT EXISTS wa_messages_by_chat ON wa_messages (chat_jid, timestamp)`,
     ),
     Effect.andThen(
       sql`CREATE INDEX IF NOT EXISTS wa_messages_incoming_by_time ON wa_messages (timestamp) WHERE from_me = 0`,
+    ),
+    Effect.andThen(
+      sql`CREATE INDEX IF NOT EXISTS wa_messages_without_text ON wa_messages (chat_jid) WHERE search_text IS NULL`,
     ),
     Effect.mapError(failed('create tables')),
   )
@@ -242,22 +341,25 @@ const makeSqlBackend = Effect.gen(function* () {
       sql`participant = ${address.participant}`,
     ])
 
+  const columnsOf = (row: Row) => ({
+    chat_jid: row.chatJid,
+    id: row.id,
+    from_me: row.fromMe ? 1 : 0,
+    participant: row.participant,
+    timestamp: row.timestamp,
+    data: row.data,
+    search_text: row.text,
+  })
+
   const upsertBatch = (batch: Arr.NonEmptyReadonlyArray<Row>) =>
     sql`INSERT INTO wa_messages ${sql.insert(
-      Arr.map(batch, row => ({
-        chat_jid: row.chatJid,
-        id: row.id,
-        from_me: row.fromMe ? 1 : 0,
-        participant: row.participant,
-        timestamp: row.timestamp,
-        data: row.data,
-      })),
-    )} ON CONFLICT (chat_jid, id, from_me, participant) DO UPDATE SET timestamp = EXCLUDED.timestamp, data = EXCLUDED.data`
+      Arr.map(batch, columnsOf),
+    )} ON CONFLICT (chat_jid, id, from_me, participant) DO UPDATE SET timestamp = EXCLUDED.timestamp, data = EXCLUDED.data, search_text = EXCLUDED.search_text`
 
   const upsert = (rows: ReadonlyArray<Row>) =>
     sql
       .withTransaction(
-        Effect.forEach(batches(rows, 6), upsertBatch, { discard: true }),
+        Effect.forEach(batches(rows, 7), upsertBatch, { discard: true }),
       )
       .pipe(Effect.mapError(failed('upsert messages')))
 
@@ -289,6 +391,71 @@ const makeSqlBackend = Effect.gen(function* () {
       Effect.map(found => found.map(row => row.data)),
       Effect.mapError(failed('list incoming messages')),
     )
+
+  const search = (needle: string) =>
+    sql`SELECT chat_jid, id, from_me, participant, CAST(timestamp AS DOUBLE PRECISION) AS timestamp FROM wa_messages WHERE search_text LIKE ${containing(needle)} ESCAPE '!' ORDER BY timestamp DESC, id DESC`.pipe(
+      Effect.flatMap(Schema.decodeUnknownEffect(MatchRows)),
+      Effect.map(
+        Arr.map(row => ({
+          key: keyOf({
+            chatJid: row.chat_jid,
+            id: row.id,
+            fromMe: row.from_me === 1,
+            participant: row.participant,
+          }),
+          timestamp: Math.round(row.timestamp),
+        })),
+      ),
+      Effect.mapError(failed('search messages')),
+    )
+
+  const getMany = (keys: ReadonlyArray<MessageKey>) =>
+    Effect.forEach(batches(keys, 3), batch =>
+      sql`SELECT data FROM wa_messages WHERE ${sql.or(
+        Arr.map(batch, key =>
+          sql.and([
+            sql`chat_jid = ${key.remoteJid}`,
+            sql`id = ${key.id}`,
+            sql`from_me = ${key.fromMe ? 1 : 0}`,
+          ]),
+        ),
+      )}`.pipe(
+        Effect.flatMap(Schema.decodeUnknownEffect(DataRows)),
+        Effect.map(found => found.map(row => row.data)),
+      ),
+    ).pipe(Effect.map(Arr.flatten), Effect.mapError(failed('get messages')))
+
+  /** `search_text IS NULL` stays a literal: it is the partial index's predicate. */
+  const withoutText = (limit: number) =>
+    sql`SELECT chat_jid, id, from_me, participant, CAST(timestamp AS DOUBLE PRECISION) AS timestamp, data FROM wa_messages WHERE search_text IS NULL LIMIT ${limit}`.pipe(
+      Effect.flatMap(Schema.decodeUnknownEffect(RowsWithoutText)),
+      Effect.map(
+        Arr.map((row): RowWithoutText => ({
+          chatJid: row.chat_jid,
+          id: row.id,
+          fromMe: row.from_me === 1,
+          participant: row.participant,
+          timestamp: Math.round(row.timestamp),
+          data: row.data,
+        })),
+      ),
+      Effect.mapError(failed('list messages without text')),
+    )
+
+  /** Rewrites the text alone: `data` holds the media's thumbnails, which would go through the log again. */
+  const writeText = (rows: ReadonlyArray<Row>) =>
+    sql
+      .withTransaction(
+        Effect.forEach(
+          batches(rows, 7),
+          batch =>
+            sql`INSERT INTO wa_messages ${sql.insert(
+              Arr.map(batch, columnsOf),
+            )} ON CONFLICT (chat_jid, id, from_me, participant) DO UPDATE SET search_text = EXCLUDED.search_text`,
+          { discard: true },
+        ),
+      )
+      .pipe(Effect.mapError(failed('write message text')))
 
   const remove = (addresses: ReadonlyArray<Address>) =>
     sql
@@ -325,6 +492,10 @@ const makeSqlBackend = Effect.gen(function* () {
     get,
     list,
     incomingSince,
+    search,
+    getMany,
+    withoutText,
+    writeText,
     remove,
     summary,
     clear,
@@ -340,6 +511,19 @@ const addressOf = (key: MessageKey): Address => ({
   fromMe: key.fromMe,
   participant: key.participant ?? '',
 })
+
+/** The words of a message as `search` looks for them; `''` when it has none or its bytes do not decode. */
+const searchTextOf = (message: StoredMessage): string =>
+  message.message === undefined
+    ? ''
+    : Result.match(Message.decode(message.message), {
+        onFailure: () => '',
+        onSuccess: decoded =>
+          Option.getOrElse(textOf(decoded), () => '').toLowerCase(),
+      })
+
+/** How many rows `backfillText` works out at a time, between which the store's other writes get their turn. */
+const BACKFILL_BATCH = 512
 
 /** `undefined` for unbounded; anything below one row means none. */
 const rowLimit = (limit: number | undefined) => {
@@ -357,6 +541,7 @@ const makeMessageStore = Effect.fnUntraced(function* (backend: Backend) {
         ...addressOf(message.key),
         timestamp: message.timestamp,
         data,
+        text: searchTextOf(message),
       })),
       Effect.mapError(failed('encode message')),
     )
@@ -407,6 +592,44 @@ const makeMessageStore = Effect.fnUntraced(function* (backend: Backend) {
     return yield* Effect.forEach(found, decode)
   })
 
+  const search = Effect.fn('MessageStore.search')(function* (needle: string) {
+    const normalized = needle.trim().toLowerCase()
+    if (normalized === '') return []
+    return yield* backend.search(normalized)
+  })
+
+  const getMany = Effect.fn('MessageStore.getMany')(function* (
+    keys: ReadonlyArray<MessageKey>,
+  ) {
+    if (keys.length === 0) return []
+    const found = yield* backend.getMany(keys)
+    return yield* Effect.forEach(found, decode)
+  })
+
+  /** A row that does not decode has no words to find, and must not stop the rows after it. */
+  const withText = (row: RowWithoutText) =>
+    decode(row.data).pipe(
+      Effect.map(searchTextOf),
+      Effect.orElseSucceed(() => ''),
+      Effect.map((text): Row => ({ ...row, text })),
+    )
+
+  const backfillBatch = writes.withPermit(
+    backend.withoutText(BACKFILL_BATCH).pipe(
+      Effect.flatMap(rows => Effect.forEach(rows, withText)),
+      Effect.tap(rows =>
+        rows.length === 0 ? Effect.void : backend.writeText(rows),
+      ),
+      Effect.map(rows => rows.length),
+    ),
+  )
+
+  const backfillText = backfillBatch.pipe(
+    Effect.repeat({ until: count => count < BACKFILL_BATCH }),
+    Effect.asVoid,
+    Effect.withSpan('MessageStore.backfillText'),
+  )
+
   const updateStatus = Effect.fn('MessageStore.updateStatus')(function* (
     key: MessageKey,
     status: number,
@@ -440,6 +663,9 @@ const makeMessageStore = Effect.fnUntraced(function* (backend: Backend) {
     get,
     list,
     incomingSince,
+    search,
+    getMany,
+    backfillText,
     updateStatus,
     delete: remove,
     summary,
@@ -477,6 +703,30 @@ export class MessageStore extends Context.Service<
     incomingSince(
       since: number,
     ): Effect.Effect<ReadonlyArray<StoredMessage>, MessageStoreError>
+    /**
+     * Every message whose words hold `needle`, whatever its case, newest
+     * first: the text, a caption, a document's file name. Blank finds nothing.
+     * Only what names each message comes back, so a search that matches most
+     * of the store stays cheap; `getMany` reads the ones to show.
+     */
+    search(
+      needle: string,
+    ): Effect.Effect<ReadonlyArray<MessageMatch>, MessageStoreError>
+    /**
+     * The messages with these keys, in no particular order; a key that is not
+     * stored is left out. One query per few hundred keys, and a key's
+     * `participant` is not looked at: an id does not repeat within a chat.
+     */
+    getMany(
+      keys: ReadonlyArray<MessageKey>,
+    ): Effect.Effect<ReadonlyArray<StoredMessage>, MessageStoreError>
+    /**
+     * Works out the words of the messages stored before `search` existed, so
+     * it finds them too. Every message written since has its words already,
+     * and nothing is left to do once this has run. Takes a while on a large
+     * store, between other writes: run it in the background.
+     */
+    readonly backfillText: Effect.Effect<void, MessageStoreError>
     /** Sets the status of a stored message; unknown keys are ignored. */
     updateStatus(
       key: MessageKey,

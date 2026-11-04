@@ -30,6 +30,7 @@ export { Account, AuthCreds, Me, MessageKey, SignalIdentity } from './AuthCreds'
 export { AuthStore, AuthStoreError, KeyKind, LtHashState } from './AuthStore'
 export type { KeyData, KeyValue } from './AuthStore'
 export {
+  MessageMatch,
   MessageStore,
   MessageStoreError,
   MessageStoreSummary,

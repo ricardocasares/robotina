@@ -31,7 +31,7 @@ dependency on each other and are developed in parallel.
 | 1     | Protobuf          | `Protobuf.ts`, `proto/*.ts`                                                | –                                           |
 | 1     | Crypto primitives | `Crypto.ts`                                                                | `Types`                                     |
 | 1     | Media crypto      | `MediaCrypto.ts`                                                           | `Crypto`                                    |
-| 1     | Stores            | `AuthStore.ts`, `MessageStore.ts`, `AuthCreds.ts`, `internal/sqlStore.ts`  | `Types`                                     |
+| 1     | Stores            | `AuthStore.ts`, `MessageStore.ts`, `AuthCreds.ts`, `internal/sqlStore.ts`  | `Types`, `Messages.textOf` for `search`     |
 | 2     | Noise             | `Noise.ts`                                                                 | `Crypto`, `proto`, `FrameCodec`             |
 | 2     | Signal            | `SignalSession.ts`, `SenderKey.ts`, `SignalRepository.ts`                  | `Crypto`, `proto`, `AuthStore`              |
 | 3     | Connection        | `Connection.ts`, `Pairing.ts`, `PreKeys.ts`, `testing/FakeServer.ts`       | phases 1–2                                  |
@@ -259,6 +259,9 @@ export class MessageStore extends Context.Service<MessageStore, {
   get(key: MessageKey): Effect<Option<StoredMessage>, MessageStoreError>
   list(chatJid: string, options?: { limit?: number; before?: number }): Effect<ReadonlyArray<StoredMessage>, MessageStoreError>  // newest first
   incomingSince(since: number): Effect<ReadonlyArray<StoredMessage>, MessageStoreError>  // every chat, not fromMe, timestamp >= since, in no particular order
+  search(needle: string): Effect<ReadonlyArray<MessageMatch>, MessageStoreError>  // { key, timestamp } of every message whose words hold the needle, whatever its case, newest first; blank finds nothing
+  getMany(keys: ReadonlyArray<MessageKey>): Effect<ReadonlyArray<StoredMessage>, MessageStoreError>  // in no particular order, a key's participant not looked at
+  readonly backfillText: Effect<void, MessageStoreError>  // the words of the messages stored before the column; run it in the background
   updateStatus(key: MessageKey, status: number): Effect<void, MessageStoreError>
   delete(keys: ReadonlyArray<MessageKey>): Effect<void, MessageStoreError>
   readonly summary: Effect<MessageStoreSummary, MessageStoreError>  // { messages, chats (distinct chat_jid), oldest?, newest? (seconds; absent when empty) }
@@ -277,10 +280,16 @@ SQL layers use dialect-neutral statements only: `CREATE TABLE IF NOT EXISTS`,
 `INSERT ... ON CONFLICT (...) DO UPDATE SET`, parameterised with the `sql`
 tag. Tables: `wa_creds(id TEXT PRIMARY KEY, data TEXT)`, `wa_keys(kind TEXT,
 id TEXT, data TEXT, PRIMARY KEY (kind, id))`, `wa_messages(chat_jid TEXT, id
-TEXT, from_me INTEGER, participant TEXT, timestamp INTEGER, data TEXT, PRIMARY
-KEY (chat_jid, id, from_me, participant))` — booleans as `0/1` integers since
-SQLite has no boolean — indexed on `(chat_jid, timestamp)` for `list` and on
-`(timestamp) WHERE from_me = 0` for `incomingSince`. Tests run against `@effect/sql-pglite` in memory and
+TEXT, from_me INTEGER, participant TEXT, timestamp INTEGER, data TEXT,
+search_text TEXT, PRIMARY KEY (chat_jid, id, from_me, participant))` — booleans
+as `0/1` integers since SQLite has no boolean — indexed on `(chat_jid,
+timestamp)` for `list` and on `(timestamp) WHERE from_me = 0` for
+`incomingSince`. `search_text` is `Messages.textOf` the message in lower case
+(`''` without words), written with the row, because `data` holds an encoded
+protobuf no statement can look into; `search` is a `LIKE` over it. A table from
+before the column gets it when the layer builds, and `backfillText` fills the
+rows still `NULL` (`(chat_jid) WHERE search_text IS NULL` finds them), rewriting
+that column alone in batches under the store's write lock. Tests run against `@effect/sql-pglite` in memory and
 against the memory layer with the same test suite.
 
 ### Noise (`Noise.ts`, `FrameCodec.ts`)

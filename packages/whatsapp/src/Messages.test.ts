@@ -48,6 +48,7 @@ import {
   statusFromReceiptType,
   storedFromWebMessageInfo,
   textMessage,
+  textOf,
   toStoredMessage,
   unpad,
   unwrapMessage,
@@ -465,6 +466,58 @@ describe('content builders', () => {
       })
     }),
   )
+})
+
+describe('textOf', () => {
+  it('reads the text, a caption, or a file name and caption', () => {
+    const read = (message: Message) => Option.getOrUndefined(textOf(message))
+
+    assert.strictEqual(read({ conversation: 'hola' }), 'hola')
+    assert.strictEqual(read({ extendedTextMessage: { text: 'hola' } }), 'hola')
+    assert.strictEqual(read({ imageMessage: { caption: 'foto' } }), 'foto')
+    assert.strictEqual(read({ videoMessage: { caption: 'clip' } }), 'clip')
+    assert.strictEqual(
+      read({ documentMessage: { fileName: 'a.pdf', caption: 'factura' } }),
+      'a.pdf factura',
+    )
+  })
+
+  it('sees through the wrappers', () => {
+    assert.deepStrictEqual(
+      textOf({
+        ephemeralMessage: {
+          message: {
+            documentWithCaptionMessage: {
+              message: { documentMessage: { fileName: 'a.pdf' } },
+            },
+          },
+        },
+      }),
+      Option.some('a.pdf'),
+    )
+  })
+
+  it('finds no words in a message without any', () => {
+    assert.isTrue(Option.isNone(textOf({})))
+    assert.isTrue(Option.isNone(textOf({ conversation: '' })))
+    assert.isTrue(Option.isNone(textOf({ imageMessage: {} })))
+    assert.isTrue(Option.isNone(textOf({ reactionMessage: { text: 'heart' } })))
+  })
+
+  it('leaves the words of another version to its parent', () => {
+    const copy = (associationType: MessageAssociationType): Message => ({
+      imageMessage: { caption: 'foto' },
+      messageContextInfo: { messageAssociation: { associationType } },
+    })
+
+    assert.isTrue(
+      Option.isNone(textOf(copy(MessageAssociationType.HD_IMAGE_DUAL_UPLOAD))),
+    )
+    assert.deepStrictEqual(
+      textOf(copy(MessageAssociationType.MEDIA_ALBUM)),
+      Option.some('foto'),
+    )
+  })
 })
 
 describe('unwrapMessage, contentType and stanzaTypeOf', () => {
