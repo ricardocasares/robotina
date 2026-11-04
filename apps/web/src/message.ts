@@ -12,6 +12,7 @@ import { Connectivity } from './domain/connectivity'
 import { ConnectionSnapshot, Link } from './domain/session'
 import * as Shell from './layout/shell'
 import * as ChatArea from './page/chat/page'
+import * as Classifiers from './page/classifiers/page'
 import * as Settings from './page/settings/page'
 
 export const Message = defineMessageUnion({
@@ -54,6 +55,7 @@ export const Message = defineMessageUnion({
   FailedForgetAccount: { reason: Schema.String },
   GotShellMessage: { message: Shell.Message },
   GotSettingsMessage: { message: Settings.Message },
+  GotClassifiersMessage: { message: Classifiers.Message },
   GotChatMessage: { message: ChatArea.Message },
 })
 

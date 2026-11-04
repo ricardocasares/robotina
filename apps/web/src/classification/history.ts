@@ -1,4 +1,4 @@
-import { Array, Effect, Option, Record, pipe } from 'effect'
+import { Array, Effect, HashSet, Option, Record, pipe } from 'effect'
 
 import type { MessageStore, MessageStoreError } from '@robotina/whatsapp'
 
@@ -6,7 +6,7 @@ import type { ChatJid, ChatKind } from '../domain/chatJid'
 import { type ChatMessage, fromStored } from '../domain/chatMessage'
 import { isEligible } from '../domain/classificationInput'
 import * as Directory from '../domain/directory'
-import { type Job, jobOfMessage } from './store'
+import { type Job, jobKeyOf, jobOfMessage } from './store'
 
 /**
  * The messages a run over history scores: every eligible message (incoming,
@@ -91,3 +91,23 @@ export const jobsSince = (
   Effect.forEach(jidsOf(directory), jid =>
     jobsOfJid(messages, jid, since),
   ).pipe(Effect.map(Array.flatten))
+
+/**
+ * The jobs that at least one classifier has not scored: a job drops out only
+ * when every set of scored keys (one per enabled classifier, `jobKeyOf` the
+ * messages it holds a verdict for) has it. With no sets there is no
+ * classifier to answer, so nothing is left to do.
+ */
+export const unansweredBy = (
+  jobs: ReadonlyArray<Job>,
+  scoredKeySets: ReadonlyArray<HashSet.HashSet<string>>,
+): ReadonlyArray<Job> =>
+  Array.isReadonlyArrayEmpty(scoredKeySets)
+    ? []
+    : Array.filter(
+        jobs,
+        job =>
+          !Array.every(scoredKeySets, scored =>
+            HashSet.has(scored, jobKeyOf(job)),
+          ),
+      )

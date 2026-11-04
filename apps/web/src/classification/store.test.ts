@@ -8,6 +8,8 @@ import {
   Fiber,
   Layer,
   Option,
+  Order,
+  Schema,
   Scope,
   Stream,
   SubscriptionRef,
@@ -18,8 +20,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PgliteClient } from '@effect/sql-pglite'
 
 import { type ChatJid, decode } from '../domain/chatJid'
-import { Range, type Run, finish, start } from '../domain/classificationRun'
-import { type Classifier, Kind } from '../domain/classifier'
+import { Range, Run, finish, start } from '../domain/classificationRun'
+import { Classifier, Kind } from '../domain/classifier'
 import { Target } from '../domain/classifierFilter'
 import { Outcome, type TestCase, make } from '../domain/classifierTest'
 import { Answer, type Verdict } from '../domain/verdict'
@@ -71,6 +73,7 @@ const classifierOf = (
   kind: Kind.YesNo({ maybeYes: Option.none(), maybeNo: Option.none() }),
   isEnabled: true,
   showsInChat: true,
+  hue: 200,
   version,
   updatedAt: 0,
 })
@@ -94,10 +97,9 @@ const testOf = (id: string, classifierId: string): TestCase =>
     createdAt: 100,
   })
 
-const runOf = (id: string, classifierId: string, startedAt: number): Run =>
+const runOf = (id: string, startedAt: number): Run =>
   start({
     id,
-    classifierId,
     range: Range.Days({ days: 7 }),
     nowSeconds: startedAt,
     total: 3,
@@ -379,7 +381,7 @@ const behaviour = (
         }),
       ))
 
-    it('deletes a classifier`s test cases and runs with it', () =>
+    it('deletes a classifier`s test cases with it and keeps the runs', () =>
       withStore(
         Effect.gen(function* () {
           const store = yield* ClassificationStore
@@ -388,16 +390,12 @@ const behaviour = (
             classifierOf('urgent', 1),
           ])
           yield* store.saveTests([testOf('a', 'area'), testOf('b', 'urgent')])
-          yield* store.saveRun(runOf('r1', 'area', 100))
-          yield* store.saveRun(runOf('r2', 'urgent', 100))
+          yield* store.saveRun(runOf('r1', 100))
 
           yield* store.deleteClassifier('area')
 
           expect(yield* store.tests).toEqual([testOf('b', 'urgent')])
-          expect(yield* store.latestRunOf('area')).toEqual(Option.none())
-          expect(yield* store.latestRunOf('urgent')).toEqual(
-            Option.some(runOf('r2', 'urgent', 100)),
-          )
+          expect(yield* store.latestRun).toEqual(Option.some(runOf('r1', 100)))
         }),
       ))
 
@@ -406,30 +404,36 @@ const behaviour = (
         Effect.gen(function* () {
           const store = yield* ClassificationStore
           yield* store.saveTests([testOf('a', 'area')])
-          yield* store.saveRun(runOf('r1', 'area', 100))
+          yield* store.saveRun(runOf('r1', 100))
 
           yield* store.clear
 
           expect(yield* store.tests).toEqual([testOf('a', 'area')])
-          expect(yield* store.latestRunOf('area')).toEqual(Option.none())
+          expect(yield* store.latestRun).toEqual(Option.none())
         }),
       ))
 
-    it('hands back the latest run of a classifier', () =>
+    it('has no latest run before one was saved', () =>
       withStore(
         Effect.gen(function* () {
           const store = yield* ClassificationStore
-          yield* store.saveRun(runOf('r1', 'area', 100))
-          yield* store.saveRun(runOf('r2', 'area', 300))
-          yield* store.saveRun(runOf('r3', 'area', 200))
-          const finished = finish(runOf('r2', 'area', 300), 400)
+
+          expect(yield* store.latestRun).toEqual(Option.none())
+        }),
+      ))
+
+    it('hands back the latest run', () =>
+      withStore(
+        Effect.gen(function* () {
+          const store = yield* ClassificationStore
+          yield* store.saveRun(runOf('r1', 100))
+          yield* store.saveRun(runOf('r2', 300))
+          yield* store.saveRun(runOf('r3', 200))
+          const finished = finish(runOf('r2', 300), 400)
 
           yield* store.saveRun(finished)
 
-          expect(yield* store.latestRunOf('area')).toEqual(
-            Option.some(finished),
-          )
-          expect(yield* store.latestRunOf('urgent')).toEqual(Option.none())
+          expect(yield* store.latestRun).toEqual(Option.some(finished))
         }),
       ))
 
@@ -756,6 +760,260 @@ describe('the SQL layer', () => {
         expect(yield* store.requeueStale('area')).toBe(2)
 
         expect(yield* store.dequeue(10)).toEqual([a, b])
+      }),
+    ))
+
+  const classifierJson = Schema.fromJsonString(Schema.toCodecJson(Classifier))
+
+  const runJson = Schema.fromJsonString(Schema.toCodecJson(Run))
+
+  /** A classifier row as an earlier version wrote it: without a hue, and with the answer hues it used to keep when `stale` is true. */
+  const legacyRow = (classifier: Classifier, stale: boolean) =>
+    Effect.map(Schema.encodeEffect(classifierJson)(classifier), data => {
+      const { hue: _hue, ...rest } = JSON.parse(data)
+
+      return JSON.stringify(
+        stale ? { ...rest, answerHues: { yes: 100, no: 250 } } : rest,
+      )
+    })
+
+  const insertClassifierRows = (
+    sql: SqlClient.SqlClient,
+    rows: ReadonlyArray<Readonly<{ id: string; data: string }>>,
+  ) =>
+    Effect.forEach(
+      rows,
+      ({ id, data }) =>
+        sql`INSERT INTO app_classifiers (id, data) VALUES (${id}, ${data})`,
+      { discard: true },
+    )
+
+  const loadedClassifiers = (sql: SqlClient.SqlClient) =>
+    Effect.gen(function* () {
+      const built = yield* Layer.build(
+        Layer.fresh(ClassificationStore.layerSql).pipe(
+          Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
+        ),
+      )
+
+      return yield* SubscriptionRef.get(
+        Context.get(built, ClassificationStore).classifiers,
+      )
+    })
+
+  const storedData = (sql: SqlClient.SqlClient) =>
+    sql<{ data: string }>`SELECT data FROM app_classifiers ORDER BY id`.pipe(
+      Effect.map(rows => Array.map(rows, ({ data }) => JSON.parse(data))),
+    )
+
+  const failOnWrite = (sql: SqlClient.SqlClient) =>
+    Effect.gen(function* () {
+      yield* sql`CREATE OR REPLACE FUNCTION fail_on_write() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'written'; END; $$ LANGUAGE plpgsql`
+      yield* sql`CREATE TRIGGER fail_on_write BEFORE INSERT OR UPDATE OR DELETE ON app_classifiers FOR EACH ROW EXECUTE FUNCTION fail_on_write()`
+    })
+
+  const isOutsideReds = (hue: number): boolean => hue < 5 || hue > 44
+
+  it('gives a row stored without a hue one when it builds, writes it back and keeps it on a rebuild', () =>
+    withStore(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const area = classifierOf('area', 1)
+        const old = yield* legacyRow(area, false)
+        yield* insertClassifierRows(sql, [{ id: area.id, data: old }])
+        expect(Object.keys(JSON.parse(old))).not.toContain('hue')
+
+        const loaded = yield* loadedClassifiers(sql)
+        const hue = loaded[0]?.hue ?? -1
+
+        expect(loaded).toEqual([{ ...area, hue }])
+        expect(Number.isInteger(hue)).toBe(true)
+        expect(isOutsideReds(hue)).toBe(true)
+        expect(yield* storedData(sql)).toEqual([{ ...JSON.parse(old), hue }])
+
+        expect(yield* loadedClassifiers(sql)).toEqual([{ ...area, hue }])
+        expect(yield* loadedClassifiers(sql)).toEqual([{ ...area, hue }])
+        expect(yield* storedData(sql)).toEqual([{ ...JSON.parse(old), hue }])
+      }),
+    ))
+
+  it('gives rows stored without a hue different ones, outside the reds', () =>
+    withStore(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const legacy = Array.map(['a', 'b', 'c', 'd', 'e'], id =>
+          classifierOf(id, 1),
+        )
+        const rows = yield* Effect.forEach(legacy, classifier =>
+          Effect.map(legacyRow(classifier, false), data => ({
+            id: classifier.id,
+            data,
+          })),
+        )
+        yield* insertClassifierRows(sql, rows)
+
+        const hues = Array.map(yield* loadedClassifiers(sql), ({ hue }) => hue)
+
+        expect(hues).toHaveLength(5)
+        expect(Array.dedupe(hues)).toHaveLength(5)
+        expect(Array.every(hues, isOutsideReds)).toBe(true)
+        expect(Array.map(yield* storedData(sql), ({ hue }) => hue)).toEqual(
+          Array.map(
+            Array.sort(
+              yield* loadedClassifiers(sql),
+              Order.mapInput(Order.String, ({ id }: Classifier) => id),
+            ),
+            ({ hue }) => hue,
+          ),
+        )
+      }),
+    ))
+
+  it('gives the rows without a hue the same ones whatever order the database returns them in', () =>
+    withStore(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const rows = yield* Effect.forEach(
+          Array.map(['c', 'a', 'b'], id => classifierOf(id, 1)),
+          classifier =>
+            Effect.map(legacyRow(classifier, false), data => ({
+              id: classifier.id,
+              data,
+            })),
+        )
+        yield* insertClassifierRows(sql, rows)
+
+        const hueById = (classifiers: ReadonlyArray<Classifier>) =>
+          Array.map(
+            Array.sort(
+              classifiers,
+              Order.mapInput(Order.String, ({ id }: Classifier) => id),
+            ),
+            ({ id, hue }) => [id, hue],
+          )
+
+        const first = hueById(yield* loadedClassifiers(sql))
+        yield* sql`DELETE FROM app_classifiers`
+        yield* insertClassifierRows(sql, Array.reverse(rows))
+
+        expect(hueById(yield* loadedClassifiers(sql))).toEqual(first)
+      }),
+    ))
+
+  it('does not write a row that has a hue', () =>
+    withStore(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const area = { ...classifierOf('area', 1), hue: 123 }
+        const data = yield* Schema.encodeEffect(classifierJson)(area)
+        yield* insertClassifierRows(sql, [{ id: area.id, data }])
+        yield* failOnWrite(sql)
+
+        expect(yield* loadedClassifiers(sql)).toEqual([area])
+        expect(yield* storedData(sql)).toEqual([JSON.parse(data)])
+      }),
+    ))
+
+  it('keeps the hue of the rows that have one and gives the others one away from it', () =>
+    withStore(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const kept = { ...classifierOf('a', 1), hue: 100 }
+        const keptData = yield* Schema.encodeEffect(classifierJson)(kept)
+        const oldData = yield* legacyRow(classifierOf('b', 1), false)
+        yield* insertClassifierRows(sql, [
+          { id: 'a', data: keptData },
+          { id: 'b', data: oldData },
+        ])
+
+        const [first, second] = yield* loadedClassifiers(sql)
+        const [a, b] = first?.id === 'a' ? [first, second] : [second, first]
+
+        expect(a?.hue).toBe(100)
+        expect(Math.abs((b?.hue ?? 0) - 100)).toBeGreaterThanOrEqual(100)
+      }),
+    ))
+
+  it('ignores the answer hues an earlier version stored beside the classifier, and drops them when it saves', () =>
+    withStore(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const area = classifierOf('area', 1)
+        const data = JSON.stringify({
+          ...JSON.parse(yield* Schema.encodeEffect(classifierJson)(area)),
+          answerHues: { yes: 100, no: 250 },
+        })
+        yield* insertClassifierRows(sql, [{ id: area.id, data }])
+        yield* failOnWrite(sql)
+
+        const loaded = yield* loadedClassifiers(sql)
+
+        expect(loaded).toEqual([area])
+        expect(Object.keys(loaded[0] ?? {})).not.toContain('answerHues')
+        expect(yield* storedData(sql)).toEqual([JSON.parse(data)])
+
+        yield* sql`DROP TRIGGER fail_on_write ON app_classifiers`
+        const store = yield* ClassificationStore
+        yield* store.saveClassifier(area)
+
+        const [saved] = yield* storedData(sql)
+
+        expect(saved).toBeDefined()
+        expect(saved.hue).toBe(area.hue)
+        expect(Object.keys(saved)).not.toContain('answerHues')
+        expect(yield* loadedClassifiers(sql)).toEqual([area])
+      }),
+    ))
+
+  it('gives a row with stale answer hues and no hue a hue and drops the answer hues', () =>
+    withStore(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const area = classifierOf('area', 1)
+        yield* insertClassifierRows(sql, [
+          { id: area.id, data: yield* legacyRow(area, true) },
+        ])
+
+        const [loaded] = yield* loadedClassifiers(sql)
+        const [saved] = yield* storedData(sql)
+
+        expect(loaded?.hue).toBeDefined()
+        expect(saved.hue).toBe(loaded?.hue)
+        expect(Object.keys(loaded ?? {})).not.toContain('answerHues')
+        expect(Object.keys(saved)).not.toContain('answerHues')
+      }),
+    ))
+
+  it('reads a run stored with the classifier it once belonged to', () =>
+    withStore(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const run = runOf('old', 100)
+        const data = JSON.stringify({
+          ...JSON.parse(yield* Schema.encodeEffect(runJson)(run)),
+          classifierId: 'area',
+        })
+        yield* sql`INSERT INTO app_classification_runs (id, classifier_id, data) VALUES (${run.id}, ${'area'}, ${data})`
+        const store = yield* ClassificationStore
+
+        expect(yield* store.latestRun).toEqual(Option.some(run))
+      }),
+    ))
+
+  it('writes a run without a classifier and deleting a classifier leaves it', () =>
+    withStore(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const store = yield* ClassificationStore
+        yield* store.saveClassifier(classifierOf('area', 1))
+        yield* store.saveRun(runOf('r1', 100))
+
+        yield* store.deleteClassifier('area')
+
+        const rows = yield* sql<{
+          id: string
+        }>`SELECT id FROM app_classification_runs`
+        expect(rows).toEqual([{ id: 'r1' }])
       }),
     ))
 

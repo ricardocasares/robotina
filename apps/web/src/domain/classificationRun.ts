@@ -6,10 +6,10 @@ import { ClassifierId, Kind } from './classifier'
 
 /**
  * A run over history: the person asks for the messages of a range to be
- * scored, from the History tab of one classifier. The run is a row plus the
- * jobs queued under its id; the worker drains them like any other, so the
- * run's progress is how many of its jobs are left. When none are, the tab
- * reads the distribution of the classifier's answers over the range.
+ * scored. The run is a row plus the jobs queued under its id; the worker
+ * drains them like any other, scoring every enabled classifier for each, so
+ * a run belongs to no classifier in particular and its progress is how many
+ * of its jobs are left.
  */
 
 export const RunId = Schema.String
@@ -63,8 +63,6 @@ export type Status = typeof Status.Type
 
 export const Run = Schema.Struct({
   id: RunId,
-  /** The classifier whose History tab started it; the worker scores every enabled one. */
-  classifierId: ClassifierId,
   range: Range,
   /** The range's earliest timestamp when the run started, seconds. */
   since: Schema.Int,
@@ -78,7 +76,6 @@ export type Run = typeof Run.Type
 
 export type Fields = Readonly<{
   id: RunId
-  classifierId: ClassifierId
   range: Range
   nowSeconds: number
   total: number
@@ -87,7 +84,6 @@ export type Fields = Readonly<{
 /** A run that has just queued its messages. */
 export const start = (fields: Fields): Run => ({
   id: fields.id,
-  classifierId: fields.classifierId,
   range: fields.range,
   since: sinceOf(fields.range, fields.nowSeconds),
   startedAt: fields.nowSeconds,
@@ -166,6 +162,26 @@ export const distribution = (
 
 export const totalOf = (buckets: ReadonlyArray<Bucket>): number =>
   Array.reduce(buckets, 0, (sum, bucket) => sum + bucket.count)
+
+/** How one classifier answered the messages of a range. */
+export const Answers = Schema.Struct({
+  classifierId: ClassifierId,
+  buckets: Schema.Array(Bucket),
+})
+export type Answers = typeof Answers.Type
+
+/** The buckets of a classifier among the answers read; none when it was not read (it was off, or is new). */
+export const bucketsOf = (
+  answers: ReadonlyArray<Answers>,
+  classifierId: ClassifierId,
+): ReadonlyArray<Bucket> =>
+  pipe(
+    Array.findFirst(answers, entry => entry.classifierId === classifierId),
+    Option.match({
+      onNone: () => Array.empty<Bucket>(),
+      onSome: entry => entry.buckets,
+    }),
+  )
 
 /** A rough cost of a message on a GPU, before a run has measured anything. */
 export const SECONDS_PER_MESSAGE = 0.5

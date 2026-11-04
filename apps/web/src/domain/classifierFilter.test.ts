@@ -37,6 +37,7 @@ const priority: Classifier = {
   }),
   isEnabled: true,
   showsInChat: true,
+  hue: 200,
   version: 1,
   updatedAt: 0,
 }

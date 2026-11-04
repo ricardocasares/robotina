@@ -23,7 +23,14 @@ import { Answer } from '../domain/verdict'
 import { ChatStore } from '../whatsapp/chatStore'
 import { FIXTURE_CLASSIFIERS } from './fixture'
 import { ClassificationStore, type Job, MAX_ATTEMPTS } from './store'
-import { type Decide, classify, drainOnce, run } from './worker'
+import {
+  type Decide,
+  NO_CLASSIFIER,
+  classify,
+  drainOnce,
+  maybeMissingModel,
+  run,
+} from './worker'
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -259,8 +266,21 @@ describe('run', () => {
         const states = yield* Fiber.join(fiber)
 
         expect(states).toEqual([
-          ClassificationState.Off({ reason: 'no classifier is enabled' }),
+          ClassificationState.Off({ reason: NO_CLASSIFIER }),
         ])
       }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
     ))
+})
+
+describe('maybeMissingModel', () => {
+  it('names the model an off reason says is not downloaded', () => {
+    expect(maybeMissingModel('kev 0.6B is not downloaded')).toEqual(
+      Option.some('kev 0.6B'),
+    )
+  })
+
+  it('is none for any other reason, the one for no enabled classifier included', () => {
+    expect(maybeMissingModel(NO_CLASSIFIER)).toEqual(Option.none())
+    expect(maybeMissingModel('the engine is starting')).toEqual(Option.none())
+  })
 })

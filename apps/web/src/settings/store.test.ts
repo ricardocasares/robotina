@@ -5,6 +5,7 @@ import {
   Exit,
   Fiber,
   Layer,
+  Option,
   Scope,
   Stream,
   SubscriptionRef,
@@ -16,14 +17,21 @@ import { PgliteClient } from '@effect/sql-pglite'
 
 import {
   DEFAULTS,
+  maybeGeneratorModelId,
   withBusinessDescription,
   withDecisionModel,
+  withGeneratorModel,
 } from '../domain/appSettings'
 import { SettingsStore } from './store'
 
 const changed = withBusinessDescription(
   withDecisionModel(DEFAULTS, 'onnx-community/kev-4b-ONNX'),
   'a dental clinic',
+)
+
+const withGenerator = withGeneratorModel(
+  changed,
+  Option.some('onnx-community/gemma-4-E2B-it-ONNX'),
 )
 
 // ---------------------------------------------------------------------------
@@ -50,6 +58,19 @@ const behaviour = (
           const store = yield* SettingsStore
           yield* store.save(changed)
           expect(yield* SubscriptionRef.get(store.settings)).toEqual(changed)
+        }),
+      ))
+
+    it('holds a language model choice that was saved', () =>
+      withStore(
+        Effect.gen(function* () {
+          const store = yield* SettingsStore
+          yield* store.save(withGenerator)
+
+          const settings = yield* SubscriptionRef.get(store.settings)
+          expect(maybeGeneratorModelId(settings)).toEqual(
+            Option.some('onnx-community/gemma-4-E2B-it-ONNX'),
+          )
         }),
       ))
 
@@ -137,7 +158,7 @@ describe('the SQL layer', () => {
         yield* store.save(changed)
 
         const again = yield* Layer.build(
-          SettingsStore.layerSql.pipe(
+          Layer.fresh(SettingsStore.layerSql).pipe(
             Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
           ),
         )
@@ -145,6 +166,48 @@ describe('the SQL layer', () => {
         expect(
           yield* SubscriptionRef.get(
             Context.get(again, SettingsStore).settings,
+          ),
+        ).toEqual(changed)
+      }),
+    ))
+
+  it('reads back a language model choice a store saved', () =>
+    withStore(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const store = yield* SettingsStore
+        yield* store.save(withGenerator)
+
+        const again = yield* Layer.build(
+          Layer.fresh(SettingsStore.layerSql).pipe(
+            Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
+          ),
+        )
+
+        expect(
+          yield* SubscriptionRef.get(
+            Context.get(again, SettingsStore).settings,
+          ),
+        ).toEqual(withGenerator)
+      }),
+    ))
+
+  it('reads a row saved before the language model choice with its other settings intact', () =>
+    withStore(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        yield* sql`CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, data TEXT)`
+        yield* sql`INSERT INTO app_settings (key, data) VALUES ('app', '{"classification":{"modelId":"onnx-community/kev-4b-ONNX"},"business":{"description":"a dental clinic"}}')`
+
+        const built = yield* Layer.build(
+          Layer.fresh(SettingsStore.layerSql).pipe(
+            Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
+          ),
+        )
+
+        expect(
+          yield* SubscriptionRef.get(
+            Context.get(built, SettingsStore).settings,
           ),
         ).toEqual(changed)
       }),
@@ -158,7 +221,7 @@ describe('the SQL layer', () => {
         yield* sql`INSERT INTO app_settings (key, data) VALUES ('app', '{"old": true}')`
 
         const built = yield* Layer.build(
-          SettingsStore.layerSql.pipe(
+          Layer.fresh(SettingsStore.layerSql).pipe(
             Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
           ),
         )

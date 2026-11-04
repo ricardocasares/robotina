@@ -21,7 +21,7 @@ import {
   within,
 } from 'foldkit/scene'
 import { modifyFields } from 'foldkit/struct'
-import { describe, test } from 'vitest'
+import { describe, expect as expectValue, test } from 'vitest'
 
 import { AnchorPopover, PortalPopoverBackdrop } from '@foldkit/ui/popover'
 import { Animation, Popover } from '@robotina/ui'
@@ -39,6 +39,7 @@ import {
   type ClassifierId,
   findById,
 } from '../../../domain/classifier'
+import { answerHue } from '../../../domain/classifierColor'
 import * as ClassifierFilter from '../../../domain/classifierFilter'
 import * as Contact from '../../../domain/contact'
 import * as Directory from '../../../domain/directory'
@@ -1089,6 +1090,57 @@ describe('the verdict filter', () => {
       expect(titleAt(0)).toHaveText('Ben Turner'),
       expect(inRow('Ben Turner', text('Área: soporte 90%'))).toExist(),
     )
+  })
+
+  const area = classifierOf('area')
+
+  const answerHueOf = (label: string): number => answerHue(area, label)
+
+  test('colours the verdict of a row with the hue of its answer and the chip of the filter with the hue of their classifier', () => {
+    const verdictBadge = inRow('Ana Souza', selector('[data-slot="badge"]'))
+    const filterChip = filter(all.selector('[data-slot="badge"]'), {
+      hasText: 'Área: ventas ≥ 60%',
+    })
+
+    scene(
+      { update, view: classifierView },
+      given(filtered('area', 'ventas')),
+      expect(verdictBadge).toHaveAttr('data-variant', 'tint'),
+      expect(verdictBadge).toHaveAttr('data-tint', ''),
+      expect(verdictBadge).toHaveStyle(
+        '--tint-hue',
+        `${answerHueOf('ventas')}`,
+      ),
+      expect(first(filterChip)).toHaveAttr('data-variant', 'tint'),
+      expect(first(filterChip)).toHaveAttr('data-tint', ''),
+      expect(first(filterChip)).toHaveStyle('--tint-hue', `${area.hue}`),
+    )
+  })
+
+  test('starts the verdict of a row with a dot of its classifier', () => {
+    scene(
+      { update, view: classifierView },
+      given(filtered('area', 'ventas')),
+      expect(
+        inRow('Ana Souza', selector('[data-slot="tint-dot"]')),
+      ).toHaveStyle('--tint-hue', `${area.hue}`),
+    )
+  })
+
+  test('colours two answers of the same classifier differently', () => {
+    scene(
+      { update, view: classifierView },
+      given(filtered('area', 'soporte')),
+      expect(inRow('Ben Turner', selector('[data-slot="badge"]'))).toHaveStyle(
+        '--tint-hue',
+        `${answerHueOf('soporte')}`,
+      ),
+      expect(
+        inRow('Ben Turner', selector('[data-slot="tint-dot"]')),
+      ).toHaveStyle('--tint-hue', `${area.hue}`),
+    )
+
+    expectValue(answerHueOf('soporte')).not.toBe(answerHueOf('ventas'))
   })
 
   test('finds a verdict filed under the LID of a chat', () => {

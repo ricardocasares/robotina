@@ -21,8 +21,9 @@ import { describeStartFailure, managedResources } from './managedResource'
 import { Message } from './message'
 import type { Model } from './model'
 import * as ChatArea from './page/chat/page'
+import * as Classifiers from './page/classifiers/page'
 import * as Settings from './page/settings/page'
-import { AppRoute } from './route'
+import { AppRoute, type ClassifiersRoute } from './route'
 import {
   EvictOtherTab,
   ForgetAccount,
@@ -33,6 +34,7 @@ import {
   WaitBeforeReconnect,
   enterRoute,
   foldChatOutMessage,
+  foldClassifiersOutMessage,
   foldSettingsOutMessage,
   update,
 } from './update'
@@ -67,6 +69,7 @@ const startingModel: Model = {
   session: SessionState.Idle(),
   shell: Shell.init({ isCollapsed: false }),
   maybeSettings: Option.none(),
+  maybeClassifiers: Option.none(),
   chat: ChatArea.init(),
 }
 
@@ -346,6 +349,228 @@ describe('settings page OutMessages', () => {
     )(failedModel)
 
     expect(restarted.model.engine).toStrictEqual(EngineState.Starting())
+  })
+})
+
+describe('the Classifiers area', () => {
+  const listRoute = AppRoute.Classifiers()
+  const testsRoute = AppRoute.ClassifierTests({ classifier: Option.none() })
+
+  const classifiersRoutes: ReadonlyArray<ClassifiersRoute> = [
+    listRoute,
+    AppRoute.ClassifierNew(),
+    AppRoute.ClassifierEdit({ id: 'area' }),
+    testsRoute,
+    AppRoute.ClassifierHistory(),
+  ]
+
+  const databaseReady: Model = modifyFields(startingModel, {
+    database: () => DatabaseState.Ready({ link: Link.Unlinked() }),
+  })
+
+  const enterCommandNames = (route: ClassifiersRoute): ReadonlyArray<string> =>
+    commandNames(Classifiers.enterRoute(Classifiers.init(), route).commands)
+
+  const areaRefreshCommandNames = (): ReadonlyArray<string> =>
+    commandNames(Classifiers.refresh(Classifiers.init()).commands)
+
+  test('every one of its addresses builds the area`s Model, and the settings one stays unbuilt', () => {
+    const entered = Array.map(classifiersRoutes, route =>
+      enterRoute(startingModel, route),
+    )
+
+    expect(
+      Array.every(entered, ({ model }) =>
+        Option.isSome(model.maybeClassifiers),
+      ),
+    ).toBe(true)
+    expect(
+      Array.every(entered, ({ model }) => Option.isNone(model.maybeSettings)),
+    ).toBe(true)
+    expect(Array.map(entered, ({ model }) => model.route)).toStrictEqual(
+      classifiersRoutes,
+    )
+  })
+
+  test('its Model is created on entry and kept across visits and between its own pages', () => {
+    const firstVisit = enterRoute(startingModel, listRoute)
+    const betweenPages = enterRoute(firstVisit.model, testsRoute)
+    const awayVisit = enterRoute(betweenPages.model, AppRoute.Home())
+    const secondVisit = enterRoute(awayVisit.model, listRoute)
+
+    expect(Option.isSome(firstVisit.model.maybeClassifiers)).toBe(true)
+    expect(Option.isSome(betweenPages.model.maybeClassifiers)).toBe(true)
+    expect(Option.isSome(awayVisit.model.maybeClassifiers)).toBe(true)
+    expect(Option.isSome(secondVisit.model.maybeClassifiers)).toBe(true)
+  })
+
+  test('the home, settings, chat and not-found routes build no area Model', () => {
+    const others: ReadonlyArray<AppRoute> = [
+      AppRoute.Home(),
+      languageRoute,
+      AppRoute.SettingsWhatsApp(),
+      AppRoute.Chat({ classifier: Option.none(), target: Option.none() }),
+      AppRoute.NotFound({ path: '/nowhere' }),
+    ]
+
+    expect(
+      Array.every(others, route =>
+        Option.isNone(enterRoute(startingModel, route).model.maybeClassifiers),
+      ),
+    ).toBe(true)
+  })
+
+  test('entering an address reads the list and the settings of the area, whatever the state of the database', () => {
+    expect(
+      commandNames(enterRoute(startingModel, listRoute).commands),
+    ).toStrictEqual(enterCommandNames(listRoute))
+    expect(
+      commandNames(enterRoute(databaseReady, testsRoute).commands),
+    ).toStrictEqual(enterCommandNames(testsRoute))
+    expect(enterCommandNames(listRoute)).toContain('LoadClassifiers')
+  })
+
+  test('moving to another of its addresses reads the list again and keeps the Model', () => {
+    const onList = enterRoute(databaseReady, listRoute)
+    const onTests = enterRoute(onList.model, testsRoute)
+
+    expect(commandNames(onTests.commands)).toContain('LoadClassifiers')
+    expect(onTests.model.route).toStrictEqual(testsRoute)
+  })
+
+  test('it never asks the settings area to refresh', () => {
+    const entered = enterRoute(readyModel, listRoute)
+
+    expect(refreshCommandNames()).toStrictEqual([
+      'CheckCache',
+      'EstimateStorage',
+    ])
+    expect(commandNames(entered.commands)).not.toContain('CheckCache')
+    expect(commandNames(entered.commands)).not.toContain('EstimateStorage')
+    expect(Option.isNone(entered.model.maybeSettings)).toBe(true)
+  })
+
+  test('a database that opens while it is shown reads the list then', () => {
+    const opened = update(
+      enterRoute(startingModel, listRoute).model,
+      Message.StartedDatabase({ link: Link.Unlinked() }),
+    )
+
+    expect(commandNames(opened.commands)).toStrictEqual(
+      areaRefreshCommandNames(),
+    )
+    expect(areaRefreshCommandNames()).toContain('LoadClassifiers')
+  })
+
+  test('a database that opens elsewhere does not read it', () => {
+    const opened = update(
+      enterRoute(startingModel, AppRoute.Home()).model,
+      Message.StartedDatabase({ link: Link.Unlinked() }),
+    )
+
+    expect(commandNames(opened.commands)).not.toContain('LoadClassifiers')
+  })
+
+  test('the engine becoming ready reads the list again while it is shown and the database is ready', () => {
+    const shown = update(
+      enterRoute(databaseReady, listRoute).model,
+      Message.StartedEngine({ runtime }),
+    )
+    const databaseNotReady = update(
+      enterRoute(startingModel, listRoute).model,
+      Message.StartedEngine({ runtime }),
+    )
+    const elsewhere = update(
+      enterRoute(databaseReady, AppRoute.Home()).model,
+      Message.StartedEngine({ runtime }),
+    )
+
+    expect(commandNames(shown.commands)).toStrictEqual(
+      areaRefreshCommandNames(),
+    )
+    expect(commandNames(databaseNotReady.commands)).toStrictEqual([])
+    expect(commandNames(elsewhere.commands)).toStrictEqual([])
+  })
+
+  test('an address the area asks for is navigated to', () => {
+    const asked = foldClassifiersOutMessage(
+      Classifiers.OutMessage.RequestedNavigate({ href: '/classifiers' }),
+    )(readyModel)
+
+    expect(asked.model).toStrictEqual(readyModel)
+    expect(commandNames(asked.commands)).toStrictEqual(['NavigateInternal'])
+    expect(
+      Array.map(asked.commands ?? [], command => command.args),
+    ).toStrictEqual([{ url: '/classifiers' }])
+  })
+
+  test('the area`s own Messages reach its Model', () => {
+    const entered = enterRoute(startingModel, listRoute)
+    const toggled = update(
+      entered.model,
+      Message.GotClassifiersMessage({
+        message: Classifiers.Message.ToggledAdvanced({ isOpen: true }),
+      }),
+    )
+
+    expect(
+      Option.map(toggled.model.maybeClassifiers, area => area.isAdvancedOpen),
+    ).toStrictEqual(Option.some(true))
+  })
+
+  test('boot on /classifiers builds the area and reads the list', () => {
+    const booted = init(
+      {
+        theme: { preference: 'System', systemTheme: 'Light' },
+        shell: { isCollapsed: false },
+        connectivity: 'Online',
+      },
+      urlOf('/classifiers/tests'),
+    )
+
+    expect(booted.model.route).toStrictEqual(testsRoute)
+    expect(Option.isSome(booted.model.maybeClassifiers)).toBe(true)
+    expect(commandNames(booted.commands)).toContain('LoadClassifiers')
+  })
+
+  test('/classifiers/tests?classifier=<id> reaches the area as a filter', () => {
+    const entered = update(
+      startingModel,
+      Message.ChangedUrl({
+        url: {
+          ...urlOf('/classifiers/tests'),
+          search: Option.some('classifier=area'),
+        },
+      }),
+    )
+
+    expect(entered.model.route).toStrictEqual(
+      AppRoute.ClassifierTests({ classifier: Option.some('area') }),
+    )
+    expect(
+      Option.map(entered.model.maybeClassifiers, area => area.maybeTarget),
+    ).toStrictEqual(
+      Option.some(
+        Option.some(
+          Classifiers.Target.Tests({ maybeClassifierId: Option.some('area') }),
+        ),
+      ),
+    )
+  })
+
+  test('an old settings address for the classifiers is not found', () => {
+    story(
+      update,
+      given(startingModel),
+      message(Message.ChangedUrl({ url: urlOf('/settings/classifiers') })),
+      model(model => {
+        expect(model.route).toStrictEqual(
+          AppRoute.NotFound({ path: '/settings/classifiers' }),
+        )
+        expect(Option.isNone(model.maybeClassifiers)).toBe(true)
+      }),
+      Command.expectNone(),
+    )
   })
 })
 

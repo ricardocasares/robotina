@@ -24,18 +24,18 @@ import { DEFAULT_KIND, ModelKind } from './domain/modelCatalogue'
  * is one tab of the Models page, so a tab is a link and a reload keeps it.
  * `SettingsWhatsApp` (`/settings/whatsapp`) is the WhatsApp section: the
  * link page, or the linked account's details and the unlink.
- * `SettingsClassifiers` (`/settings/classifiers`) is the Classifiers
- * section's list, `SettingsClassifierNew` (`/settings/classifiers/new`) the
- * editor for a fresh classifier and `SettingsClassifier`
- * (`/settings/classifiers/<id>`) the editor of a stored one, its Define
- * tab; `SettingsClassifierTests` (`/settings/classifiers/<id>/tests`) and
- * `SettingsClassifierHistory` (`/settings/classifiers/<id>/history`) are
- * its other two tabs, so a tab is a link and a reload keeps it. `new` is
- * matched before an id, so no classifier can be addressed as `new`.
+ * `Classifiers` (`/classifiers`) is the Classifiers area's list,
+ * `ClassifierNew` (`/classifiers/new`) the editor for a fresh classifier and
+ * `ClassifierEdit` (`/classifiers/<id>`) the editor of a stored one.
+ * `ClassifierTests` (`/classifiers/tests`) is every classifier's tests; with
+ * `?classifier=<id>` the page opens filtered to that classifier.
+ * `ClassifierHistory` (`/classifiers/history`) is the run over the stored
+ * messages. `new`, `tests` and `history` are matched before an id, so no
+ * classifier can be addressed by them.
  * `Chat` (`/chat`) is the chat area with no chat open; with
  * `?classifier=<id>&target=<key>` it opens with the list filtered to that
  * classifier's answer (a `ClassifierFilter.targetKey`), which is how a
- * History tab's distribution row shows what landed under an answer.
+ * history result shows what landed under an answer.
  * `ChatThread` (`/chat/<jid>`) is the area with that chat open; the JID is
  * a `ChatJid`, so a malformed address is `NotFound` rather than an empty
  * conversation.
@@ -45,11 +45,11 @@ export const AppRoute = defineRouteUnion({
   Settings: {},
   SettingsModels: { kind: ModelKind },
   SettingsWhatsApp: {},
-  SettingsClassifiers: {},
-  SettingsClassifierNew: {},
-  SettingsClassifier: { id: ClassifierId },
-  SettingsClassifierTests: { id: ClassifierId },
-  SettingsClassifierHistory: { id: ClassifierId },
+  Classifiers: {},
+  ClassifierNew: {},
+  ClassifierEdit: { id: ClassifierId },
+  ClassifierTests: { classifier: Schema.Option(ClassifierId) },
+  ClassifierHistory: {},
   Chat: {
     classifier: Schema.Option(ClassifierId),
     target: Schema.Option(Schema.String),
@@ -65,22 +65,17 @@ export const SettingsRoute = AppRoute.subset([
   'Settings',
   'SettingsModels',
   'SettingsWhatsApp',
-  'SettingsClassifiers',
-  'SettingsClassifierNew',
-  'SettingsClassifier',
-  'SettingsClassifierTests',
-  'SettingsClassifierHistory',
 ])
 
 export type SettingsRoute = typeof SettingsRoute.Type
 
-/** The routes the Classifiers section renders. */
+/** The routes the Classifiers area renders. */
 export const ClassifiersRoute = AppRoute.subset([
-  'SettingsClassifiers',
-  'SettingsClassifierNew',
-  'SettingsClassifier',
-  'SettingsClassifierTests',
-  'SettingsClassifierHistory',
+  'Classifiers',
+  'ClassifierNew',
+  'ClassifierEdit',
+  'ClassifierTests',
+  'ClassifierHistory',
 ])
 
 export type ClassifiersRoute = typeof ClassifiersRoute.Type
@@ -110,40 +105,43 @@ export const settingsWhatsAppRouter = pipe(
   mapTo(AppRoute.SettingsWhatsApp),
 )
 
-export const settingsClassifiersRouter = pipe(
-  literal('settings'),
-  slash(literal('classifiers')),
-  mapTo(AppRoute.SettingsClassifiers),
+export const classifiersRouter = pipe(
+  literal('classifiers'),
+  mapTo(AppRoute.Classifiers),
 )
 
-export const settingsClassifierNewRouter = pipe(
-  literal('settings'),
-  slash(literal('classifiers')),
+export const classifierNewRouter = pipe(
+  literal('classifiers'),
   slash(literal('new')),
-  mapTo(AppRoute.SettingsClassifierNew),
+  mapTo(AppRoute.ClassifierNew),
 )
 
-export const settingsClassifierRouter = pipe(
-  literal('settings'),
-  slash(literal('classifiers')),
+export const classifierEditRouter = pipe(
+  literal('classifiers'),
   slash(schemaSegment('id', ClassifierId)),
-  mapTo(AppRoute.SettingsClassifier),
+  mapTo(AppRoute.ClassifierEdit),
 )
 
-export const settingsClassifierTestsRouter = pipe(
-  literal('settings'),
-  slash(literal('classifiers')),
-  slash(schemaSegment('id', ClassifierId)),
+export const classifierTestsRouter = pipe(
+  literal('classifiers'),
   slash(literal('tests')),
-  mapTo(AppRoute.SettingsClassifierTests),
+  query(
+    Schema.Struct({
+      classifier: Schema.OptionFromOptional(ClassifierId),
+    }),
+  ),
+  mapTo(AppRoute.ClassifierTests),
 )
 
-export const settingsClassifierHistoryRouter = pipe(
-  literal('settings'),
-  slash(literal('classifiers')),
-  slash(schemaSegment('id', ClassifierId)),
+/** Every classifier's tests, or with an id the tests of that classifier. */
+export const classifierTestsHref = (
+  maybeClassifierId: Option.Option<ClassifierId> = Option.none(),
+): string => classifierTestsRouter({ classifier: maybeClassifierId })
+
+export const classifierHistoryRouter = pipe(
+  literal('classifiers'),
   slash(literal('history')),
-  mapTo(AppRoute.SettingsClassifierHistory),
+  mapTo(AppRoute.ClassifierHistory),
 )
 
 export const chatRouter = pipe(
@@ -180,12 +178,12 @@ export const chatThreadRouter = pipe(
 const routeParser = oneOf(
   settingsModelsRouter,
   settingsWhatsAppRouter,
-  settingsClassifierNewRouter,
-  settingsClassifierTestsRouter,
-  settingsClassifierHistoryRouter,
-  settingsClassifierRouter,
-  settingsClassifiersRouter,
   settingsRouter,
+  classifierNewRouter,
+  classifierTestsRouter,
+  classifierHistoryRouter,
+  classifierEditRouter,
+  classifiersRouter,
   chatThreadRouter,
   chatRouter,
   homeRouter,

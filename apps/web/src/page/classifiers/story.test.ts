@@ -22,30 +22,35 @@ import { describe, expect, test } from 'vitest'
 import { ModelCache, TransformersClient } from '@robotina/ai-transformers'
 import type { CachedFile } from '@robotina/ai-transformers'
 import { FakeClient } from '@robotina/ai-transformers/testing'
-import { Tabs } from '@robotina/ui'
 import { AuthStore, MessageStore } from '@robotina/whatsapp'
 
-import { Engine } from '../../../ai/engine'
+import { Engine } from '../../ai/engine'
 import {
   ClassificationStore,
   ClassificationStoreError,
-} from '../../../classification/store'
+} from '../../classification/store'
 import {
   type AppSettings,
   DEFAULTS,
+  businessDescription,
+  decisionModelId,
+  maybeGeneratorModelId,
   withBusinessDescription,
   withDecisionModel,
-} from '../../../domain/appSettings'
-import { type Classifier, Kind } from '../../../domain/classifier'
-import { Link } from '../../../domain/session'
-import { settingsClassifiersRouter } from '../../../route'
-import { SettingsStore } from '../../../settings/store'
-import { ChatStore } from '../../../whatsapp/chatStore'
-import { Database } from '../../../whatsapp/database'
+  withGeneratorModel,
+} from '../../domain/appSettings'
+import { type Classifier, Kind } from '../../domain/classifier'
+import { Link } from '../../domain/session'
+import { AppRoute, type ClassifiersRoute, classifiersRouter } from '../../route'
+import { SettingsStore } from '../../settings/store'
+import { ChatStore } from '../../whatsapp/chatStore'
+import { Database } from '../../whatsapp/database'
 import * as Editor from './editor'
+import * as History from './history'
 import {
   CheckDecisionModels,
   LoadClassifiers,
+  LoadExamples,
   LoadSettings,
   Loaded,
   Message,
@@ -53,14 +58,13 @@ import {
   Notice,
   OutMessage,
   RequeueStale,
-  SaveSettings,
+  SaveDecisionModel,
   SettingsSave,
   Target,
   UpdateClassifier,
   classifiersOf,
   enterRoute,
   init,
-  isDescriptionDirty,
   refresh,
   update,
 } from './page'
@@ -78,6 +82,7 @@ const area: Classifier = {
   kind: Kind.Choice({ options: [option('ventas'), option('soporte')] }),
   isEnabled: true,
   showsInChat: true,
+  hue: 200,
   version: 2,
   updatedAt: 1_700_000_000,
 }
@@ -89,11 +94,23 @@ const urgent: Classifier = {
   kind: Kind.YesNo({ maybeYes: Option.none(), maybeNo: Option.none() }),
   isEnabled: false,
   showsInChat: false,
+  hue: 200,
   version: 1,
   updatedAt: 1_700_000_100,
 }
 
-const LIST_HREF = '/settings/classifiers'
+const LIST_HREF = '/classifiers'
+
+const listRoute = AppRoute.Classifiers()
+const newRoute = AppRoute.ClassifierNew()
+const historyRoute = AppRoute.ClassifierHistory()
+const testsRoute = (maybeClassifierId: Option.Option<string> = Option.none()) =>
+  AppRoute.ClassifierTests({ classifier: maybeClassifierId })
+const editRoute = (id: string) => AppRoute.ClassifierEdit({ id })
+
+const commandNamesOf = (
+  commands: ReadonlyArray<{ readonly name: string }> | undefined,
+): ReadonlyArray<string> => (commands ?? []).map(({ name }) => name)
 
 const withLoaded = (
   classifiers: ReadonlyArray<Classifier>,
@@ -136,9 +153,9 @@ describe('init', () => {
   })
 })
 
-describe('entering the section', () => {
+describe('entering the area', () => {
   test('the list route reads the list and targets nothing', () => {
-    const entered = enterRoute(init(), { _tag: 'SettingsClassifiers' })
+    const entered = enterRoute(init(), listRoute)
 
     expect(entered.model.loaded).toEqual(Loaded.Loading())
     expect(entered.model.maybeTarget).toEqual(Option.none())
@@ -151,7 +168,7 @@ describe('entering the section', () => {
   })
 
   test('the new route opens an editor for a fresh classifier at once', () => {
-    const entered = enterRoute(init(), { _tag: 'SettingsClassifierNew' })
+    const entered = enterRoute(init(), newRoute)
 
     expect(entered.model.maybeTarget).toEqual(Option.some(Target.New()))
     expect(Option.isSome(entered.model.maybeEditor)).toBe(true)
@@ -161,12 +178,10 @@ describe('entering the section', () => {
   test('an existing route waits for the list before it opens the editor', () => {
     story(
       update,
-      given(
-        enterRoute(init(), { _tag: 'SettingsClassifier', id: 'area' }).model,
-      ),
+      given(enterRoute(init(), editRoute('area')).model),
       model(current => {
         expect(current.maybeTarget).toEqual(
-          Option.some(Target.Existing({ id: 'area', tab: 'Define' })),
+          Option.some(Target.Existing({ id: 'area' })),
         )
         expect(current.maybeEditor).toEqual(Option.none())
         expect(current.loaded).toEqual(Loaded.Loading())
@@ -186,10 +201,7 @@ describe('entering the section', () => {
   })
 
   test('an existing route opens the editor at once when the list is already loaded', () => {
-    const entered = enterRoute(withLoaded([area, urgent]), {
-      _tag: 'SettingsClassifier',
-      id: 'urgent',
-    })
+    const entered = enterRoute(withLoaded([area, urgent]), editRoute('urgent'))
 
     expect(idInEditor(entered.model)).toEqual(Option.some('urgent'))
     expect(entered.model.loaded._tag).toBe('Loaded')
@@ -201,9 +213,7 @@ describe('entering the section', () => {
   test('an id the list does not hold leaves the editor closed', () => {
     story(
       update,
-      given(
-        enterRoute(init(), { _tag: 'SettingsClassifier', id: 'gone' }).model,
-      ),
+      given(enterRoute(init(), editRoute('gone')).model),
       message(
         Message.CompletedLoadClassifiers({
           classifiers: [area],
@@ -219,11 +229,8 @@ describe('entering the section', () => {
   })
 
   test('the list route closes an open editor', () => {
-    const opened = enterRoute(withLoaded([area]), {
-      _tag: 'SettingsClassifier',
-      id: 'area',
-    })
-    const closed = enterRoute(opened.model, { _tag: 'SettingsClassifiers' })
+    const opened = enterRoute(withLoaded([area]), editRoute('area'))
+    const closed = enterRoute(opened.model, listRoute)
 
     expect(Option.isSome(opened.model.maybeEditor)).toBe(true)
     expect(closed.model.maybeEditor).toEqual(Option.none())
@@ -231,14 +238,8 @@ describe('entering the section', () => {
   })
 
   test('going from one classifier to another builds the editor of the other', () => {
-    const first = enterRoute(withLoaded([area, urgent]), {
-      _tag: 'SettingsClassifier',
-      id: 'area',
-    })
-    const second = enterRoute(first.model, {
-      _tag: 'SettingsClassifier',
-      id: 'urgent',
-    })
+    const first = enterRoute(withLoaded([area, urgent]), editRoute('area'))
+    const second = enterRoute(first.model, editRoute('urgent'))
 
     expect(idInEditor(second.model)).toEqual(Option.some('urgent'))
   })
@@ -246,18 +247,10 @@ describe('entering the section', () => {
   test('entering the same classifier again keeps the open editor and its edits', () => {
     story(
       update,
-      given(
-        enterRoute(withLoaded([area]), {
-          _tag: 'SettingsClassifier',
-          id: 'area',
-        }).model,
-      ),
+      given(enterRoute(withLoaded([area]), editRoute('area')).model),
       message(editorMessage('Mi área')),
       model(current => {
-        const reentered = enterRoute(current, {
-          _tag: 'SettingsClassifier',
-          id: 'area',
-        })
+        const reentered = enterRoute(current, editRoute('area'))
 
         expect(nameInEditor(reentered.model)).toEqual(Option.some('Mi área'))
       }),
@@ -267,10 +260,10 @@ describe('entering the section', () => {
   test('the new route keeps an open editor for a fresh classifier and its edits', () => {
     story(
       update,
-      given(enterRoute(init(), { _tag: 'SettingsClassifierNew' }).model),
+      given(enterRoute(init(), newRoute).model),
       message(editorMessage('Borrador')),
       model(current => {
-        const reentered = enterRoute(current, { _tag: 'SettingsClassifierNew' })
+        const reentered = enterRoute(current, newRoute)
 
         expect(nameInEditor(reentered.model)).toEqual(Option.some('Borrador'))
       }),
@@ -290,7 +283,7 @@ describe('entering the section', () => {
   })
 
   test('an editor route reads the list but not the settings', () => {
-    const entered = enterRoute(init(), { _tag: 'SettingsClassifierNew' })
+    const entered = enterRoute(init(), newRoute)
 
     expect(entered.commands?.map(({ name }) => name)).toEqual([
       'LoadClassifiers',
@@ -367,12 +360,7 @@ describe('reading the list', () => {
   test('a reload never discards an open editor for the same target', () => {
     story(
       update,
-      given(
-        enterRoute(withLoaded([area]), {
-          _tag: 'SettingsClassifier',
-          id: 'area',
-        }).model,
-      ),
+      given(enterRoute(withLoaded([area]), editRoute('area')).model),
       message(editorMessage('Mi área')),
       message(
         Message.CompletedLoadClassifiers({
@@ -395,7 +383,7 @@ describe('reading the list', () => {
   test('a reload keeps the open editor for a fresh classifier', () => {
     story(
       update,
-      given(enterRoute(init(), { _tag: 'SettingsClassifierNew' }).model),
+      given(enterRoute(init(), newRoute).model),
       message(editorMessage('Borrador')),
       message(
         Message.CompletedLoadClassifiers({
@@ -673,15 +661,25 @@ describe('the re-run', () => {
 })
 
 describe('the editor', () => {
-  const opened = enterRoute(withLoaded([area, urgent], { area: 2 }), {
-    _tag: 'SettingsClassifier',
-    id: 'area',
-  }).model
+  const opened = enterRoute(
+    withLoaded([area, urgent], { area: 2 }),
+    editRoute('area'),
+  ).model
 
   const saved = modifyFields(area, {
     name: () => 'Área nueva',
     version: () => 3,
   })
+
+  const fresh = modifyFields(urgent, {
+    id: () => 'fresh',
+    name: () => 'Nuevo',
+  })
+
+  const completedSave = (classifier: Classifier): Message =>
+    Message.GotEditorMessage({
+      message: Editor.Message.CompletedSaveClassifier({ classifier }),
+    })
 
   test("the editor's own Messages are folded into it", () => {
     story(
@@ -712,15 +710,10 @@ describe('the editor', () => {
     story(
       update,
       given(opened),
-      message(
-        Message.GotEditorMessage({
-          message: Editor.Message.CompletedSaveClassifier({
-            classifier: saved,
-          }),
-        }),
-      ),
+      message(completedSave(saved)),
       model(current => {
         expect(classifiersOf(current)).toEqual([saved, urgent])
+        expect(current.maybeEditor).toEqual(Option.none())
       }),
       Command.expectHas(LoadClassifiers()),
       expectOutMessage(OutMessage.RequestedNavigate({ href: LIST_HREF })),
@@ -736,23 +729,10 @@ describe('the editor', () => {
   })
 
   test('Saved adds a new classifier to the list', () => {
-    const fresh = modifyFields(urgent, {
-      id: () => 'fresh',
-      name: () => 'Nuevo',
-    })
-
     story(
       update,
-      given(
-        enterRoute(withLoaded([area]), { _tag: 'SettingsClassifierNew' }).model,
-      ),
-      message(
-        Message.GotEditorMessage({
-          message: Editor.Message.CompletedSaveClassifier({
-            classifier: fresh,
-          }),
-        }),
-      ),
+      given(enterRoute(withLoaded([area]), newRoute).model),
+      message(completedSave(fresh)),
       model(current => {
         expect(classifiersOf(current)).toEqual([area, fresh])
       }),
@@ -769,7 +749,80 @@ describe('the editor', () => {
     )
   })
 
-  test('Deleted removes the classifier and its stale count and asks for the list', () => {
+  test('Saved leaves a notice that says it was a new classifier, for the list to show', () => {
+    story(
+      update,
+      given(enterRoute(withLoaded([area]), newRoute).model),
+      message(completedSave(fresh)),
+      model(current => {
+        expect(current.maybeNotice).toEqual(
+          Option.some(Notice.Saved({ classifier: fresh, isNew: true })),
+        )
+      }),
+      Command.resolve(
+        LoadClassifiers,
+        Message.CompletedLoadClassifiers({
+          classifiers: [area, fresh],
+          staleCounts: {},
+          tests: [],
+        }),
+      ),
+    )
+  })
+
+  test('Saved leaves a notice that says it was an edit when the classifier existed', () => {
+    story(
+      update,
+      given(opened),
+      message(completedSave(saved)),
+      model(current => {
+        expect(current.maybeNotice).toEqual(
+          Option.some(Notice.Saved({ classifier: saved, isNew: false })),
+        )
+      }),
+      Command.resolve(
+        LoadClassifiers,
+        Message.CompletedLoadClassifiers({
+          classifiers: [saved, urgent],
+          staleCounts: {},
+          tests: [],
+        }),
+      ),
+    )
+  })
+
+  test('the notice of a save survives the navigation to the list and the reading of it', () => {
+    const afterSave = update(opened, completedSave(saved)).model
+    const onList = enterRoute(afterSave, listRoute).model
+    const read = update(
+      onList,
+      Message.CompletedLoadClassifiers({
+        classifiers: [saved, urgent],
+        staleCounts: {},
+        tests: [],
+      }),
+    ).model
+
+    expect(read.maybeNotice).toEqual(
+      Option.some(Notice.Saved({ classifier: saved, isNew: false })),
+    )
+  })
+
+  test('Saved ends a fresh classifier`s editor: it is gone and a new walk to the form starts blank', () => {
+    const afterSave = update(
+      update(
+        enterRoute(withLoaded([area]), newRoute).model,
+        editorMessage('Nuevo'),
+      ).model,
+      completedSave(fresh),
+    ).model
+    const again = enterRoute(afterSave, newRoute)
+
+    expect(afterSave.maybeEditor).toEqual(Option.none())
+    expect(nameInEditor(again.model)).toEqual(Option.some(''))
+  })
+
+  test('Deleted removes the classifier and its stale count, says so and asks for the list', () => {
     story(
       update,
       given(opened),
@@ -780,6 +833,7 @@ describe('the editor', () => {
       ),
       model(current => {
         expect(classifiersOf(current)).toEqual([urgent])
+        expect(current.maybeEditor).toEqual(Option.none())
         expect(
           Loaded.matchOrElse<Record<string, number>>(
             current.loaded,
@@ -787,13 +841,198 @@ describe('the editor', () => {
             () => ({ unexpected: 1 }),
           ),
         ).toEqual({})
+        expect(current.maybeNotice).toEqual(
+          Option.some(Notice.Deleted({ name: 'Área' })),
+        )
+      }),
+      Command.expectNone(),
+      expectOutMessage(OutMessage.RequestedNavigate({ href: LIST_HREF })),
+    )
+  })
+
+  test('Cancel closes a fresh editor and asks for the list, without a notice or a reading', () => {
+    const typed = update(
+      enterRoute(withLoaded([area]), newRoute).model,
+      editorMessage('Borrador'),
+    ).model
+
+    story(
+      update,
+      given(typed),
+      message(
+        Message.GotEditorMessage({ message: Editor.Message.ClickedCancel() }),
+      ),
+      model(current => {
+        expect(current.maybeEditor).toEqual(Option.none())
+        expect(current.maybeNotice).toEqual(Option.none())
+        expect(classifiersOf(current)).toEqual([area])
+      }),
+      Command.expectNone(),
+      expectOutMessage(OutMessage.RequestedNavigate({ href: LIST_HREF })),
+    )
+  })
+
+  test('Cancel on a stored classifier`s editor closes it and asks for the list', () => {
+    story(
+      update,
+      given(opened),
+      message(
+        Message.GotEditorMessage({ message: Editor.Message.ClickedCancel() }),
+      ),
+      model(current => {
+        expect(current.maybeEditor).toEqual(Option.none())
+        expect(classifiersOf(current)).toEqual([area, urgent])
       }),
       expectOutMessage(OutMessage.RequestedNavigate({ href: LIST_HREF })),
     )
   })
 
   test('the list address is the Classifiers route', () => {
-    expect(LIST_HREF).toBe(settingsClassifiersRouter())
+    expect(LIST_HREF).toBe(classifiersRouter())
+  })
+})
+
+describe('the fresh editor outlives a walk around the area', () => {
+  const walkedFrom = (route: ClassifiersRoute) =>
+    enterRoute(
+      update(
+        enterRoute(withLoaded([area, urgent]), newRoute).model,
+        editorMessage('Borrador'),
+      ).model,
+      route,
+    )
+
+  test('the list keeps it, and so do the tests, the history and every address between', () => {
+    const away: ReadonlyArray<ClassifiersRoute> = [
+      listRoute,
+      testsRoute(),
+      testsRoute(Option.some('area')),
+      historyRoute,
+    ]
+
+    expect(away.map(route => nameInEditor(walkedFrom(route).model))).toEqual(
+      away.map(() => Option.some('Borrador')),
+    )
+  })
+
+  test('coming back to the form shows what was typed', () => {
+    const away = walkedFrom(historyRoute).model
+    const back = enterRoute(away, newRoute)
+
+    expect(nameInEditor(back.model)).toEqual(Option.some('Borrador'))
+    expect(idInEditor(back.model)).toEqual(Option.none())
+  })
+
+  test('a reload of the list while the person is elsewhere keeps it', () => {
+    const away = walkedFrom(listRoute).model
+    const reloaded = update(
+      away,
+      Message.CompletedLoadClassifiers({
+        classifiers: [area, urgent],
+        staleCounts: {},
+        tests: [],
+      }),
+    ).model
+
+    expect(nameInEditor(reloaded)).toEqual(Option.some('Borrador'))
+  })
+
+  test('Cancel ends it, wherever it is asked from', () => {
+    const cancelled = update(
+      walkedFrom(newRoute).model,
+      Message.GotEditorMessage({ message: Editor.Message.ClickedCancel() }),
+    ).model
+
+    expect(cancelled.maybeEditor).toEqual(Option.none())
+    expect(nameInEditor(enterRoute(cancelled, newRoute).model)).toEqual(
+      Option.some(''),
+    )
+  })
+
+  test('a stored classifier`s editor is not kept behind the other pages', () => {
+    const opened = enterRoute(
+      withLoaded([area, urgent]),
+      editRoute('area'),
+    ).model
+    const away = enterRoute(opened, listRoute).model
+
+    expect(Option.isSome(opened.maybeEditor)).toBe(true)
+    expect(away.maybeEditor).toEqual(Option.none())
+  })
+
+  test('a save that completes while the person is on another page still counts as a new classifier', () => {
+    const fresh = modifyFields(urgent, {
+      id: () => 'fresh',
+      name: () => 'Nuevo',
+    })
+    const away = walkedFrom(testsRoute()).model
+    const completed = update(
+      away,
+      Message.GotEditorMessage({
+        message: Editor.Message.CompletedSaveClassifier({ classifier: fresh }),
+      }),
+    )
+
+    expect(completed.model.maybeNotice).toEqual(
+      Option.some(Notice.Saved({ classifier: fresh, isNew: true })),
+    )
+  })
+})
+
+describe('the notices belong to the list', () => {
+  const noticed = (): Model =>
+    modifyFields(withLoaded([area, urgent]), {
+      maybeNotice: () =>
+        Option.some(Notice.Saved({ classifier: area, isNew: true })),
+    })
+
+  const others: ReadonlyArray<readonly [string, ClassifiersRoute]> = [
+    ['the fresh editor', newRoute],
+    ['a classifier`s editor', editRoute('area')],
+    ['the tests', testsRoute()],
+    ['the tests of a classifier', testsRoute(Option.some('area'))],
+    ['the history', historyRoute],
+  ]
+
+  test.each(others)('moving to %s drops the notice', (_name, route) => {
+    expect(enterRoute(noticed(), route).model.maybeNotice).toEqual(
+      Option.none(),
+    )
+  })
+
+  test('entering the list keeps it, so a save, a delete or a failure is read there', () => {
+    expect(enterRoute(noticed(), listRoute).model.maybeNotice).toEqual(
+      Option.some(Notice.Saved({ classifier: area, isNew: true })),
+    )
+    expect(
+      enterRoute(
+        modifyFields(withLoaded([area]), {
+          maybeNotice: () => Option.some(Notice.Deleted({ name: 'Otra' })),
+        }),
+        listRoute,
+      ).model.maybeNotice,
+    ).toEqual(Option.some(Notice.Deleted({ name: 'Otra' })))
+  })
+
+  test('a notice that is dropped does not come back when the person returns to the list', () => {
+    const away = enterRoute(noticed(), testsRoute()).model
+    const back = enterRoute(away, listRoute).model
+
+    expect(back.maybeNotice).toEqual(Option.none())
+  })
+
+  test('ClickedDismissNotice clears a saved or a deleted notice too', () => {
+    expect(
+      update(noticed(), Message.ClickedDismissNotice()).model.maybeNotice,
+    ).toEqual(Option.none())
+    expect(
+      update(
+        modifyFields(noticed(), {
+          maybeNotice: () => Option.some(Notice.Deleted({ name: 'Área' })),
+        }),
+        Message.ClickedDismissNotice(),
+      ).model.maybeNotice,
+    ).toEqual(Option.none())
   })
 })
 
@@ -1011,121 +1250,306 @@ describe('the Commands', () => {
   })
 })
 
-describe('the tabs', () => {
-  const testsRoute = { _tag: 'SettingsClassifierTests', id: 'area' } as const
+describe('the other pages', () => {
+  const noTestsFilter = testsRoute()
 
-  const historyRoute = {
-    _tag: 'SettingsClassifierHistory',
-    id: 'area',
-  } as const
+  test('the history route builds the History page from the list once it is loaded', () => {
+    const entered = enterRoute(withLoaded([area, urgent]), historyRoute)
 
-  const defineRoute = { _tag: 'SettingsClassifier', id: 'area' } as const
-
-  test('the tests route builds the Tests tab for the classifier and reads its cases', () => {
-    const entered = enterRoute(withLoaded([area]), testsRoute)
-
-    expect(entered.model.maybeTarget).toEqual(
-      Option.some(Target.Existing({ id: 'area', tab: 'Tests' })),
-    )
-    expect(
-      Option.map(entered.model.maybeTests, tests => tests.classifier.id),
-    ).toEqual(Option.some('area'))
-    expect(entered.model.maybeHistory).toEqual(Option.none())
-    expect(entered.commands?.map(({ name }) => name)).toEqual([
-      'LoadTests',
-      'LoadClassifiers',
-    ])
-  })
-
-  test('the history route builds the History tab and drops the Tests one', () => {
-    const onTests = enterRoute(withLoaded([area]), testsRoute).model
-    const entered = enterRoute(onTests, historyRoute)
-
+    expect(entered.model.maybeTarget).toEqual(Option.some(Target.History()))
+    expect(Option.isSome(entered.model.maybeHistory)).toBe(true)
     expect(entered.model.maybeTests).toEqual(Option.none())
-    expect(
-      Option.map(entered.model.maybeHistory, history => history.classifier.id),
-    ).toEqual(Option.some('area'))
-    expect(entered.commands?.map(({ name }) => name)).toEqual([
-      'LoadRun',
-      'CountEligible',
-      'LoadClassifiers',
-    ])
   })
 
-  test('the define route keeps the editor and drops the tab models', () => {
-    const onHistory = enterRoute(withLoaded([area]), historyRoute).model
-    const entered = enterRoute(onHistory, defineRoute)
+  test('the history route waits for the list, then builds the page', () => {
+    const waiting = enterRoute(init(), historyRoute)
 
-    expect(entered.model.maybeHistory).toEqual(Option.none())
-    expect(idInEditor(entered.model)).toEqual(Option.some('area'))
+    expect(waiting.model.maybeHistory).toEqual(Option.none())
+
+    const loaded = update(
+      waiting.model,
+      Message.CompletedLoadClassifiers({
+        classifiers: [area, urgent],
+        staleCounts: {},
+        tests: [],
+      }),
+    )
+
+    expect(Option.isSome(loaded.model.maybeHistory)).toBe(true)
   })
 
-  test('a tab is built once the list is loaded, and a reload hands it the classifier again', () => {
+  test('the History page is built once and handed the list again after a reload', () => {
+    const entered = enterRoute(withLoaded([area, urgent]), historyRoute).model
     const renamed = modifyFields(area, {
       name: () => 'Área 2',
       version: () => 3,
     })
+    const reloaded = update(
+      entered,
+      Message.CompletedLoadClassifiers({
+        classifiers: [renamed, urgent],
+        staleCounts: {},
+        tests: [],
+      }),
+    )
 
-    story(
-      update,
-      given(enterRoute(init(), testsRoute).model),
-      model(current => {
-        expect(current.maybeTests).toEqual(Option.none())
-      }),
-      message(
-        Message.CompletedLoadClassifiers({
-          classifiers: [area],
-          staleCounts: {},
-          tests: [],
-        }),
+    expect(
+      Option.map(reloaded.model.maybeHistory, history => history.classifiers),
+    ).toEqual(Option.some([renamed, urgent]))
+  })
+
+  test('leaving the history drops its page, and a later entry builds a new one', () => {
+    const onHistory = enterRoute(withLoaded([area]), historyRoute).model
+    const onList = enterRoute(onHistory, listRoute).model
+    const back = enterRoute(onList, historyRoute).model
+
+    expect(onList.maybeHistory).toEqual(Option.none())
+    expect(Option.isSome(back.maybeHistory)).toBe(true)
+  })
+
+  test('the pages are for the route only: the list and the editors build neither', () => {
+    const loaded = withLoaded([area, urgent])
+    const routes: ReadonlyArray<ClassifiersRoute> = [
+      listRoute,
+      newRoute,
+      editRoute('area'),
+    ]
+
+    routes.forEach(route => {
+      const entered = enterRoute(loaded, route).model
+
+      expect(entered.maybeTests).toEqual(Option.none())
+      expect(entered.maybeHistory).toEqual(Option.none())
+    })
+  })
+
+  test('the tests route targets every classifier`s tests and builds the Tests page from the list', () => {
+    const entered = enterRoute(withLoaded([area, urgent]), noTestsFilter)
+
+    expect(entered.model.maybeTarget).toEqual(
+      Option.some(Target.Tests({ maybeClassifierId: Option.none() })),
+    )
+    expect(Option.isSome(entered.model.maybeTests)).toBe(true)
+    expect(entered.model.maybeHistory).toEqual(Option.none())
+  })
+
+  test('the tests route with a classifier targets its filter', () => {
+    const entered = enterRoute(
+      withLoaded([area, urgent]),
+      testsRoute(Option.some('area')),
+    )
+
+    expect(entered.model.maybeTarget).toEqual(
+      Option.some(Target.Tests({ maybeClassifierId: Option.some('area') })),
+    )
+    expect(Option.isSome(entered.model.maybeTests)).toBe(true)
+  })
+
+  test('the Tests page waits for the list, then is built', () => {
+    const waiting = enterRoute(init(), noTestsFilter).model
+
+    expect(waiting.maybeTests).toEqual(Option.none())
+    expect(
+      Option.isSome(
+        update(
+          waiting,
+          Message.CompletedLoadClassifiers({
+            classifiers: [area],
+            staleCounts: {},
+            tests: [],
+          }),
+        ).model.maybeTests,
       ),
-      model(current => {
-        expect(
-          Option.map(current.maybeTests, tests => tests.classifier),
-        ).toEqual(Option.some(area))
-      }),
-      Command.expectExact(Tests.LoadTests({ classifierId: 'area' })),
-      Command.resolve(
-        Tests.LoadTests,
-        Tests.Message.CompletedLoadTests({ tests: [] }),
-      ),
-      message(
-        Message.CompletedLoadClassifiers({
-          classifiers: [renamed],
-          staleCounts: {},
-          tests: [],
-        }),
-      ),
-      model(current => {
-        expect(
-          Option.map(current.maybeTests, tests => tests.classifier),
-        ).toEqual(Option.some(renamed))
-      }),
+    ).toBe(true)
+  })
+
+  test('moving between the tests of one classifier and all of them keeps the page', () => {
+    const all = enterRoute(withLoaded([area, urgent]), noTestsFilter).model
+    const filtered = enterRoute(all, testsRoute(Option.some('area'))).model
+
+    expect(filtered.maybeTests).not.toEqual(Option.none())
+    expect(filtered.maybeTarget).toEqual(
+      Option.some(Target.Tests({ maybeClassifierId: Option.some('area') })),
     )
   })
 
-  test('a classifier the list no longer holds has no tab model', () => {
-    const entered = enterRoute(withLoaded([urgent]), testsRoute)
+  test('leaving the tests drops their page', () => {
+    const onTests = enterRoute(withLoaded([area]), noTestsFilter).model
+    const onHistory = enterRoute(onTests, historyRoute).model
 
-    expect(entered.model.maybeTests).toEqual(Option.none())
+    expect(Option.isSome(onTests.maybeTests)).toBe(true)
+    expect(onHistory.maybeTests).toEqual(Option.none())
+    expect(Option.isSome(onHistory.maybeHistory)).toBe(true)
   })
 
-  test('choosing a tab asks for its address', () => {
-    story(
-      update,
-      given(enterRoute(withLoaded([area]), defineRoute).model),
-      message(
-        Message.GotTabsMessage({
-          message: Tabs.Message.SelectedTab({ index: 2, value: 'History' }),
-        }),
+  test('going from the tests to the history and back builds each fresh', () => {
+    const loaded = withLoaded([area])
+    const onTests = enterRoute(loaded, noTestsFilter).model
+    const back = enterRoute(
+      enterRoute(enterRoute(onTests, historyRoute).model, listRoute).model,
+      noTestsFilter,
+    ).model
+
+    expect(Option.isSome(back.maybeTests)).toBe(true)
+    expect(back.maybeHistory).toEqual(Option.none())
+  })
+
+  test('the Tests page is built from the list and the filter of the route, and its Commands are the area`s', () => {
+    const list = [area, urgent]
+    const filter = Option.some('area')
+    const entered = enterRoute(withLoaded(list), testsRoute(filter))
+    const built = Tests.init(list, filter)
+
+    expect(entered.model.maybeTests).toEqual(Option.some(built.model))
+    expect(commandNamesOf(entered.commands)).toEqual([
+      ...commandNamesOf(built.commands),
+      'LoadClassifiers',
+    ])
+  })
+
+  test('the History page is built from the list, and its Commands are the area`s', () => {
+    const list = [area, urgent]
+    const entered = enterRoute(withLoaded(list), historyRoute)
+    const built = History.init(list)
+
+    expect(entered.model.maybeHistory).toEqual(Option.some(built.model))
+    expect(commandNamesOf(entered.commands)).toEqual([
+      ...commandNamesOf(built.commands),
+      'LoadClassifiers',
+    ])
+  })
+
+  test('a Tests page that exists asks for no Commands of its own again when the filter changes', () => {
+    const list = [area, urgent]
+    const all = enterRoute(withLoaded(list), noTestsFilter).model
+    const filtered = enterRoute(all, testsRoute(Option.some('urgent')))
+
+    expect(commandNamesOf(filtered.commands)).toEqual(['LoadClassifiers'])
+    expect(filtered.model.maybeTests).toEqual(
+      Option.map(all.maybeTests, tests =>
+        Tests.receiveFilter(
+          Tests.receiveClassifiers(tests, list),
+          Option.some('urgent'),
+        ),
       ),
-      expectOutMessage(
-        OutMessage.RequestedNavigate({
-          href: '/settings/classifiers/area/history',
-        }),
-      ),
-      Command.resolve(Tabs.FocusTab, Tabs.Message.CompletedFocusTab()),
     )
+  })
+
+  test('the filter of the route reaches a Tests page that exists, and so does the end of the filter', () => {
+    const list = [area, urgent]
+    const filtered = enterRoute(
+      withLoaded(list),
+      testsRoute(Option.some('area')),
+    ).model
+    const unfiltered = enterRoute(filtered, noTestsFilter).model
+
+    expect(unfiltered.maybeTests).toEqual(
+      Option.map(filtered.maybeTests, tests =>
+        Tests.receiveFilter(
+          Tests.receiveClassifiers(tests, list),
+          Option.none(),
+        ),
+      ),
+    )
+  })
+
+  test('a reload hands the Tests page the list again', () => {
+    const renamed = modifyFields(area, {
+      name: () => 'Área 2',
+      version: () => 3,
+    })
+    const entered = enterRoute(withLoaded([area, urgent]), noTestsFilter).model
+    const reloaded = update(
+      entered,
+      Message.CompletedLoadClassifiers({
+        classifiers: [renamed, urgent],
+        staleCounts: {},
+        tests: [],
+      }),
+    ).model
+
+    expect(reloaded.maybeTests).toEqual(
+      Option.map(entered.maybeTests, tests =>
+        Tests.receiveFilter(
+          Tests.receiveClassifiers(tests, [renamed, urgent]),
+          Option.none(),
+        ),
+      ),
+    )
+  })
+
+  test('the pages` own Messages are folded into them', () => {
+    const entered = enterRoute(withLoaded([area]), noTestsFilter).model
+    const testsMessage = Tests.Message.CompletedLoadTests({ tests: [] })
+    const afterTests = update(
+      entered,
+      Message.GotTestsMessage({ message: testsMessage }),
+    )
+
+    expect(afterTests.model.maybeTests).toEqual(
+      Option.map(
+        entered.maybeTests,
+        tests => Tests.update(tests, testsMessage).model,
+      ),
+    )
+
+    const onHistory = enterRoute(withLoaded([area]), historyRoute).model
+    const historyMessage = History.Message.CompletedLoadRun({
+      maybeRun: Option.none(),
+    })
+    const afterHistory = update(
+      onHistory,
+      Message.GotHistoryMessage({ message: historyMessage }),
+    )
+
+    expect(afterHistory.model.maybeHistory).toEqual(
+      Option.map(
+        onHistory.maybeHistory,
+        history => History.update(history, historyMessage).model,
+      ),
+    )
+  })
+
+  test('a Message for a page that is not open changes nothing', () => {
+    const loaded = withLoaded([area])
+
+    expect(
+      update(
+        loaded,
+        Message.GotTestsMessage({
+          message: Tests.Message.CompletedLoadTests({ tests: [] }),
+        }),
+      ).model,
+    ).toEqual(loaded)
+    expect(
+      update(
+        loaded,
+        Message.GotHistoryMessage({
+          message: History.Message.CompletedLoadRun({
+            maybeRun: Option.none(),
+          }),
+        }),
+      ).model,
+    ).toEqual(loaded)
+  })
+
+  test('every entry reads the list again and the list route reads the settings too', () => {
+    const loaded = withLoaded([area])
+
+    expect(commandNamesOf(enterRoute(loaded, historyRoute).commands)).toContain(
+      'LoadClassifiers',
+    )
+    expect(
+      commandNamesOf(enterRoute(loaded, noTestsFilter).commands),
+    ).toContain('LoadClassifiers')
+    expect(
+      commandNamesOf(enterRoute(loaded, historyRoute).commands),
+    ).not.toContain('LoadSettings')
+    expect(commandNamesOf(enterRoute(loaded, listRoute).commands)).toEqual([
+      'LoadClassifiers',
+      'LoadSettings',
+      'CheckDecisionModels',
+    ])
   })
 })
 
@@ -1137,7 +1561,27 @@ describe('the settings', () => {
     settings: AppSettings = DEFAULTS,
   ): Model => update(current, Message.CompletedLoadSettings({ settings })).model
 
-  test('CompletedLoadSettings holds the settings and fills the textarea', () => {
+  test('Advanced starts closed and ToggledAdvanced opens and closes it', () => {
+    story(
+      update,
+      given(init()),
+      model(current => {
+        expect(current.isAdvancedOpen).toBe(false)
+      }),
+      message(Message.ToggledAdvanced({ isOpen: true })),
+      model(current => {
+        expect(current.isAdvancedOpen).toBe(true)
+      }),
+      message(Message.ToggledAdvanced({ isOpen: false })),
+      model(current => {
+        expect(current.isAdvancedOpen).toBe(false)
+      }),
+      Command.expectNone(),
+      expectNoOutMessage(),
+    )
+  })
+
+  test('CompletedLoadSettings holds the settings', () => {
     const loaded = withSettings(
       init(),
       withBusinessDescription(DEFAULTS, 'a dental clinic'),
@@ -1146,18 +1590,12 @@ describe('the settings', () => {
     expect(loaded.maybeSettings).toEqual(
       Option.some(withBusinessDescription(DEFAULTS, 'a dental clinic')),
     )
-    expect(loaded.descriptionDraft).toBe('a dental clinic')
-    expect(isDescriptionDirty(loaded)).toBe(false)
   })
 
-  test('a reload leaves a textarea the person has typed into alone', () => {
-    const typed = update(
-      withSettings(init()),
-      Message.UpdatedDescriptionDraft({ value: 'a bakery' }),
-    ).model
-
-    expect(isDescriptionDirty(typed)).toBe(true)
-    expect(withSettings(typed).descriptionDraft).toBe('a bakery')
+  test('the page no longer holds a business description to edit', () => {
+    expect(Object.keys(init())).not.toContain('descriptionDraft')
+    expect(Object.keys(Message)).not.toContain('ClickedSaveDescription')
+    expect(Object.keys(Message)).not.toContain('UpdatedDescriptionDraft')
   })
 
   test('SelectedDecisionModel saves the new model at once', () => {
@@ -1172,13 +1610,16 @@ describe('the settings', () => {
             current.maybeSettings,
             settings => settings.classification,
           ),
-        ).toEqual(Option.some({ modelId: kev4b }))
+        ).toEqual(
+          Option.some({
+            modelId: kev4b,
+            maybeGeneratorModelId: Option.none(),
+          }),
+        )
       }),
-      Command.expectExact(
-        SaveSettings({ settings: withDecisionModel(DEFAULTS, kev4b) }),
-      ),
+      Command.expectExact(SaveDecisionModel({ modelId: kev4b })),
       Command.resolve(
-        SaveSettings,
+        SaveDecisionModel,
         Message.CompletedSaveSettings({
           settings: withDecisionModel(DEFAULTS, kev4b),
         }),
@@ -1188,6 +1629,30 @@ describe('the settings', () => {
       }),
       expectNoOutMessage(),
     )
+  })
+
+  test('choosing the decision model keeps the language model and the description that are saved', () => {
+    const saved = withGeneratorModel(
+      withBusinessDescription(DEFAULTS, 'a bakery'),
+      Option.some('someone/gemma'),
+    )
+    const chosen = update(
+      withSettings(init(), saved),
+      Message.SelectedDecisionModel({ modelId: kev4b }),
+    )
+
+    expect(Option.map(chosen.model.maybeSettings, decisionModelId)).toEqual(
+      Option.some(kev4b),
+    )
+    expect(
+      Option.map(chosen.model.maybeSettings, maybeGeneratorModelId),
+    ).toEqual(Option.some(Option.some('someone/gemma')))
+    expect(Option.map(chosen.model.maybeSettings, businessDescription)).toEqual(
+      Option.some('a bakery'),
+    )
+    expect(chosen.commands?.map(({ name, args }) => [name, args])).toEqual([
+      ['SaveDecisionModel', { modelId: kev4b }],
+    ])
   })
 
   test('selecting the model already chosen, or before the settings are read, does nothing', () => {
@@ -1209,35 +1674,7 @@ describe('the settings', () => {
     )
   })
 
-  test('ClickedSaveDescription saves the trimmed draft, and only when dirty', () => {
-    story(
-      update,
-      given(withSettings(init())),
-      message(Message.ClickedSaveDescription()),
-      Command.expectNone(),
-      message(Message.UpdatedDescriptionDraft({ value: '  a bakery \n' })),
-      message(Message.ClickedSaveDescription()),
-      model(current => {
-        expect(current.settingsSave).toEqual(SettingsSave.Saving())
-      }),
-      Command.expectExact(
-        SaveSettings({
-          settings: withBusinessDescription(DEFAULTS, 'a bakery'),
-        }),
-      ),
-      Command.resolve(
-        SaveSettings,
-        Message.CompletedSaveSettings({
-          settings: withBusinessDescription(DEFAULTS, 'a bakery'),
-        }),
-      ),
-      model(current => {
-        expect(isDescriptionDirty(current)).toBe(false)
-      }),
-    )
-  })
-
-  test('a second save waits for the first', () => {
+  test('a second selection waits for the first save', () => {
     const saving = update(
       withSettings(init()),
       Message.SelectedDecisionModel({ modelId: kev4b }),
@@ -1245,10 +1682,12 @@ describe('the settings', () => {
 
     story(
       update,
-      given(
-        update(saving, Message.UpdatedDescriptionDraft({ value: 'x' })).model,
+      given(saving),
+      message(
+        Message.SelectedDecisionModel({
+          modelId: 'onnx-community/kev-0.6b-ONNX',
+        }),
       ),
-      message(Message.ClickedSaveDescription()),
       Command.expectNone(),
     )
   })
@@ -1259,7 +1698,7 @@ describe('the settings', () => {
       given(withSettings(init())),
       message(Message.SelectedDecisionModel({ modelId: kev4b })),
       Command.resolve(
-        SaveSettings,
+        SaveDecisionModel,
         Message.FailedSaveSettings({ reason: 'disk full' }),
       ),
       model(current => {
@@ -1355,12 +1794,15 @@ describe('the settings', () => {
       )
     })
 
-    test('SaveSettings writes the store', async () => {
+    test('SaveDecisionModel changes the model over what the store holds now', async () => {
       const { result, stored } = await Effect.runPromise(
         Effect.gen(function* () {
           const database = yield* makeDatabase
-          const saved = yield* SaveSettings({
-            settings: withBusinessDescription(DEFAULTS, 'a bakery'),
+          yield* database.settings.save(
+            withBusinessDescription(DEFAULTS, 'a bakery'),
+          )
+          const saved = yield* SaveDecisionModel({
+            modelId: kev4b,
           }).effect.pipe(provide(database))
 
           return {
@@ -1370,12 +1812,62 @@ describe('the settings', () => {
         }).pipe(Effect.scoped),
       )
 
-      expect(result).toEqual(
-        Message.CompletedSaveSettings({
-          settings: withBusinessDescription(DEFAULTS, 'a bakery'),
-        }),
+      const expected = withDecisionModel(
+        withBusinessDescription(DEFAULTS, 'a bakery'),
+        kev4b,
       )
-      expect(stored).toEqual(withBusinessDescription(DEFAULTS, 'a bakery'))
+      expect(result).toEqual(
+        Message.CompletedSaveSettings({ settings: expected }),
+      )
+      expect(stored).toEqual(expected)
+    })
+
+    test('LoadExamples saves the classifiers and tests and fills an empty business description', async () => {
+      const { classifiers, tests, description, result } =
+        await Effect.runPromise(
+          Effect.gen(function* () {
+            const database = yield* makeDatabase
+            const result = yield* LoadExamples().effect.pipe(provide(database))
+
+            return {
+              result,
+              classifiers: yield* SubscriptionRef.get(
+                database.classification.classifiers,
+              ),
+              tests: yield* database.classification.tests,
+              description: businessDescription(
+                yield* SubscriptionRef.get(database.settings.settings),
+              ),
+            }
+          }).pipe(Effect.scoped),
+        )
+
+      expect(result).toEqual(Message.CompletedLoadExamples())
+      expect(classifiers.map(({ kind }) => kind._tag)).toEqual([
+        'Choice',
+        'Score',
+        'YesNo',
+      ])
+      expect(tests.length).toBeGreaterThanOrEqual(15)
+      expect(description).toContain('Dunder Mifflin')
+    })
+
+    test('LoadExamples leaves a business description the person wrote', async () => {
+      const description = await Effect.runPromise(
+        Effect.gen(function* () {
+          const database = yield* makeDatabase
+          yield* database.settings.save(
+            withBusinessDescription(DEFAULTS, 'a bakery'),
+          )
+          yield* LoadExamples().effect.pipe(provide(database))
+
+          return businessDescription(
+            yield* SubscriptionRef.get(database.settings.settings),
+          )
+        }).pipe(Effect.scoped),
+      )
+
+      expect(description).toBe('a bakery')
     })
 
     test('both say the database is not open while it is not', async () => {
@@ -1391,7 +1883,7 @@ describe('the settings', () => {
       )
       expect(
         await Effect.runPromise(
-          SaveSettings({ settings: DEFAULTS }).effect.pipe(closed),
+          SaveDecisionModel({ modelId: kev4b }).effect.pipe(closed),
         ),
       ).toEqual(
         Message.FailedSaveSettings({ reason: 'The database is not open yet.' }),
@@ -1449,5 +1941,41 @@ describe('the settings', () => {
         }),
       )
     })
+  })
+})
+
+describe('the examples', () => {
+  const loaded = modifyFields(init(), {
+    loaded: () => Loaded.Loaded({ classifiers: [], staleCounts: {} }),
+  })
+
+  test('loading them issues one Command at a time, then says they are ready', () => {
+    const clicked = update(loaded, Message.ClickedLoadExamples())
+
+    expect(clicked.model.isLoadingExamples).toBe(true)
+    expect(clicked.commands?.map(({ name }) => name)).toEqual(['LoadExamples'])
+    expect(
+      update(clicked.model, Message.ClickedLoadExamples()).commands,
+    ).toBeUndefined()
+
+    const done = update(clicked.model, Message.CompletedLoadExamples())
+
+    expect(done.model.isLoadingExamples).toBe(false)
+    expect(done.model.maybeNotice).toEqual(Option.some(Notice.ExamplesLoaded()))
+    expect(done.commands?.map(({ name }) => name)).toEqual(['LoadClassifiers'])
+  })
+
+  test('a failure says so and lets the person try again', () => {
+    const failed = update(
+      modifyFields(loaded, { isLoadingExamples: () => true }),
+      Message.FailedLoadExamples({ reason: 'disk full' }),
+    )
+
+    expect(failed.model.isLoadingExamples).toBe(false)
+    expect(failed.model.maybeNotice).toEqual(
+      Option.some(
+        Notice.Failed({ reason: 'Could not load the examples. disk full' }),
+      ),
+    )
   })
 })

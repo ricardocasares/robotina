@@ -50,6 +50,13 @@ export const targetsOf = (classifier: Classifier): ReadonlyArray<Target> =>
   })
 
 /** A stable string for a target, so a `<select>` can carry it as its value. */
+/** The answer a target names: the label, or for a scale's `AtLeast` the level it starts at. */
+export const targetAnswer = (target: Target): string =>
+  Target.match(target, {
+    Label: ({ label }) => label,
+    AtLeast: ({ level }) => level,
+  })
+
 export const targetKey = (target: Target): string =>
   Target.match(target, {
     Label: ({ label }) => `label:${label}`,

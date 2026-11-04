@@ -16,6 +16,7 @@ import {
   given,
   keydown,
   last,
+  nth,
   role,
   scene,
   selector,
@@ -25,7 +26,7 @@ import {
   within,
 } from 'foldkit/scene'
 import { modifyFields } from 'foldkit/struct'
-import { describe, test } from 'vitest'
+import { describe, expect as expectValue, test } from 'vitest'
 
 import { AnchorTooltip } from '@foldkit/ui/tooltip'
 import { Animation, Dialog, Tooltip, VirtualList } from '@robotina/ui'
@@ -40,6 +41,7 @@ import {
   idOf,
 } from '../../../domain/chatMessage'
 import type { DeliveryStatus } from '../../../domain/chatMessage'
+import * as ClassifierColor from '../../../domain/classifierColor'
 import * as ClassifierFilter from '../../../domain/classifierFilter'
 import * as ClassifierTest from '../../../domain/classifierTest'
 import type { Contact } from '../../../domain/contact'
@@ -48,7 +50,7 @@ import { MediaState } from '../../../domain/mediaState'
 import { clock } from '../../../domain/messageTime'
 import * as PhoneNumber from '../../../domain/phoneNumber'
 import { SessionState } from '../../../domain/session'
-import { OlderMessages } from '../../../domain/thread'
+import { OlderMessages, ThreadRow } from '../../../domain/thread'
 import { Answer, type Verdict } from '../../../domain/verdict'
 import {
   DownloadMedia,
@@ -65,6 +67,7 @@ import {
   update,
   view,
 } from './page'
+import { estimatedHeightPx } from './row'
 
 const decodeJid = (raw: string): ChatJid => Option.getOrThrow(decode(raw))
 
@@ -1279,37 +1282,164 @@ describe('the chips', () => {
     verdicts: () => ({ [idOf(incoming.key)]: [verdict] }),
   })
 
+  const withVerdictFor = (label: 'soporte' | 'ventas') =>
+    modifyFields(open([incoming]), {
+      verdicts: () => ({
+        [idOf(incoming.key)]: [
+          {
+            ...verdict,
+            answer: Answer.Choice({
+              label,
+              probabilities: { contabilidad: 0.05, soporte: 0.15, ventas: 0.8 },
+              confidence: 0.8,
+            }),
+          },
+        ],
+      }),
+    })
+
   const classified = { classifiers: FIXTURE_CLASSIFIERS }
 
-  test('show the verdict as a tooltip trigger without a title', () => {
+  const hueOfAnswer = (label: string): number =>
+    ClassifierColor.answerHue(area, label)
+
+  const chip = selector('[data-slot="verdict-chip"]')
+
+  const footer = selector('span.justify-end')
+
+  test('show the verdict as a ring with no text, named for the tooltip trigger and without a title', () => {
     scene(
       { update, view: sceneView(classified) },
       given(withVerdict),
       measured(),
       scrolledOnce,
-      expect(
-        within(
-          selector('[aria-label="Classification"]'),
-          text('Área: ventas 80%'),
-        ),
-      ).toExist(),
+      expectAll(all.selector('[data-slot="verdict-chip"]')).toHaveCount(1),
+      expect(chip).toHaveAttr('aria-label', 'Área: ventas 80%'),
+      expect(role('group', { name: 'Classification' })).toExist(),
+      expect(chip).toHaveText(''),
+      expect(text('ventas 80%')).not.toExist(),
+      expect(text('Área: ventas 80%')).not.toExist(),
       expect(selector('[title]')).not.toExist(),
       expect(selector('[role="tooltip"]')).not.toExist(),
     )
   })
 
-  test('list the whole distribution once the chip is focused', () => {
+  test('sit in the footer with the time, not on a line of their own', () => {
     scene(
       { update, view: sceneView(classified) },
       given(withVerdict),
       measured(),
       scrolledOnce,
-      focus(selector('[aria-label="Área: ventas"]')),
+      expect(within(footer, chip)).toExist(),
+      expect(within(footer, text(clock(BASE_SECONDS)))).toExist(),
+    )
+  })
+
+  test('are a dot in the hue of their answer', () => {
+    scene(
+      { update, view: sceneView(classified) },
+      given(withVerdict),
+      measured(),
+      scrolledOnce,
+      expect(chip).toHaveAttr('data-tint', ''),
+      expect(chip).toHaveStyle('--tint-hue', `${hueOfAnswer('ventas')}`),
+      expect(chip).toHaveClass('bg-tint'),
+      expect(chip).toHaveText(''),
+    )
+  })
+
+  test('are a small round dot', () => {
+    scene(
+      { update, view: sceneView(classified) },
+      given(withVerdict),
+      measured(),
+      scrolledOnce,
+      expect(chip).toHaveClass('size-2'),
+      expect(chip).toHaveClass('rounded-full'),
+    )
+  })
+
+  test('tell two answers of two different classifiers apart by their hue', () => {
+    const urgent = Option.getOrThrow(
+      Array.findFirst(FIXTURE_CLASSIFIERS, ({ id }) => id === 'urgent'),
+    )
+    const urgentVerdict: Verdict = {
+      ...verdict,
+      classifierId: urgent.id,
+      version: urgent.version,
+      answer: Answer.YesNo({ probability: 0.9 }),
+    }
+    const chipAt = (position: number) =>
+      nth(all.selector('[data-slot="verdict-chip"]'), position)
+    const both = modifyFields(open([incoming]), {
+      verdicts: () => ({ [idOf(incoming.key)]: [verdict, urgentVerdict] }),
+    })
+    const areaHue = ClassifierColor.answerHue(area, 'ventas')
+    const urgentHue = ClassifierColor.answerHue(urgent, 'yes')
+
+    expectValue(areaHue).not.toBe(urgentHue)
+
+    scene(
+      { update, view: sceneView(classified) },
+      given(both),
+      measured(),
+      scrolledOnce,
+      expectAll(all.selector('[data-slot="verdict-chip"]')).toHaveCount(2),
+      expect(chipAt(0)).toHaveStyle('--tint-hue', `${areaHue}`),
+      expect(chipAt(1)).toHaveStyle('--tint-hue', `${urgentHue}`),
+    )
+  })
+
+  test('tell two answers of the same classifier apart by their hue', () => {
+    expectValue(hueOfAnswer('ventas')).not.toBe(hueOfAnswer('soporte'))
+
+    scene(
+      { update, view: sceneView(classified) },
+      given(withVerdictFor('soporte')),
+      measured(),
+      scrolledOnce,
+      expect(chip).toHaveAttr('aria-label', 'Área: soporte 15%'),
+      expect(chip).toHaveStyle('--tint-hue', `${hueOfAnswer('soporte')}`),
+    )
+  })
+
+  test('draw a dot of each answer in the tooltip', () => {
+    const dotOf = (position: number) =>
+      nth(all.selector('[role="tooltip"] [data-slot="tint-dot"]'), position)
+
+    scene(
+      { update, view: sceneView(classified) },
+      given(withVerdict),
+      measured(),
+      scrolledOnce,
+      focus(chip),
+      SceneMount.resolve(
+        AnchorTooltip,
+        Tooltip.Message.CompletedAnchorTooltip(),
+      ),
+      expect(selector('[role="tooltip"] [data-slot="tint-dot"]')).toExist(),
+      expect(dotOf(0)).toHaveStyle(
+        '--tint-hue',
+        `${hueOfAnswer('contabilidad')}`,
+      ),
+      expect(dotOf(1)).toHaveStyle('--tint-hue', `${hueOfAnswer('soporte')}`),
+      expect(dotOf(2)).toHaveStyle('--tint-hue', `${hueOfAnswer('ventas')}`),
+    )
+  })
+
+  test('show the question in the tooltip, then the whole distribution', () => {
+    scene(
+      { update, view: sceneView(classified) },
+      given(withVerdict),
+      measured(),
+      scrolledOnce,
+      focus(chip),
       SceneMount.resolve(
         AnchorTooltip,
         Tooltip.Message.CompletedAnchorTooltip(),
       ),
       expect(selector('[role="tooltip"]')).toExist(),
+      expect(selector('[role="tooltip"] p')).toHaveText(area.question),
       expect(
         within(selector('[role="tooltip"]'), text('contabilidad 5%')),
       ).toExist(),
@@ -1320,6 +1450,33 @@ describe('the chips', () => {
         within(selector('[role="tooltip"]'), text('ventas 80%')),
       ).toExist(),
     )
+  })
+
+  test('stay out of sight until the bubble is hovered or one has focus', () => {
+    scene(
+      { update, view: sceneView(classified) },
+      given(withVerdict),
+      measured(),
+      scrolledOnce,
+      expect(selector('[aria-label="Classification"]')).toHaveClass(
+        'opacity-0',
+      ),
+      expect(selector('[aria-label="Classification"]')).toHaveClass(
+        'group-hover/bubble:opacity-100',
+      ),
+      expect(selector('[aria-label="Classification"]')).toHaveClass(
+        'focus-within:opacity-100',
+      ),
+    )
+  })
+
+  test('add nothing to the height a message is estimated at', () => {
+    const withoutVerdict = theirs('Lo quiero comprar', 0)
+
+    expectValue(
+      estimatedHeightPx(ThreadRow.Message({ message: incoming })),
+    ).toBe(estimatedHeightPx(ThreadRow.Message({ message: withoutVerdict })))
+    expectValue(estimatedHeightPx.length).toBe(1)
   })
 })
 
@@ -1392,7 +1549,7 @@ describe('using a message as a test example', () => {
   ).model
 
   const classifierSelect = role('combobox', { name: 'Classifier' })
-  const targetSelect = role('combobox', { name: 'Expected answer' })
+  const targetSelect = role('combobox', { name: 'Should answer' })
   const save = role('button', { name: 'Save' })
 
   describe('the button', () => {
@@ -1625,7 +1782,7 @@ describe('using a message as a test example', () => {
         ),
         expect(role('link', { name: 'Open tests' })).toHaveAttr(
           'href',
-          '/settings/classifiers/area/tests',
+          '/classifiers/tests?classifier=area',
         ),
         expect(save).not.toExist(),
         expect(role('button', { name: 'Cancel' })).not.toExist(),

@@ -2,7 +2,7 @@ import { Array, Option, Order, Schema, String, pipe } from 'effect'
 import { defineTaggedUnion } from 'foldkit/schema'
 import { modifyFields } from 'foldkit/struct'
 
-import { type Classifier, ClassifierId, Kind } from './classifier'
+import { type Classifier, ClassifierId, Kind, findById } from './classifier'
 import { Target } from './classifierFilter'
 import type { Sample } from './classifierSample'
 import { Answer, labelOf } from './verdict'
@@ -214,4 +214,43 @@ export const describePassRate = (rate: PassRate): Option.Option<string> => {
   }
 
   return Option.some(`${rate.passed} of ${rate.ran} pass`)
+}
+
+/** How the cases of several classifiers stand together, each read under its own classifier's current version; a case whose classifier is not in the list is left out. */
+export const summarize = (
+  tests: ReadonlyArray<TestCase>,
+  classifiers: ReadonlyArray<Classifier>,
+): PassRate => {
+  const known = pipe(
+    tests,
+    Array.map(test =>
+      Option.map(findById(classifiers, test.classifierId), classifier =>
+        currentOutcome(test, classifier),
+      ),
+    ),
+    Array.getSomes,
+  )
+  const outcomes = Array.getSomes(known)
+
+  return {
+    passed: Array.filter(outcomes, isPassed).length,
+    ran: outcomes.length,
+    total: known.length,
+  }
+}
+
+/** The summary of what a table shows, in words: `12 of 15 pass · 3 not run`, `15 tests · not run yet`, `No tests`. */
+export const describeSummary = (rate: PassRate): string => {
+  if (rate.total === 0) {
+    return 'No tests'
+  }
+
+  if (rate.ran === 0) {
+    return `${plural(rate.total, 'test')} · not run yet`
+  }
+
+  const passing = `${rate.passed} of ${rate.total} pass`
+  const notRun = rate.total - rate.ran
+
+  return notRun === 0 ? passing : `${passing} · ${notRun} not run`
 }

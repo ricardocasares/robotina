@@ -1,4 +1,4 @@
-import { Option } from 'effect'
+import { Array, Option } from 'effect'
 import {
   Command,
   Mount,
@@ -8,6 +8,7 @@ import {
   expectAll,
   expectOutMessage,
   given,
+  nth,
   role,
   scene,
   selector,
@@ -17,16 +18,17 @@ import {
   within,
 } from 'foldkit/scene'
 import { modifyFields } from 'foldkit/struct'
-import { describe, test } from 'vitest'
+import { describe, expect as expectValue, test } from 'vitest'
 
 import { FakeClient } from '@robotina/ai-transformers/testing'
 import { Animation, Dialog, RadioGroup } from '@robotina/ui'
 
-import { EngineState } from '../../../ai/engine'
-import { DEFAULT_DECISION_MODEL_ID } from '../../../domain/appSettings'
-import type { Input as ClassificationInput } from '../../../domain/classificationInput'
-import { type Classifier, Kind } from '../../../domain/classifier'
-import { Answer } from '../../../domain/verdict'
+import { EngineState } from '../../ai/engine'
+import { DEFAULT_DECISION_MODEL_ID } from '../../domain/appSettings'
+import type { Input as ClassificationInput } from '../../domain/classificationInput'
+import { type Classifier, Kind } from '../../domain/classifier'
+import { answerHue, listHue } from '../../domain/classifierColor'
+import { Answer } from '../../domain/verdict'
 import {
   DeleteClassifier,
   Message,
@@ -41,8 +43,6 @@ import {
   update,
   view,
 } from './editor'
-
-const LIST_HREF = '/settings/classifiers'
 
 const MODELS_HREF = '/settings/models/decision'
 
@@ -62,14 +62,12 @@ const stored: Classifier = {
   }),
   isEnabled: true,
   showsInChat: true,
+  hue: 200,
   version: 2,
   updatedAt: 1_700_000_000,
 }
 
-const sceneView = withViewInputs(view, {
-  engine: READY,
-  listHref: LIST_HREF,
-})
+const sceneView = withViewInputs(view, { engine: READY })
 
 const freshModel = (): Model => init(Source.New())
 
@@ -100,7 +98,7 @@ const withTryState = (model: Model, tryState: TryState): Model =>
 const name = role('textbox', { name: 'Name' })
 const question = role('textbox', { name: 'Question' })
 const save = role('button', { name: 'Save' })
-const cancel = role('link', { name: 'Cancel' })
+const cancel = role('button', { name: 'Cancel' })
 const remove = role('button', { name: 'Delete' })
 const tryButton = role('button', { name: 'Try' })
 const sample = role('textbox', { name: 'Message' })
@@ -129,16 +127,23 @@ describe('the form', () => {
       given(freshModel()),
       expect(name).toHaveValue(''),
       expect(question).toHaveValue(''),
-      expect(text(/Ask about message, as a question/)).toExist(),
+      expect(text(/Call the text message in your question/)).toExist(),
       expect(text('Write it in the language of the messages.')).toExist(),
       expect(choiceCard).toExist(),
       expect(scoreCard).toExist(),
       expect(yesNoCard).toExist(),
       expect(choiceCard).toBeChecked(),
-      expect(role('switch', { name: 'Enabled' })).toBeChecked(),
+      expect(role('switch', { name: 'On' })).toBeChecked(),
+      expect(role('switch', { name: 'Enabled' })).not.toExist(),
+      expect(
+        text('Robotina answers this for every incoming message.'),
+      ).toExist(),
       expect(role('switch', { name: 'Show in chat' })).toBeChecked(),
+      expect(
+        text('A coloured chip under each message with its answer.'),
+      ).toExist(),
       expect(save).toExist(),
-      expect(cancel).toHaveAttr('href', LIST_HREF),
+      expect(cancel).toExist(),
     )
   })
 
@@ -186,9 +191,9 @@ describe('the form', () => {
     scene(
       { update, view: sceneView() },
       given(freshModel()),
-      click(role('switch', { name: 'Enabled' })),
+      click(role('switch', { name: 'On' })),
       click(role('switch', { name: 'Show in chat' })),
-      expect(role('switch', { name: 'Enabled' })).not.toBeChecked(),
+      expect(role('switch', { name: 'On' })).not.toBeChecked(),
       expect(role('switch', { name: 'Show in chat' })).not.toBeChecked(),
     )
   })
@@ -219,7 +224,7 @@ describe('the kind cards', () => {
       expect(option(1, 'label')).not.toExist(),
       expect(text('lowest')).toExist(),
       expect(text('highest')).toExist(),
-      expect(text(/Three levels score better than five/)).toExist(),
+      expect(text(/Three levels work better than five/)).toExist(),
     )
   })
 
@@ -413,11 +418,25 @@ describe('Save', () => {
     )
   })
 
-  test('Cancel links back to the list', () => {
+  test('Cancel is a button that tells the parent the person gave up, and changes nothing', () => {
     scene(
       { update, view: sceneView() },
       given(freshModel()),
-      expect(cancel).toHaveAttr('href', LIST_HREF),
+      typeInto(name, 'Urgent'),
+      expect(role('link', { name: 'Cancel' })).not.toExist(),
+      click(cancel),
+      expectOutMessage(OutMessage.Cancelled()),
+      expect(name).toHaveValue('Urgent'),
+    )
+  })
+
+  test('Cancel on a stored classifier does the same without starting anything', () => {
+    scene(
+      { update, view: sceneView() },
+      given(storedModel()),
+      click(cancel),
+      expectOutMessage(OutMessage.Cancelled()),
+      Command.expectNone(),
     )
   })
 
@@ -426,7 +445,7 @@ describe('Save', () => {
       { update, view: sceneView() },
       given(freshModel()),
       typeInto(question, 'Is message about a new customer?'),
-      expect(text(/earlier verdicts will be marked stale/)).not.toExist(),
+      expect(text(/Past messages keep their old answers/)).not.toExist(),
     )
   })
 
@@ -434,15 +453,15 @@ describe('Save', () => {
     scene(
       { update, view: sceneView() },
       given(storedModel()),
-      expect(text(/earlier verdicts will be marked stale/)).not.toExist(),
+      expect(text(/Past messages keep their old answers/)).not.toExist(),
       typeInto(question, 'Is message about a new customer?'),
       expect(
         text(
-          'Saving changes the question; earlier verdicts will be marked stale.',
+          'You changed the question. Past messages keep their old answers until you update them from the list.',
         ),
       ).toExist(),
       typeInto(question, QUESTION),
-      expect(text(/earlier verdicts will be marked stale/)).not.toExist(),
+      expect(text(/Past messages keep their old answers/)).not.toExist(),
     )
   })
 
@@ -451,9 +470,9 @@ describe('Save', () => {
       { update, view: sceneView() },
       given(storedModel()),
       typeInto(name, 'Department'),
-      expect(text(/earlier verdicts will be marked stale/)).not.toExist(),
+      expect(text(/Past messages keep their old answers/)).not.toExist(),
       ...selectKind(yesNoCard),
-      expect(text(/earlier verdicts will be marked stale/)).toExist(),
+      expect(text(/Past messages keep their old answers/)).toExist(),
     )
   })
 })
@@ -631,7 +650,7 @@ describe('the try-it panel', () => {
     scene(
       { update, view: sceneView() },
       given(withTryState(storedModel(), TryState.Unanswered({ input }))),
-      expect(text('The model could not score this question')).toExist(),
+      expect(text('Robotina could not answer this question')).toExist(),
       expectAll(bars).toHaveCount(0),
       expect(role('button', { name: 'What the model read' })).toExist(),
     )
@@ -682,7 +701,7 @@ describe('the try-it panel', () => {
           }),
         ),
       ),
-      expect(text('The try could not run')).toExist(),
+      expect(text('The message could not be tried')).toExist(),
       expect(text('out of memory')).toExist(),
     )
   })
@@ -758,7 +777,9 @@ describe('Delete', () => {
       ...openDialog(),
       expect(dialogPanel).toExist(),
       expect(role('heading', { name: 'Delete this classifier?' })).toExist(),
-      expect(within(dialogPanel, text(/every verdict it produced/))).toExist(),
+      expect(
+        within(dialogPanel, text(/its tests and every answer it gave/)),
+      ).toExist(),
       expect(confirm).toHaveClass('text-destructive'),
       expect(dismiss).toHaveAttr('data-foldkit-dialog-initial-focus', ''),
     )
@@ -806,6 +827,175 @@ describe('Delete', () => {
       expect(text('The classifier could not be deleted')).toExist(),
       expect(text('disk full')).toExist(),
       expect(remove).toBeEnabled(),
+    )
+  })
+})
+
+describe('the answer colours', () => {
+  const dots = all.selector('[data-slot="tint-dot"]')
+
+  const tintedBars = all.selector('li[data-tint] .bg-tint')
+
+  const scored: Classifier = {
+    ...stored,
+    kind: Kind.Score({
+      levels: [
+        { label: 'low', maybeDescription: Option.none() },
+        { label: 'mid', maybeDescription: Option.none() },
+        { label: 'high', maybeDescription: Option.none() },
+      ],
+    }),
+  }
+
+  const hueAt = (classifier: Classifier, label: string) =>
+    `${answerHue(classifier, label)}`
+
+  /** The colour of the row at `index` of `count`, by position. */
+  const rowHue = (
+    classifier: Classifier,
+    index: number,
+    count: number,
+  ): string => `${listHue(classifier.kind._tag, classifier.hue, index, count)}`
+
+  test('a stored choice puts a dot beside each option, in the colour of its place', () => {
+    scene(
+      { update, view: sceneView() },
+      given(storedModel()),
+      expectAll(dots).toHaveCount(2),
+      expect(nth(dots, 0)).toHaveStyle('--tint-hue', rowHue(stored, 0, 2)),
+      expect(nth(dots, 1)).toHaveStyle('--tint-hue', rowHue(stored, 1, 2)),
+      expect(nth(dots, 0)).toHaveStyle('--tint-hue', `${stored.hue}`),
+      expect(nth(dots, 0)).toHaveStyle('--tint-hue', hueAt(stored, 'sales')),
+      expect(nth(dots, 1)).toHaveStyle('--tint-hue', hueAt(stored, 'support')),
+    )
+
+    expectValue(answerHue(stored, 'sales')).not.toBe(
+      answerHue(stored, 'support'),
+    )
+  })
+
+  test('a stored scale puts a dot beside each level, along the ramp from its hue', () => {
+    scene(
+      { update, view: sceneView() },
+      given(init(Source.Existing({ classifier: scored }))),
+      expectAll(dots).toHaveCount(3),
+      expect(nth(dots, 0)).toHaveStyle('--tint-hue', rowHue(scored, 0, 3)),
+      expect(nth(dots, 1)).toHaveStyle('--tint-hue', rowHue(scored, 1, 3)),
+      expect(nth(dots, 2)).toHaveStyle('--tint-hue', rowHue(scored, 2, 3)),
+      expect(nth(dots, 0)).toHaveStyle('--tint-hue', hueAt(scored, 'low')),
+      expect(nth(dots, 1)).toHaveStyle('--tint-hue', hueAt(scored, 'mid')),
+      expect(nth(dots, 2)).toHaveStyle('--tint-hue', hueAt(scored, 'high')),
+    )
+
+    expectValue(
+      Array.dedupe([
+        rowHue(scored, 0, 3),
+        rowHue(scored, 1, 3),
+        rowHue(scored, 2, 3),
+      ]),
+    ).toHaveLength(3)
+  })
+
+  test('a row that moves takes the colour of its new place', () => {
+    scene(
+      { update, view: sceneView() },
+      given(init(Source.Existing({ classifier: scored }))),
+      click(role('button', { name: 'Move level 1 down' })),
+      expect(level(1, 'label')).toHaveValue('mid'),
+      expect(level(2, 'label')).toHaveValue('low'),
+      expectAll(dots).toHaveCount(3),
+      expect(nth(dots, 0)).toHaveStyle('--tint-hue', rowHue(scored, 0, 3)),
+      expect(nth(dots, 1)).toHaveStyle('--tint-hue', rowHue(scored, 1, 3)),
+      expect(nth(dots, 2)).toHaveStyle('--tint-hue', rowHue(scored, 2, 3)),
+    )
+
+    expectValue(rowHue(scored, 0, 3)).not.toBe(rowHue(scored, 1, 3))
+    expectValue(rowHue(scored, 0, 3)).toBe(`${scored.hue}`)
+  })
+
+  test('a row added to a stored classifier has its dot at once, in the colour of the next place', () => {
+    scene(
+      { update, view: sceneView() },
+      given(storedModel()),
+      click(role('button', { name: 'Add option' })),
+      expectAll(dots).toHaveCount(3),
+      expect(nth(dots, 0)).toHaveStyle('--tint-hue', rowHue(stored, 0, 3)),
+      expect(nth(dots, 1)).toHaveStyle('--tint-hue', rowHue(stored, 1, 3)),
+      expect(nth(dots, 2)).toHaveStyle('--tint-hue', rowHue(stored, 2, 3)),
+      typeInto(option(3, 'label'), 'ventas'),
+      expect(option(3, 'label')).toHaveValue('ventas'),
+      expectAll(dots).toHaveCount(3),
+      expect(nth(dots, 2)).toHaveStyle('--tint-hue', rowHue(stored, 2, 3)),
+    )
+
+    expectValue(rowHue(stored, 2, 3)).not.toBe(rowHue(stored, 1, 3))
+    expectValue(rowHue(stored, 2, 3)).not.toBe(rowHue(stored, 0, 3))
+  })
+
+  test('appending an option leaves the colours of the others as they are', () => {
+    expectValue(rowHue(stored, 0, 2)).toBe(rowHue(stored, 0, 3))
+    expectValue(rowHue(stored, 1, 2)).toBe(rowHue(stored, 1, 3))
+  })
+
+  test('a row whose label is emptied keeps its dot', () => {
+    scene(
+      { update, view: sceneView() },
+      given(storedModel()),
+      expectAll(dots).toHaveCount(2),
+      typeInto(option(2, 'label'), ''),
+      expect(option(2, 'label')).toHaveValue(''),
+      expectAll(dots).toHaveCount(2),
+      expect(nth(dots, 0)).toHaveStyle('--tint-hue', rowHue(stored, 0, 2)),
+      expect(nth(dots, 1)).toHaveStyle('--tint-hue', rowHue(stored, 1, 2)),
+    )
+  })
+
+  test('a renamed row keeps its colour, which comes from its place', () => {
+    scene(
+      { update, view: sceneView() },
+      given(storedModel()),
+      typeInto(option(2, 'label'), 'help'),
+      expect(option(2, 'label')).toHaveValue('help'),
+      expectAll(dots).toHaveCount(2),
+      expect(nth(dots, 0)).toHaveStyle('--tint-hue', rowHue(stored, 0, 2)),
+      expect(nth(dots, 1)).toHaveStyle('--tint-hue', rowHue(stored, 1, 2)),
+    )
+  })
+
+  test('a new classifier has no id yet, so no dots, even once its rows have labels', () => {
+    scene(
+      { update, view: sceneView() },
+      given(freshModel()),
+      expectAll(dots).toHaveCount(0),
+      typeInto(option(1, 'label'), 'ventas'),
+      expect(option(1, 'label')).toHaveValue('ventas'),
+      expectAll(dots).toHaveCount(0),
+    )
+  })
+
+  test('the bars of the try-it panel take the colour of their answer for a stored classifier', () => {
+    scene(
+      { update, view: sceneView() },
+      given(withTryState(storedModel(), TryState.Done({ input, answer }))),
+      expectAll(tintedBars).toHaveCount(2),
+      expect(nth(all.selector('li[data-tint]'), 0)).toHaveStyle(
+        '--tint-hue',
+        `${answerHue(stored, 'sales')}`,
+      ),
+      expect(nth(all.selector('li[data-tint]'), 1)).toHaveStyle(
+        '--tint-hue',
+        `${answerHue(stored, 'support')}`,
+      ),
+    )
+  })
+
+  test('the bars of a new classifier stay as they are', () => {
+    scene(
+      { update, view: sceneView() },
+      given(withTryState(freshModel(), TryState.Done({ input, answer }))),
+      expect(role('progressbar', { name: 'sales' })).toExist(),
+      expectAll(tintedBars).toHaveCount(0),
+      expectAll(all.selector('li[data-tint]')).toHaveCount(0),
     )
   })
 })

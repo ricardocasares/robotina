@@ -2473,6 +2473,38 @@ describe('next match', () => {
       )
     })
 
+    test('are kept apart for the chips of two classifiers, whatever their answers', () => {
+      const OTHER_KEY = 'them-m1/urgent'
+
+      story(
+        update,
+        given(withVerdicts),
+        message(
+          Message.GotChipTipMessage({
+            chipId: KEY,
+            message: Tooltip.Message.FocusedTrigger(),
+          }),
+        ),
+        message(
+          Message.GotChipTipMessage({
+            chipId: OTHER_KEY,
+            message: Tooltip.Message.FocusedTrigger(),
+          }),
+        ),
+        message(
+          Message.GotChipTipMessage({
+            chipId: KEY,
+            message: Tooltip.Message.BlurredTrigger(),
+          }),
+        ),
+        model(current => {
+          expect(Object.keys(current.chipTips)).toEqual([KEY, OTHER_KEY])
+          expect(current.chipTips[KEY]?.isOpen).toBe(false)
+          expect(current.chipTips[OTHER_KEY]?.isOpen).toBe(true)
+        }),
+      )
+    })
+
     test('are updated in place afterwards', () => {
       story(
         update,

@@ -29,6 +29,7 @@ import * as Shell from './layout/shell'
 import { Message } from './message'
 import type { Model } from './model'
 import * as ChatArea from './page/chat/page'
+import * as Classifiers from './page/classifiers/page'
 import * as Settings from './page/settings/page'
 import {
   type AppRoute,
@@ -249,13 +250,12 @@ const navigateTo =
   (href: string): UpdateStep =>
   model => ({ model, commands: [NavigateInternal({ url: href })] })
 
-/** What the root does with the settings page's OutMessages: a chosen tab becomes a navigation, a request to start the engine again restarts it, an unlink unlinks, a reconnect starts a new attempt, and an address the Classifiers section asks for is pushed. */
+/** What the root does with the settings page's OutMessages: a chosen tab becomes a navigation, a request to start the engine again restarts it, an unlink unlinks, and a reconnect starts a new attempt. */
 export const foldSettingsOutMessage = Settings.OutMessage.match<UpdateStep>({
   RequestedKind: ({ kind }) => navigateToModels(kind),
   RequestedEngineRestart: () => restartEngine,
   RequestedUnlink: () => unlink,
   RequestedReconnect: () => reconnect,
-  RequestedNavigate: ({ href }) => navigateTo(href),
 })
 
 const foldSettings = Update.foldChild({
@@ -280,19 +280,41 @@ const refreshWhatsAppWhenShown: UpdateStep = model =>
     ? foldWhatsAppRefresh(model)
     : { model }
 
+const classifiersFold = {
+  read: (model: Model) => model.maybeClassifiers,
+  write: (model: Model, nextClassifiers: Classifiers.Model): Model =>
+    modifyFields(model, {
+      maybeClassifiers: () => Option.some(nextClassifiers),
+    }),
+  toParentMessage: (message: Classifiers.Message): Message =>
+    Message.GotClassifiersMessage({ message }),
+}
+
+/** What the root does with the Classifiers area's OutMessages: an address it asks for is pushed. */
+export const foldClassifiersOutMessage =
+  Classifiers.OutMessage.match<UpdateStep>({
+    RequestedNavigate: ({ href }) => navigateTo(href),
+  })
+
+const foldClassifiers = Update.foldChild({
+  update: Classifiers.update,
+  ...classifiersFold,
+  foldOutMessage: foldClassifiersOutMessage,
+})
+
 const foldClassifiersRefresh: UpdateStep = Update.foldChildStep({
-  update: Settings.refreshClassifiers,
-  ...settingsFold,
+  update: Classifiers.refresh,
+  ...classifiersFold,
 })
 
 const foldClassifiersRoute = (route: ClassifiersRoute): UpdateStep =>
   Update.foldChildStep({
-    update: (settings: Settings.Model) =>
-      Settings.enterClassifiersRoute(settings, route),
-    ...settingsFold,
+    update: (classifiers: Classifiers.Model) =>
+      Classifiers.enterRoute(classifiers, route),
+    ...classifiersFold,
   })
 
-/** The Classifiers section reads its list again while it is shown and the database can answer. */
+/** The Classifiers area reads its list again while it is shown and the database can answer. */
 const refreshClassifiersWhenShown: UpdateStep = model =>
   isClassifiersRoute(model.route) && isDatabaseReady(model)
     ? foldClassifiersRefresh(model)
@@ -486,28 +508,18 @@ const isSameReconnect = (session: SessionState, attempt: number): boolean =>
 
 const isSettingsRoute = (route: AppRoute): boolean =>
   Match.value(route).pipe(
-    Match.tag(
-      'Settings',
-      'SettingsModels',
-      'SettingsWhatsApp',
-      'SettingsClassifiers',
-      'SettingsClassifierNew',
-      'SettingsClassifier',
-      'SettingsClassifierTests',
-      'SettingsClassifierHistory',
-      () => true,
-    ),
+    Match.tag('Settings', 'SettingsModels', 'SettingsWhatsApp', () => true),
     Match.orElse(() => false),
   )
 
 const isClassifiersRoute = (route: AppRoute): boolean =>
   Match.value(route).pipe(
     Match.tag(
-      'SettingsClassifiers',
-      'SettingsClassifierNew',
-      'SettingsClassifier',
-      'SettingsClassifierTests',
-      'SettingsClassifierHistory',
+      'Classifiers',
+      'ClassifierNew',
+      'ClassifierEdit',
+      'ClassifierTests',
+      'ClassifierHistory',
       () => true,
     ),
     Match.orElse(() => false),
@@ -521,6 +533,13 @@ const ensureSettings: UpdateStep = model => ({
   model: modifyFields(model, {
     maybeSettings: maybeSettings =>
       Option.orElse(maybeSettings, () => Option.some(Settings.init())),
+  }),
+})
+
+const ensureClassifiers: UpdateStep = model => ({
+  model: modifyFields(model, {
+    maybeClassifiers: maybeClassifiers =>
+      Option.orElse(maybeClassifiers, () => Option.some(Classifiers.init())),
   }),
 })
 
@@ -544,10 +563,10 @@ const replaceWithDefaultSettings: UpdateStep = model => ({
  * engine is `Ready` refreshes what the Models page knows of the cache; moving
  * between its sections does not. `/settings` has no content of its own, so it
  * replaces the URL with the default Models tab. The WhatsApp section reads
- * the account's details each time it is entered, and the Classifiers
- * section its list, opening or closing the editor the address names. The
- * chat area's Model is there from boot; a `Chat*` route opens or closes
- * the thread it names.
+ * the account's details each time it is entered. The Classifiers area keeps
+ * its Model across visits too, reads its list each time one of its addresses
+ * is entered and opens the page the address names. The chat area's Model is
+ * there from boot; a `Chat*` route opens or closes the thread it names.
  */
 export const enterRoute = (model: Model, route: AppRoute): UpdateReturn => {
   const refreshOnEntry = isSettingsRoute(model.route)
@@ -576,16 +595,15 @@ export const enterRoute = (model: Model, route: AppRoute): UpdateReturn => {
       ]),
     ),
     Match.tag(
-      'SettingsClassifiers',
-      'SettingsClassifierNew',
-      'SettingsClassifier',
-      'SettingsClassifierTests',
-      'SettingsClassifierHistory',
+      'Classifiers',
+      'ClassifierNew',
+      'ClassifierEdit',
+      'ClassifierTests',
+      'ClassifierHistory',
       classifiersRoute =>
         Update.combine(model, [
           setRoute(route),
-          ensureSettings,
-          refreshOnEntry,
+          ensureClassifiers,
           foldClassifiersRoute(classifiersRoute),
         ]),
     ),
@@ -808,6 +826,9 @@ export const update = (model: Model, message: Message) =>
 
     GotSettingsMessage: ({ message: settingsMessage }) =>
       foldSettings(model, settingsMessage),
+
+    GotClassifiersMessage: ({ message: classifiersMessage }) =>
+      foldClassifiers(model, classifiersMessage),
 
     GotChatMessage: ({ message: chatMessage }) => foldChat(model, chatMessage),
   })

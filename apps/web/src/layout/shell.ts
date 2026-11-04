@@ -24,8 +24,10 @@ import * as Connectivity from '../domain/connectivity'
 import { DEFAULT_KIND } from '../domain/modelCatalogue'
 import {
   type AppRoute,
+  ClassifiersRoute,
   SettingsRoute,
   chatListHref,
+  classifiersRouter,
   homeRouter,
   settingsModelsRouter,
 } from '../route'
@@ -55,7 +57,7 @@ import { mark } from './logo'
 
 // DOMAIN
 
-const Destination = Schema.Literals(['Chat', 'Home', 'Settings'])
+const Destination = Schema.Literals(['Chat', 'Home', 'Classifiers', 'Settings'])
 type Destination = typeof Destination.Type
 
 const DESTINATIONS: ReadonlyArray<Destination> = Destination.literals
@@ -253,6 +255,7 @@ const destinationHref = (destination: Destination): string =>
   Match.value(destination).pipe(
     Match.when('Chat', () => chatListHref()),
     Match.when('Home', () => homeRouter()),
+    Match.when('Classifiers', () => classifiersRouter()),
     Match.when('Settings', () => settingsModelsRouter({ kind: DEFAULT_KIND })),
     Match.exhaustive,
   )
@@ -262,6 +265,7 @@ const destinationIcon = (destination: Destination): Html =>
     Match.withReturnType<Html>(),
     Match.when('Chat', () => Icon.messageCircle('')),
     Match.when('Home', () => Icon.house('')),
+    Match.when('Classifiers', () => Icon.tags('')),
     Match.when('Settings', () => Icon.settings('')),
     Match.exhaustive,
   )
@@ -277,6 +281,7 @@ const destinationCount = (
       unreadCount > 0 ? Option.some(unreadCount) : Option.none(),
     ),
     Match.when('Home', () => Option.none()),
+    Match.when('Classifiers', () => Option.none()),
     Match.when('Settings', () => Option.none()),
     Match.exhaustive,
   )
@@ -321,6 +326,7 @@ const isCurrentDestination = (
       () => route._tag === 'Chat' || route._tag === 'ChatThread',
     ),
     Match.when('Home', () => route._tag === 'Home'),
+    Match.when('Classifiers', () => Schema.is(ClassifiersRoute)(route)),
     Match.when('Settings', () => Schema.is(SettingsRoute)(route)),
     Match.exhaustive,
   )
@@ -438,7 +444,7 @@ const sheet = (
           {
             attributes: description,
             className: 'sr-only',
-            children: ['Move between Chat, Home and Settings.'],
+            children: ['Move between Chat, Home, Classifiers and Settings.'],
           },
           h,
         ),

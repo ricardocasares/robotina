@@ -30,20 +30,21 @@ import { FakeClient } from '@robotina/ai-transformers/testing'
 import { Animation, Dialog, RadioGroup } from '@robotina/ui'
 import { AuthStore, MessageStore } from '@robotina/whatsapp'
 
-import { Engine } from '../../../ai/engine'
+import { Engine } from '../../ai/engine'
 import {
   ClassificationStore,
   ClassificationStoreError,
-} from '../../../classification/store'
-import { DEFAULT_DECISION_MODEL_ID } from '../../../domain/appSettings'
-import type { Input as ClassificationInput } from '../../../domain/classificationInput'
-import { type Classifier, Kind, MAX_LEVELS } from '../../../domain/classifier'
-import * as ClassifierDraft from '../../../domain/classifierDraft'
-import { Link } from '../../../domain/session'
-import { Answer } from '../../../domain/verdict'
-import { SettingsStore } from '../../../settings/store'
-import { ChatStore } from '../../../whatsapp/chatStore'
-import { Database, type DatabaseService } from '../../../whatsapp/database'
+} from '../../classification/store'
+import { DEFAULT_DECISION_MODEL_ID } from '../../domain/appSettings'
+import type { Input as ClassificationInput } from '../../domain/classificationInput'
+import { type Classifier, Kind, MAX_LEVELS } from '../../domain/classifier'
+import * as ClassifierColor from '../../domain/classifierColor'
+import * as ClassifierDraft from '../../domain/classifierDraft'
+import { Link } from '../../domain/session'
+import { Answer } from '../../domain/verdict'
+import { SettingsStore } from '../../settings/store'
+import { ChatStore } from '../../whatsapp/chatStore'
+import { Database, type DatabaseService } from '../../whatsapp/database'
 import {
   CONFIRM_DELETE_DIALOG_ID,
   DeleteClassifier,
@@ -78,6 +79,7 @@ const stored: Classifier = {
   }),
   isEnabled: true,
   showsInChat: true,
+  hue: 200,
   version: 2,
   updatedAt: 1_700_000_000,
 }
@@ -424,6 +426,41 @@ describe('the kind of answer', () => {
         sent(named, Message.SelectedKind({ kind: 'YesNo' })).draft,
       ),
     ).toBe(true)
+  })
+})
+
+describe('cancelling', () => {
+  test('ClickedCancel tells the parent the person gave up and changes nothing', () => {
+    const typed = filledNew()
+
+    story(
+      update,
+      given(typed),
+      message(Message.ClickedCancel()),
+      model(current => {
+        expect(current).toEqual(typed)
+      }),
+      Command.expectNone(),
+      expectOutMessage(OutMessage.Cancelled()),
+    )
+  })
+
+  test('a stored classifier`s editor cancels the same way', () => {
+    story(
+      update,
+      given(storedModel()),
+      message(Message.ClickedCancel()),
+      Command.expectNone(),
+      expectOutMessage(OutMessage.Cancelled()),
+    )
+  })
+
+  test('cancelling while a save is in flight still reports it', () => {
+    const saving = update(filledNew(), Message.ClickedSave())
+
+    expect(update(saving.model, Message.ClickedCancel()).outMessage).toEqual(
+      OutMessage.Cancelled(),
+    )
   })
 })
 
@@ -836,9 +873,10 @@ const withFailingStore = (
 const NOT_OPEN = 'The database is not open yet.'
 
 describe('SaveClassifier', () => {
-  const run = (current: Model) =>
+  const run = (current: Model, held: ReadonlyArray<Classifier> = []) =>
     Effect.gen(function* () {
       const database = yield* makeDatabase
+      yield* database.classification.saveClassifiers(held)
       const result = yield* withDatabase(
         SaveClassifier({
           draft: current.draft,
@@ -894,6 +932,59 @@ describe('SaveClassifier', () => {
 
     expect(classifiers[0]?.name).toBe('Department')
     expect(classifiers[0]?.version).toBe(2)
+  })
+
+  test('picks the hue of a new classifier away from the hues stored', async () => {
+    const held: ReadonlyArray<Classifier> = [
+      { ...stored, id: 'held-1', hue: 100 },
+      { ...stored, id: 'held-2', hue: 250 },
+    ]
+    const { result, classifiers } = await run(filledNew(), held)
+    const saved = Option.getOrThrow(
+      Array.findFirst(
+        classifiers,
+        ({ id }) => id !== 'held-1' && id !== 'held-2',
+      ),
+    )
+
+    expect(classifiers).toHaveLength(3)
+    expect(saved.hue).toBe(ClassifierColor.pick(saved.id, [100, 250]))
+    Array.forEach([100, 250], hue =>
+      expect(Math.abs(saved.hue - hue)).toBeGreaterThanOrEqual(15),
+    )
+    expect(saved.hue >= 5 && saved.hue <= 44).toBe(false)
+    expect(Object.keys(saved)).not.toContain('answerHues')
+    expect(result).toEqual(
+      Message.CompletedSaveClassifier({ classifier: saved }),
+    )
+  })
+
+  test('keeps the hue of a stored classifier when it is edited, whatever the others hold', async () => {
+    const changed = sent(
+      storedModel(),
+      Message.UpdatedQuestion({ value: 'Is message about a new customer?' }),
+    )
+    const { classifiers } = await run(changed, [
+      { ...stored, hue: 123 },
+      { ...stored, id: 'held-1', hue: 300 },
+    ])
+    const saved = Option.getOrThrow(
+      Array.findFirst(classifiers, ({ id }) => id === stored.id),
+    )
+
+    expect(saved.version).toBe(3)
+    expect(saved.hue).toBe(stored.hue)
+  })
+
+  test('keeps the hue of a stored classifier when only its name changes', async () => {
+    const renamed = sent(
+      storedModel(),
+      Message.UpdatedName({ value: 'Department' }),
+    )
+    const { classifiers } = await run(renamed, [stored])
+
+    expect(classifiers[0]?.hue).toBe(stored.hue)
+    expect(classifiers[0]?.version).toBe(stored.version)
   })
 
   test('says the database is not open without one', async () => {

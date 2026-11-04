@@ -31,14 +31,15 @@ import {
   Spinner,
   Switch,
   Textarea,
+  Tint,
   Typography,
 } from '@robotina/ui'
 
-import { Engine, type EngineService, EngineState } from '../../../ai/engine'
-import type { ClassificationStoreError } from '../../../classification/store'
-import { decideOnce, isModelCached } from '../../../classification/worker'
-import { decisionModelId, modelName } from '../../../domain/appSettings'
-import { Input as ClassificationInput } from '../../../domain/classificationInput'
+import { Engine, type EngineService, EngineState } from '../../ai/engine'
+import type { ClassificationStoreError } from '../../classification/store'
+import { decideOnce, isModelCached } from '../../classification/worker'
+import { decisionModelId, modelName } from '../../domain/appSettings'
+import { Input as ClassificationInput } from '../../domain/classificationInput'
 import {
   Classifier,
   ClassifierId,
@@ -46,10 +47,11 @@ import {
   KindTag,
   tagDescription,
   tagLabel,
-} from '../../../domain/classifier'
-import * as ClassifierDraft from '../../../domain/classifierDraft'
-import * as ClassifierSample from '../../../domain/classifierSample'
-import { clock, dayKey } from '../../../domain/messageTime'
+} from '../../domain/classifier'
+import * as ClassifierColor from '../../domain/classifierColor'
+import * as ClassifierDraft from '../../domain/classifierDraft'
+import * as ClassifierSample from '../../domain/classifierSample'
+import { clock, dayKey } from '../../domain/messageTime'
 import {
   Answer,
   distribution,
@@ -57,9 +59,9 @@ import {
   maybeConfidence,
   maybeRating,
   strengthOf,
-} from '../../../domain/verdict'
-import { settingsModelsRouter } from '../../../route'
-import { Database, type DatabaseService } from '../../../whatsapp/database'
+} from '../../domain/verdict'
+import { settingsModelsRouter } from '../../route'
+import { Database, type DatabaseService } from '../../whatsapp/database'
 
 /**
  * The classifier editor: the Define form (name and question, the kind of
@@ -211,6 +213,7 @@ export const Message = defineMessageUnion({
   ToggledEnabled: { isEnabled: Schema.Boolean },
   ToggledShowsInChat: { showsInChat: Schema.Boolean },
   ClickedSave: {},
+  ClickedCancel: {},
   CompletedSaveClassifier: { classifier: Classifier },
   FailedSaveClassifier: { reason: Schema.String },
   ClickedDelete: {},
@@ -235,6 +238,8 @@ export type Message = typeof Message.Type
 export const OutMessage = defineTaggedUnion({
   Saved: { classifier: Classifier },
   Deleted: { id: ClassifierId },
+  /** The person gave up on what they typed. */
+  Cancelled: {},
 })
 export type OutMessage = typeof OutMessage.Type
 
@@ -295,13 +300,15 @@ export const SaveClassifier = Command.define('SaveClassifier', {
         onSome: ({ id: existingId }) => Effect.succeed(existingId),
       })
       const seconds = yield* nowSeconds
+      const { classification } = yield* Database.get
+      const stored = yield* SubscriptionRef.get(classification.classifiers)
       const classifier = ClassifierDraft.toClassifier(
         draft,
         id,
         existing,
         seconds,
+        Array.map(stored, ({ hue }) => hue),
       )
-      const { classification } = yield* Database.get
       yield* classification.saveClassifier(classifier)
 
       return Message.CompletedSaveClassifier({ classifier })
@@ -631,6 +638,8 @@ export const update = (model: Model, message: Message) =>
 
     ClickedSave: () => save(model),
 
+    ClickedCancel: () => ({ model, outMessage: OutMessage.Cancelled() }),
+
     CompletedSaveClassifier: ({ classifier }) => ({
       model: modifyFields(model, { save: () => SaveState.Idle() }),
       outMessage: OutMessage.Saved({ classifier }),
@@ -708,8 +717,6 @@ export const update = (model: Model, message: Message) =>
 
 export type ViewInputs = Readonly<{
   engine: EngineState
-  /** The list's address, for the Cancel link and the Back link. */
-  listHref: string
 }>
 
 type Content = ReadonlyArray<Html | string>
@@ -732,6 +739,9 @@ const ROW_CLASS_NAME = 'flex flex-col gap-1'
 const ROW_FIELDS_CLASS_NAME = 'flex items-start gap-2'
 
 const ROW_INPUTS_CLASS_NAME = 'grid min-w-0 flex-1 gap-2 @md:grid-cols-2'
+
+/** Centres the dot on the first line of inputs. */
+const ROW_DOT_CLASS_NAME = 'mt-3'
 
 const ROW_BUTTONS_CLASS_NAME = 'flex shrink-0 items-center gap-0.5 pt-0.5'
 
@@ -887,7 +897,7 @@ const nameField = (model: Model, h: HtmlBuilder<Message>): Html =>
       onInput: value => Message.UpdatedName({ value }),
       placeholder: 'Area',
       label: ['Name'],
-      description: ['Short. The chip in a chat and the filter use it.'],
+      description: ['Short. It shows on the coloured chip in your chats.'],
       error: errorOf(shownIssues(model), 'name'),
     },
     h,
@@ -897,9 +907,9 @@ const questionHint = (h: HtmlBuilder<Message>): Content => [
   h.span(
     [h.Class('block')],
     [
-      'Ask about ',
+      'Call the text ',
       h.em([], ['message']),
-      ', as a question: ',
+      ' in your question: ',
       h.em([], ['Which part of the business is message for?']),
       ' ',
       h.em([], ['Does message need a person to answer today?']),
@@ -1050,6 +1060,7 @@ const optionRow = (
   option: ClassifierDraft.OptionDraft,
   index: number,
   count: number,
+  maybeClassifier: Option.Option<Classifier>,
   h: HtmlBuilder<Message>,
 ): Html => {
   const noun = nounOf(kind)
@@ -1062,6 +1073,13 @@ const optionRow = (
       h.div(
         [h.Class(ROW_FIELDS_CLASS_NAME)],
         [
+          Option.match(maybeClassifier, {
+            onNone: () => h.empty,
+            onSome: ({ hue }) =>
+              Tint.dot(ClassifierColor.listHue(kind, hue, index, count), h, {
+                className: ROW_DOT_CLASS_NAME,
+              }),
+          }),
           h.div(
             [h.Class(ROW_INPUTS_CLASS_NAME)],
             [
@@ -1071,7 +1089,7 @@ const optionRow = (
                   value: option.label,
                   onInput: value =>
                     Message.UpdatedLabel({ kind, index, value }),
-                  placeholder: 'Label',
+                  placeholder: 'Answer',
                   label: [`${noun} ${index + 1} label`],
                   className: FIELD_NO_LABEL_CLASS_NAME,
                   error: rowErrorOf(shownIssues(model), kind, index),
@@ -1120,9 +1138,9 @@ const optionRow = (
 const choiceNote = (h: HtmlBuilder<Message>): Html =>
   note(
     [
-      "Don't add an ",
+      'Leave out an ',
       h.em([], ['other']),
-      " option: the model tends to pick it. Messages that fit none get a low probability on every option, and the filter's minimum leaves them out.",
+      ' option: Robotina tends to pick it too often. A message that fits none simply gets no strong answer.',
     ],
     h,
   )
@@ -1130,9 +1148,9 @@ const choiceNote = (h: HtmlBuilder<Message>): Html =>
 const scoreNote = (h: HtmlBuilder<Message>): Html =>
   note(
     [
-      'Three levels score better than five. If a yes/no says the same thing (',
+      'Three levels work better than five. If a yes/no says the same thing (',
       h.em([], ['does this need an answer today?']),
-      '), it scores better still.',
+      '), it works better still.',
     ],
     h,
   )
@@ -1151,7 +1169,15 @@ const listEditor = (
       h.ul(
         [h.Class(LIST_CLASS_NAME)],
         Array.map(list, (option, index) =>
-          optionRow(model, kind, option, index, list.length, h),
+          optionRow(
+            model,
+            kind,
+            option,
+            index,
+            list.length,
+            maybeExisting(model),
+            h,
+          ),
         ),
       ),
       listErrors(shownIssues(model), kind, h),
@@ -1237,7 +1263,7 @@ const versionNote = (model: Model, h: HtmlBuilder<Message>): Html =>
               role: 'status',
               icon: Icon.info(''),
               description: [
-                'Saving changes the question; earlier verdicts will be marked stale.',
+                'You changed the question. Past messages keep their old answers until you update them from the list.',
               ],
             },
             h,
@@ -1341,8 +1367,8 @@ const saveSection = (
           id: 'classifier-enabled',
           isChecked: model.draft.isEnabled,
           onToggle: isEnabled => Message.ToggledEnabled({ isEnabled }),
-          label: ['Enabled'],
-          description: ['Robotina scores every incoming message with it.'],
+          label: ['On'],
+          description: ['Robotina answers this for every incoming message.'],
         },
         h,
       ),
@@ -1352,7 +1378,7 @@ const saveSection = (
           isChecked: model.draft.showsInChat,
           onToggle: showsInChat => Message.ToggledShowsInChat({ showsInChat }),
           label: ['Show in chat'],
-          description: ['A chip under each message with its answer.'],
+          description: ['A coloured chip under each message with its answer.'],
         },
         h,
       ),
@@ -1363,12 +1389,13 @@ const saveSection = (
         [h.Class(ACTIONS_CLASS_NAME)],
         [
           saveButton(model, h),
-          h.a(
-            [
-              h.Href(inputs.listHref),
-              h.Class(Button.className({ variant: 'ghost' })),
-            ],
-            ['Cancel'],
+          Button.view(
+            {
+              variant: 'ghost',
+              onClick: Message.ClickedCancel(),
+              children: ['Cancel'],
+            },
+            h,
           ),
           incompleteHint(model, h),
           h.div([h.Class('ml-auto')], [deleteButton(model, h)]),
@@ -1404,7 +1431,7 @@ const deleteDialog = (model: Model, h: HtmlBuilder<Message>): Html =>
                     {
                       attributes: description,
                       children: [
-                        `"${existing.name}" and every verdict it produced are deleted from this browser. This cannot be undone.`,
+                        `"${existing.name}", its tests and every answer it gave are deleted from this browser. This cannot be undone.`,
                       ],
                     },
                     h,
@@ -1475,13 +1502,17 @@ const stateDisclosure = (
 const bar = (
   index: number,
   entry: Readonly<{ label: string; probability: number }>,
+  maybeHue: Option.Option<number>,
   h: HtmlBuilder<Message>,
 ): Html => {
   const percent = percentOf(entry.probability)
 
   return h.keyed('li')(
     `${index}`,
-    [],
+    Option.match(maybeHue, {
+      onNone: () => [],
+      onSome: hue => Tint.attributes(hue, h),
+    }),
     [
       Progress.view(
         {
@@ -1490,6 +1521,7 @@ const bar = (
           max: PERCENT,
           label: [entry.label],
           valueLabel: [`${percent}%`],
+          ...(Option.isSome(maybeHue) ? { indicatorClassName: 'bg-tint' } : {}),
         },
         h,
       ),
@@ -1520,7 +1552,9 @@ const doneResult = (
   answer: Answer,
   h: HtmlBuilder<Message>,
 ): Html => {
-  const bars = distribution(answer, ClassifierDraft.toKind(model.draft))
+  const kind = ClassifierDraft.toKind(model.draft)
+  const bars = distribution(answer, kind)
+  const maybeClassifier = maybeExisting(model)
 
   return h.div(
     [h.Role('status'), h.Class(RESULT_CLASS_NAME)],
@@ -1537,7 +1571,16 @@ const doneResult = (
       ),
       h.ul(
         [h.Class('flex flex-col gap-2')],
-        Array.map(bars, (entry, index) => bar(index, entry, h)),
+        Array.map(bars, (entry, index) =>
+          bar(
+            index,
+            entry,
+            Option.map(maybeClassifier, ({ hue }) =>
+              ClassifierColor.listHue(kind._tag, hue, index, bars.length),
+            ),
+            h,
+          ),
+        ),
       ),
       ...confidenceLines(answer, bars.length, h),
       stateDisclosure(model, input, h),
@@ -1556,7 +1599,7 @@ const unansweredResult = (
       Alert.view(
         {
           icon: Icon.info(''),
-          title: ['The model could not score this question'],
+          title: ['Robotina could not answer this question'],
           description: [
             'It read the message but gave no answer. Try fewer or shorter options, or a clearer question.',
           ],
@@ -1584,7 +1627,7 @@ const failedResult = (failure: TryFailure, h: HtmlBuilder<Message>): Html =>
           icon: Icon.triangleAlert(''),
           title: [`${modelName(modelId)} is not downloaded`],
           description: [
-            'The try-it panel scores with the decision model in this browser. ',
+            'Trying a message needs the decision model in this browser. ',
             modelsLink(modelId, h),
             '.',
           ],
@@ -1605,7 +1648,7 @@ const failedResult = (failure: TryFailure, h: HtmlBuilder<Message>): Html =>
         {
           variant: 'destructive',
           icon: Icon.triangleAlert(''),
-          title: ['The try could not run'],
+          title: ['The message could not be tried'],
           description: [reason],
         },
         h,
@@ -1716,7 +1759,7 @@ const tryPanel = (
               Card.description(
                 {
                   children: [
-                    'Scores a message against the definition on the left, saved or not.',
+                    'See how Robotina would answer a message, even before you save.',
                   ],
                 },
                 h,

@@ -29,6 +29,7 @@ import {
   byStart as byRunStart,
 } from '../domain/classificationRun'
 import { Classifier, type ClassifierId } from '../domain/classifier'
+import * as ClassifierColor from '../domain/classifierColor'
 import { TestCase, type TestCaseId } from '../domain/classifierTest'
 import { Verdict, labelOf, strengthOf } from '../domain/verdict'
 
@@ -188,10 +189,11 @@ export interface ClassificationStoreService {
   deleteTest(id: TestCaseId): Effect.Effect<void, ClassificationStoreError>
   /** Adds a run, or replaces the one with its id. */
   saveRun(run: Run): Effect.Effect<void, ClassificationStoreError>
-  /** The latest run started from a classifier's History tab. */
-  latestRunOf(
-    classifierId: ClassifierId,
-  ): Effect.Effect<Option.Option<Run>, ClassificationStoreError>
+  /** The latest run over history. */
+  readonly latestRun: Effect.Effect<
+    Option.Option<Run>,
+    ClassificationStoreError
+  >
   /** How many of a run's jobs are still worth trying. */
   remainingOf(runId: RunId): Effect.Effect<number, ClassificationStoreError>
   /** Takes a run's jobs off the queue; the run row stays for `saveRun` to mark. */
@@ -428,11 +430,6 @@ const makeMemoryBackend: Effect.Effect<Backend> = Effect.gen(function* () {
             Record.filter(current, test => test.classifierId !== id),
           ),
         ),
-        Effect.andThen(
-          Ref.update(runs, current =>
-            Record.filter(current, run => run.classifierId !== id),
-          ),
-        ),
       ),
     versionCounts: Ref.get(verdicts).pipe(
       Effect.map(current =>
@@ -621,6 +618,14 @@ const batches = <A>(
   )
 
 const classifierCodec = Schema.fromJsonString(Schema.toCodecJson(Classifier))
+/** A row as it may be stored: one saved before classifiers had a colour has no hue. */
+const StoredClassifier = Schema.Struct({
+  ...Classifier.fields,
+  hue: Schema.optionalKey(Classifier.fields.hue),
+})
+const storedClassifierCodec = Schema.fromJsonString(
+  Schema.toCodecJson(StoredClassifier),
+)
 const verdictCodec = Schema.fromJsonString(Schema.toCodecJson(Verdict))
 const testCodec = Schema.fromJsonString(Schema.toCodecJson(TestCase))
 const runCodec = Schema.fromJsonString(Schema.toCodecJson(Run))
@@ -709,11 +714,6 @@ const makeSqlBackend: Effect.Effect<
     Effect.mapError(failed('create tables')),
   )
 
-  const loadClassifiers = sql`SELECT data FROM app_classifiers`.pipe(
-    Effect.mapError(failed('load classifiers')),
-    Effect.flatMap(rows => decodeRows(classifierCodec, 'classifiers', rows)),
-  )
-
   const encodeClassifier = (classifier: Classifier) =>
     Schema.encodeEffect(classifierCodec)(classifier).pipe(
       Effect.map(data => ({ id: classifier.id, data })),
@@ -750,6 +750,21 @@ const makeSqlBackend: Effect.Effect<
       ),
     )
 
+  /** A row without a hue gets one here and keeps it: the colour is stable from this read on. */
+  const loadClassifiers = sql`SELECT data FROM app_classifiers`.pipe(
+    Effect.mapError(failed('load classifiers')),
+    Effect.flatMap(rows =>
+      decodeRows(storedClassifierCodec, 'classifiers', rows),
+    ),
+    Effect.flatMap(stored => {
+      const classifiers = ClassifierColor.withHues(stored)
+
+      return Array.some(stored, ({ hue }) => hue === undefined)
+        ? Effect.as(saveClassifiers(classifiers), classifiers)
+        : Effect.succeed(classifiers)
+    }),
+  )
+
   const deleteClassifier = (id: ClassifierId) =>
     sql
       .withTransaction(
@@ -759,9 +774,6 @@ const makeSqlBackend: Effect.Effect<
           ),
           Effect.andThen(
             sql`DELETE FROM app_classifier_tests WHERE classifier_id = ${id}`,
-          ),
-          Effect.andThen(
-            sql`DELETE FROM app_classification_runs WHERE classifier_id = ${id}`,
           ),
         ),
       )
@@ -987,7 +999,7 @@ const makeSqlBackend: Effect.Effect<
     Schema.encodeEffect(runCodec)(run).pipe(
       Effect.mapError(failed('encode run')),
       Effect.flatMap(data =>
-        sql`INSERT INTO app_classification_runs ${sql.insert([{ id: run.id, classifier_id: run.classifierId, data }])} ON CONFLICT (id) DO UPDATE SET classifier_id = EXCLUDED.classifier_id, data = EXCLUDED.data`.pipe(
+        sql`INSERT INTO app_classification_runs ${sql.insert([{ id: run.id, data }])} ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data`.pipe(
           Effect.asVoid,
           Effect.mapError(failed('save run')),
         ),
@@ -1153,18 +1165,9 @@ const makeStore = Effect.fnUntraced(function* (backend: Backend) {
     return Array.filter(all, test => test.classifierId === classifierId)
   })
 
-  const latestRunOf = Effect.fn('ClassificationStore.latestRunOf')(function* (
-    classifierId: ClassifierId,
-  ) {
-    const all = yield* backend.loadRuns
-
-    return pipe(
-      all,
-      Array.filter(run => run.classifierId === classifierId),
-      Array.sort(byRunStart),
-      Array.head,
-    )
-  })
+  const latestRun = backend.loadRuns.pipe(
+    Effect.map(all => pipe(all, Array.sort(byRunStart), Array.head)),
+  )
 
   const staleCounts = Effect.fn('ClassificationStore.staleCounts')(
     function* () {
@@ -1245,8 +1248,7 @@ const makeStore = Effect.fnUntraced(function* (backend: Backend) {
     saveTests: tests => semaphore.withPermits(1)(backend.saveTests(tests)),
     deleteTest: id => semaphore.withPermits(1)(backend.deleteTest(id)),
     saveRun: run => semaphore.withPermits(1)(backend.saveRun(run)),
-    latestRunOf: classifierId =>
-      semaphore.withPermits(1)(latestRunOf(classifierId)),
+    latestRun: semaphore.withPermits(1)(latestRun),
     remainingOf: runId => semaphore.withPermits(1)(backend.remainingOf(runId)),
     stopRun: runId => semaphore.withPermits(1)(backend.stopRun(runId)),
     labelCounts: (classifierId, version, since) =>

@@ -13,6 +13,7 @@ import {
   isCatchAllLabel,
   isSameDefinition,
 } from './classifier'
+import * as ClassifierColor from './classifierColor'
 
 /**
  * What the editor holds while a classifier is being written: every field of
@@ -355,7 +356,7 @@ export const describeIssue = (issue: Issue): string =>
 export const describeWarning = (warning: Warning): string =>
   Warning.match(warning, {
     CatchAllLabel: ({ label }) =>
-      `"${label}" reads as a catch-all; the model tends to pick it. Leave it out and let the filter's minimum probability do that job.`,
+      `"${label}" reads as a catch-all, and Robotina tends to pick it too often. It works better without it.`,
   })
 
 // TO A CLASSIFIER
@@ -400,6 +401,7 @@ export const toClassifier = (
   id: ClassifierId,
   maybeExisting: Option.Option<Classifier>,
   nowSeconds: number,
+  takenHues: ReadonlyArray<number> = [],
 ): Classifier => {
   const next: Classifier = {
     id,
@@ -408,6 +410,10 @@ export const toClassifier = (
     kind: toKind(draft),
     isEnabled: draft.isEnabled,
     showsInChat: draft.showsInChat,
+    hue: Option.match(maybeExisting, {
+      onNone: () => ClassifierColor.pick(id, takenHues),
+      onSome: existing => existing.hue,
+    }),
     version: 1,
     updatedAt: nowSeconds,
   }

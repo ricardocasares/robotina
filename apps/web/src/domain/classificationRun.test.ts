@@ -7,6 +7,7 @@ import {
   RANGES,
   Range,
   Status,
+  bucketsOf,
   byStart,
   describeDuration,
   distribution,
@@ -55,7 +56,6 @@ describe('ranges', () => {
 describe('run', () => {
   const run = start({
     id: 'r1',
-    classifierId: area.id,
     range: Range.Days({ days: 7 }),
     nowSeconds: NOW,
     total: 40,
@@ -64,7 +64,6 @@ describe('run', () => {
   test('starts running over the range since now', () => {
     expect(run).toEqual({
       id: 'r1',
-      classifierId: 'area',
       range: Range.Days({ days: 7 }),
       since: NOW - 7 * 86_400,
       startedAt: NOW,
@@ -129,6 +128,22 @@ describe('distribution', () => {
       { label: 'no', count: 4 },
     ])
     expect(totalOf(buckets)).toBe(4)
+  })
+})
+
+describe('answers', () => {
+  const answers = [
+    { classifierId: 'area', buckets: [{ label: 'ventas', count: 3 }] },
+    { classifierId: 'urgent', buckets: [{ label: 'yes', count: 1 }] },
+  ]
+
+  test('finds the buckets of a classifier read', () => {
+    expect(bucketsOf(answers, 'urgent')).toEqual([{ label: 'yes', count: 1 }])
+  })
+
+  test('has none for a classifier that was not read', () => {
+    expect(bucketsOf(answers, 'needs-human')).toEqual([])
+    expect(bucketsOf([], 'area')).toEqual([])
   })
 })
 

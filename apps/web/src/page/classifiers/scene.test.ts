@@ -7,6 +7,7 @@ import {
   click,
   expect,
   expectAll,
+  expectOutMessage,
   filter,
   first,
   given,
@@ -15,33 +16,43 @@ import {
   scene,
   selector,
   text,
-  type as typeInto,
   withViewInputs,
   within,
 } from 'foldkit/scene'
 import { modifyFields } from 'foldkit/struct'
 import { describe, test } from 'vitest'
 
-import { EngineState } from '../../../ai/engine'
-import { modelNotDownloaded } from '../../../classification/worker'
+import { EngineState } from '../../ai/engine'
+import { NO_CLASSIFIER, modelNotDownloaded } from '../../classification/worker'
 import {
   type AppSettings,
   DEFAULTS,
   DEFAULT_DECISION_MODEL_ID,
-  withBusinessDescription,
   withDecisionModel,
-} from '../../../domain/appSettings'
-import { ClassificationState } from '../../../domain/classificationState'
-import { type Classifier, Kind } from '../../../domain/classifier'
+} from '../../domain/appSettings'
+import { ClassificationState } from '../../domain/classificationState'
+import { type Classifier, Kind } from '../../domain/classifier'
+import { Target } from '../../domain/classifierFilter'
+import {
+  Outcome,
+  type TestCase,
+  make as makeTest,
+} from '../../domain/classifierTest'
+import * as ExampleSet from '../../domain/exampleSet'
+import { Answer } from '../../domain/verdict'
+import { AppRoute, type ClassifiersRoute } from '../../route'
+import * as Editor from './editor'
 import {
   LoadClassifiers,
+  LoadExamples,
   LoadSettings,
   Loaded,
   Message,
   type Model,
   Notice,
+  OutMessage,
   RequeueStale,
-  SaveSettings,
+  SaveDecisionModel,
   UpdateClassifier,
   enterRoute,
   init,
@@ -61,6 +72,7 @@ const area: Classifier = {
   kind: Kind.Choice({ options: [option('ventas'), option('soporte')] }),
   isEnabled: true,
   showsInChat: true,
+  hue: 200,
   version: 2,
   updatedAt: 1_700_000_000,
 }
@@ -72,6 +84,7 @@ const urgent: Classifier = {
   kind: Kind.YesNo({ maybeYes: Option.none(), maybeNo: Option.none() }),
   isEnabled: false,
   showsInChat: false,
+  hue: 280,
   version: 1,
   updatedAt: 1_700_000_100,
 }
@@ -85,12 +98,20 @@ const mood: Classifier = {
   }),
   isEnabled: true,
   showsInChat: true,
+  hue: 120,
   version: 1,
   updatedAt: 1_700_000_200,
 }
 
+const listRoute: ClassifiersRoute = AppRoute.Classifiers()
+const newRoute = AppRoute.ClassifierNew()
+const areaRoute = AppRoute.ClassifierEdit({ id: 'area' })
+const goneRoute = AppRoute.ClassifierEdit({ id: 'gone' })
+const testsRoute = AppRoute.ClassifierTests({ classifier: Option.none() })
+const historyRoute = AppRoute.ClassifierHistory()
+
 const sceneView = withViewInputs(view, {
-  route: { _tag: 'SettingsClassifiers' },
+  route: listRoute,
   classification: ClassificationState.Idle(),
   engine: EngineState.Starting(),
 })
@@ -103,36 +124,144 @@ const withLoaded = (
     loaded: () => Loaded.Loaded({ classifiers, staleCounts }),
   })
 
-const rowOf = (name: string): Locator =>
-  first(filter(all.role('listitem'), { hasText: name }))
+const rowOf = (name: string): Locator => first(filter(rows, { hasText: name }))
 
 const inRow = (name: string, locator: Locator): Locator =>
   within(rowOf(name), locator)
 
 const enabledSwitch = (name: string): Locator =>
-  inRow(name, role('switch', { name: 'Enabled' }))
+  inRow(name, role('switch', { name: 'On' }))
 
 const skeletons = all.selector('[data-slot="skeleton"]')
+
+const rows = all.selector('[data-slot="item"]')
 
 const titleOf = (index: number): Locator =>
   nth(all.selector('[data-slot="item-title"]'), index)
 
-describe('the list', () => {
-  const loaded = withLoaded([urgent, area, mood], { area: 312 })
+const kev4b = 'onnx-community/kev-4b-ONNX'
 
-  test('shows the heading, its description and the New classifier link', () => {
+const withSettings = (
+  settings: AppSettings = DEFAULTS,
+  maybeDownloaded: Option.Option<ReadonlyArray<string>> = Option.some([
+    DEFAULT_DECISION_MODEL_ID,
+    kev4b,
+  ]),
+  loaded: Model = withLoaded([area]),
+): Model =>
+  modifyFields(
+    update(loaded, Message.CompletedLoadSettings({ settings })).model,
+    {
+      maybeDownloaded: () => maybeDownloaded,
+    },
+  )
+
+const sceneAt = (route: ClassifiersRoute) => sceneView({ route })
+
+const tintedTest = (
+  id: string,
+  classifier: Classifier,
+  maybeOutcome: TestCase['maybeOutcome'] = Option.none(),
+): TestCase => ({
+  ...makeTest({
+    id,
+    classifierId: classifier.id,
+    text: `mensaje ${id}`,
+    context: '',
+    expected: Target.Label({ label: 'ventas' }),
+    source: 'Typed',
+    createdAt: 100,
+  }),
+  maybeOutcome,
+})
+
+describe('the area', () => {
+  const sectionNav = role('navigation', { name: 'Classifiers sections' })
+
+  const sectionLink = (name: string) =>
+    within(sectionNav, role('link', { name }))
+
+  const everyRoute: ReadonlyArray<readonly [string, ClassifiersRoute, string]> =
+    [
+      ['the list', listRoute, 'Classifiers'],
+      ['a classifier`s editor', areaRoute, 'Classifiers'],
+      ['the fresh editor', newRoute, 'Define new'],
+      ['the tests', testsRoute, 'Run tests'],
+      [
+        'the tests of a classifier',
+        AppRoute.ClassifierTests({ classifier: Option.some('area') }),
+        'Run tests',
+      ],
+      ['the history', historyRoute, 'Test with history'],
+    ]
+
+  test.each(everyRoute)(
+    'has the heading, its description and the second sidebar on %s',
+    (_name, route) => {
+      scene(
+        { update, view: sceneAt(route) },
+        given(enterRoute(withLoaded([area]), route).model),
+        expect(role('heading', { name: 'Classifiers', level: 1 })).toExist(),
+        expect(
+          text('The questions Robotina answers about every incoming message.'),
+        ).toExist(),
+        expect(sectionNav).toExist(),
+        expectAll(
+          all.selector('nav[aria-label="Classifiers sections"] a'),
+        ).toHaveCount(4),
+      )
+    },
+  )
+
+  test('links the sidebar to the four pages', () => {
+    scene(
+      { update, view: sceneAt(listRoute) },
+      given(withLoaded([area])),
+      expect(sectionLink('Classifiers')).toHaveAttr('href', '/classifiers'),
+      expect(sectionLink('Define new')).toHaveAttr('href', '/classifiers/new'),
+      expect(sectionLink('Run tests')).toHaveAttr('href', '/classifiers/tests'),
+      expect(sectionLink('Test with history')).toHaveAttr(
+        'href',
+        '/classifiers/history',
+      ),
+    )
+  })
+
+  test.each(everyRoute)(
+    'marks the item of %s as the current one, and only that',
+    (_name, route, current) => {
+      const names = [
+        'Classifiers',
+        'Define new',
+        'Run tests',
+        'Test with history',
+      ]
+
+      scene(
+        { update, view: sceneAt(route) },
+        given(enterRoute(withLoaded([area]), route).model),
+        expect(sectionLink(current)).toHaveAttr('aria-current', 'page'),
+        ...names
+          .filter(name => name !== current)
+          .map(name =>
+            expect(sectionLink(name)).not.toHaveAttr('aria-current', 'page'),
+          ),
+      )
+    },
+  )
+})
+
+describe('the list', () => {
+  const loaded = withLoaded([urgent, area, mood], {
+    area: 312,
+  })
+
+  test('shows the rows and no New classifier button: defining one is in the sidebar', () => {
     scene(
       { update, view: sceneView() },
       given(loaded),
-      expect(role('heading', { name: 'Classifiers' })).toExist(),
-      expect(
-        text('The questions Robotina asks of every incoming message.'),
-      ).toExist(),
-      expectAll(all.role('link', { name: 'New classifier' })).toHaveCount(1),
-      expect(role('link', { name: 'New classifier' })).toHaveAttr(
-        'href',
-        '/settings/classifiers/new',
-      ),
+      expectAll(rows).toHaveCount(3),
+      expect(role('link', { name: 'New classifier' })).not.toExist(),
     )
   })
 
@@ -149,7 +278,7 @@ describe('the list', () => {
           named(mood, 'beta'),
         ]),
       ),
-      expectAll(all.role('listitem')).toHaveCount(3),
+      expectAll(rows).toHaveCount(3),
       expect(titleOf(0)).toHaveText(/^Alfa/),
       expect(titleOf(1)).toHaveText(/^beta/),
       expect(titleOf(2)).toHaveText(/^zeta/),
@@ -163,11 +292,11 @@ describe('the list', () => {
       expect(inRow('Área', text(area.question))).toExist(),
       expect(inRow('Área', role('link', { name: /Área/ }))).toHaveAttr(
         'href',
-        '/settings/classifiers/area',
+        '/classifiers/area',
       ),
       expect(inRow('Urgente', role('link', { name: /Urgente/ }))).toHaveAttr(
         'href',
-        '/settings/classifiers/urgent',
+        '/classifiers/urgent',
       ),
     )
   })
@@ -183,31 +312,89 @@ describe('the list', () => {
     )
   })
 
-  test('shows each enabled switch as the classifier has it', () => {
+  test('colours each row with the hue of its classifier', () => {
+    scene(
+      { update, view: sceneView() },
+      given(loaded),
+      expect(
+        inRow('Área', selector('[data-slot="classifier-swatch"]')),
+      ).toHaveAttr('data-tint', ''),
+      expect(
+        inRow('Área', selector('[data-slot="classifier-swatch"]')),
+      ).toHaveStyle('--tint-hue', `${area.hue}`),
+      expect(
+        inRow('Urgente', selector('[data-slot="classifier-swatch"]')),
+      ).toHaveStyle('--tint-hue', `${urgent.hue}`),
+      expect(
+        inRow('Ánimo', selector('[data-slot="classifier-swatch"]')),
+      ).toHaveStyle('--tint-hue', `${mood.hue}`),
+    )
+  })
+
+  test('shows each switch, called On, as the classifier has it', () => {
     scene(
       { update, view: sceneView() },
       given(loaded),
       expect(enabledSwitch('Área')).toHaveAttr('aria-checked', 'true'),
       expect(enabledSwitch('Urgente')).toHaveAttr('aria-checked', 'false'),
       expect(enabledSwitch('Área')).toBeEnabled(),
+      expect(inRow('Área', role('switch', { name: 'Enabled' }))).not.toExist(),
     )
   })
 
-  test('says how many messages lag the version, with a Re-run, only on the classifiers that have some', () => {
+  test('links each row to its tests, saying how they stand or inviting the first one', () => {
+    const answer = Answer.Choice({
+      label: 'ventas',
+      probabilities: { ventas: 0.8, soporte: 0.2 },
+      confidence: 0.6,
+    })
+    const passed = Option.some(Outcome.Passed({ version: 2, answer }))
+
+    scene(
+      { update, view: sceneView() },
+      given(
+        modifyFields(loaded, {
+          tests: () => [
+            tintedTest('a', area, passed),
+            tintedTest('b', area, passed),
+            tintedTest('c', mood),
+          ],
+        }),
+      ),
+      expect(
+        inRow('Área', role('link', { name: 'Área tests: 2 of 2 pass' })),
+      ).toHaveAttr('href', '/classifiers/tests?classifier=area'),
+      expect(
+        inRow('Ánimo', role('link', { name: 'Ánimo tests: 1 test, not run' })),
+      ).toHaveAttr('href', '/classifiers/tests?classifier=mood'),
+      expect(
+        inRow('Urgente', role('link', { name: 'Urgente tests: No tests yet' })),
+      ).toHaveAttr('href', '/classifiers/tests?classifier=urgent'),
+      expect(inRow('Urgente', text('No tests yet'))).toExist(),
+    )
+  })
+
+  test('says how many past messages lag the version, with an Update answers button, only on the classifiers that have some', () => {
     scene(
       { update, view: sceneView() },
       given(loaded),
       expect(
-        inRow('Área', text('312 messages scored with the previous version')),
+        inRow(
+          'Área',
+          text(
+            'You changed this question. 312 past messages still have their answers from before.',
+          ),
+        ),
       ).toExist(),
       expect(
-        inRow('Área', role('button', { name: 'Re-run Área' })),
+        inRow('Área', role('button', { name: 'Update the answers of Área' })),
       ).toBeEnabled(),
+      expect(inRow('Área', text('Update answers'))).toExist(),
       expect(
-        inRow('Urgente', text('messages scored with the previous version')),
+        inRow('Urgente', text(/still have their answers? from before/)),
       ).not.toExist(),
       expect(
-        inRow('Urgente', role('button', { name: /Re-run/ })),
+        inRow('Urgente', role('button', { name: /Update the answers/ })),
       ).not.toExist(),
       expectAll(all.selector('[data-slot="item-footer"]')).toHaveCount(1),
     )
@@ -218,30 +405,65 @@ describe('the list', () => {
       { update, view: sceneView() },
       given(withLoaded([area], { area: 1 })),
       expect(
-        inRow('Área', text('1 message scored with the previous version')),
+        inRow(
+          'Área',
+          text(
+            'You changed this question. 1 past message still has its answer from before.',
+          ),
+        ),
       ).toExist(),
+    )
+  })
+
+  test('no longer talks of verdicts, scoring or re-running', () => {
+    scene(
+      { update, view: sceneView() },
+      given(loaded),
+      expect(text(/scored with the previous version/)).not.toExist(),
+      expect(role('button', { name: /Re-run/ })).not.toExist(),
+    )
+  })
+
+  test('has no settings card on top: the business description and the model are not in the way', () => {
+    scene(
+      { update, view: sceneView() },
+      given(withSettings(DEFAULTS)),
+      expect(role('textbox', { name: 'Your business' })).not.toExist(),
+      expect(role('button', { name: 'Advanced' })).toHaveAttr(
+        'aria-expanded',
+        'false',
+      ),
     )
   })
 })
 
 describe('an empty list', () => {
-  test('invites the person to write the first classifier, with one link', () => {
+  test('invites the person to define the first classifier, with one link', () => {
     scene(
       { update, view: sceneView() },
       given(withLoaded([])),
       expect(text('No classifiers yet')).toExist(),
-      expect(
-        text(
-          'Write a question about your messages and Robotina scores every incoming one.',
-        ),
-      ).toExist(),
-      expectAll(all.role('link', { name: 'New classifier' })).toHaveCount(1),
-      expectAll(all.role('listitem')).toBeEmpty(),
+      expect(text(/A classifier is a question about your messages/)).toExist(),
+      expectAll(
+        all.role('link', { name: 'Define your first classifier' }),
+      ).toHaveCount(1),
+      expect(role('link', { name: 'Define your first classifier' })).toHaveAttr(
+        'href',
+        '/classifiers/new',
+      ),
+      expectAll(rows).toBeEmpty(),
       expectAll(skeletons).toBeEmpty(),
     )
   })
-})
 
+  test('shows no status line, since nothing is being answered', () => {
+    scene(
+      { update, view: sceneAt(listRoute) },
+      given(withLoaded([])),
+      expect(text(/Up to date/)).not.toExist(),
+    )
+  })
+})
 describe('a list that is not loaded', () => {
   test('shows placeholders while it is unread or loading', () => {
     scene(
@@ -249,7 +471,7 @@ describe('a list that is not loaded', () => {
       given(init()),
       expectAll(skeletons).toHaveCount(3),
       expect(role('status', { name: 'Loading the classifiers' })).toExist(),
-      expectAll(all.role('listitem')).toBeEmpty(),
+      expectAll(rows).toBeEmpty(),
       expect(text('No classifiers yet')).not.toExist(),
     )
     scene(
@@ -286,46 +508,61 @@ describe('a list that is not loaded', () => {
     )
   })
 })
-
 describe('the status line', () => {
   const statusView = (classification: ClassificationState) =>
     sceneView({ classification })
 
-  test('says Idle', () => {
+  test('says everything is up to date when it is idle', () => {
     scene(
       { update, view: statusView(ClassificationState.Idle()) },
       given(withLoaded([area])),
-      expect(text('Idle')).toExist(),
+      expect(
+        text('Up to date. New messages are answered as they arrive.'),
+      ).toExist(),
+      expect(text('Idle')).not.toExist(),
     )
   })
 
-  test('counts what is pending while it works', () => {
+  test('counts what is left while it works', () => {
     scene(
       {
         update,
         view: statusView(ClassificationState.Working({ pending: 42 })),
       },
       given(withLoaded([area])),
-      expect(text('Working · 42 pending')).toExist(),
-      expect(role('status', { name: 'Classifying messages' })).toExist(),
+      expect(text('Answering messages · 42 to go')).toExist(),
+      expect(role('status', { name: 'Answering messages' })).toExist(),
     )
   })
 
-  test('gives the reason it is off', () => {
+  test('says every classifier is off when none is on', () => {
     scene(
       {
         update,
-        view: statusView(
-          ClassificationState.Off({ reason: 'enable a classifier' }),
-        ),
+        view: statusView(ClassificationState.Off({ reason: NO_CLASSIFIER })),
       },
       given(withLoaded([area])),
-      expect(text('Off · enable a classifier')).toExist(),
+      expect(
+        text(
+          'Every classifier is off, so new messages are not being answered.',
+        ),
+      ).toExist(),
       expect(role('link', { name: 'Download kev 0.6B' })).not.toExist(),
     )
   })
 
-  test('links to the decision models when the model is not downloaded', () => {
+  test('says it is getting ready for any other reason it is off', () => {
+    scene(
+      {
+        update,
+        view: statusView(ClassificationState.Off({ reason: 'starting' })),
+      },
+      given(withLoaded([area])),
+      expect(text('Getting ready to answer your messages…')).toExist(),
+    )
+  })
+
+  test('asks for the model to be downloaded, with a link, when it is not', () => {
     scene(
       {
         update,
@@ -336,7 +573,7 @@ describe('the status line', () => {
         ),
       },
       given(withLoaded([area])),
-      expect(text('Off · kev 0.6B is not downloaded')).toExist(),
+      expect(text('kev 0.6B is not downloaded')).toExist(),
       expect(role('link', { name: 'Download kev 0.6B' })).toHaveAttr(
         'href',
         '/settings/models/decision',
@@ -344,7 +581,7 @@ describe('the status line', () => {
     )
   })
 
-  test('gives the reason it failed', () => {
+  test('gives the reason it stopped', () => {
     scene(
       {
         update,
@@ -353,11 +590,25 @@ describe('the status line', () => {
         ),
       },
       given(withLoaded([area])),
-      expect(text('Failed · out of memory')).toExist(),
+      expect(text('Robotina stopped answering messages')).toExist(),
+      expect(text('out of memory')).toExist(),
+    )
+  })
+
+  test('is not on the other pages', () => {
+    scene(
+      {
+        update,
+        view: sceneView({
+          route: newRoute,
+          classification: ClassificationState.Idle(),
+        }),
+      },
+      given(enterRoute(withLoaded([area]), newRoute).model),
+      expect(text(/Up to date/)).not.toExist(),
     )
   })
 })
-
 describe('the enable switch', () => {
   const toggled = modifyFields(area, { isEnabled: () => false })
 
@@ -416,36 +667,50 @@ describe('the enable switch', () => {
   })
 })
 
-describe('the re-run', () => {
+describe('the update button', () => {
   const stale = withLoaded([area, urgent], { area: 312 })
 
-  const rerun = inRow('Área', role('button', { name: 'Re-run Área' }))
+  const rerun = inRow(
+    'Área',
+    role('button', { name: 'Update the answers of Área' }),
+  )
 
-  test('queues the stale verdicts, waits, then confirms and takes the stale line away', () => {
+  test('queues the past messages, waits, then says it is updating and takes the stale line away', () => {
     scene(
       { update, view: sceneView() },
       given(stale),
       click(rerun),
       expect(rerun).toBeDisabled(),
-      expect(inRow('Área', role('status', { name: 'Re-running' }))).toExist(),
+      expect(inRow('Área', role('status', { name: 'Updating' }))).toExist(),
       Command.expectExact(RequeueStale({ id: 'area' })),
       Command.resolve(
         RequeueStale,
         Message.CompletedRequeueStale({ id: 'area', count: 312 }),
       ),
       expect(
-        inRow('Área', text('312 messages scored with the previous version')),
+        inRow('Área', text(/still have their answers from before/)),
       ).not.toExist(),
-      expect(text('Queued 312 messages')).toExist(),
+      expect(text('Updating 312 answers')).toExist(),
       expect(
-        text(
-          'Robotina will score them again with the current version of Área.',
-        ),
+        text('Robotina is answering them again with the new version of Área.'),
       ).toExist(),
     )
   })
 
-  test('says when there was nothing to queue', () => {
+  test('says it is updating one answer, in the singular', () => {
+    scene(
+      { update, view: sceneView() },
+      given(
+        modifyFields(stale, {
+          maybeNotice: () =>
+            Option.some(Notice.Queued({ id: 'area', count: 1 })),
+        }),
+      ),
+      expect(text('Updating 1 answer')).toExist(),
+    )
+  })
+
+  test('says when there was nothing to update', () => {
     scene(
       { update, view: sceneView() },
       given(stale),
@@ -454,8 +719,8 @@ describe('the re-run', () => {
         RequeueStale,
         Message.CompletedRequeueStale({ id: 'area', count: 0 }),
       ),
-      expect(text('Nothing to score again')).toExist(),
-      expect(text('Every verdict of Área is up to date.')).toExist(),
+      expect(text('Nothing to update')).toExist(),
+      expect(text('Every answer of Área is up to date.')).toExist(),
     )
   })
 
@@ -470,7 +735,7 @@ describe('the re-run', () => {
       ),
       expect(text('Could not re-run Área. disk full')).toExist(),
       expect(
-        inRow('Área', text('312 messages scored with the previous version')),
+        inRow('Área', text(/still have their answers from before/)),
       ).toExist(),
       expect(rerun).toBeEnabled(),
     )
@@ -485,51 +750,291 @@ describe('the re-run', () => {
             Option.some(Notice.Queued({ id: 'area', count: 1 })),
         }),
       ),
-      expect(text('Queued 1 message')).toExist(),
+      expect(text('Updating 1 answer')).toExist(),
       click(role('button', { name: 'Dismiss' })),
-      expect(text('Queued 1 message')).not.toExist(),
+      expect(text('Updating 1 answer')).not.toExist(),
+    )
+  })
+})
+
+const noticedModel = (): Model =>
+  modifyFields(withLoaded([area]), {
+    maybeNotice: () => Option.some(Notice.Deleted({ name: 'Área' })),
+  })
+
+describe('the notices of the list', () => {
+  const fresh = modifyFields(urgent, { id: () => 'fresh', name: () => 'Nuevo' })
+
+  const withNotice = (notice: Notice): Model =>
+    modifyFields(withLoaded([area, urgent]), {
+      maybeNotice: () => Option.some(notice),
+    })
+
+  test('a new classifier that was saved says it answers from now on and links to its tests and to the history', () => {
+    scene(
+      { update, view: sceneView() },
+      given(withNotice(Notice.Saved({ classifier: fresh, isNew: true }))),
+      expect(role('status', { name: /Nuevo is saved/ })).toExist(),
+      expect(text('Nuevo is saved')).toExist(),
+      expect(text(/New messages get an answer from now on/)).toExist(),
+      expect(role('link', { name: 'add some tests' })).toHaveAttr(
+        'href',
+        '/classifiers/tests?classifier=fresh',
+      ),
+      expect(role('link', { name: 'try it on your past messages' })).toHaveAttr(
+        'href',
+        '/classifiers/history',
+      ),
+      expect(role('link', { name: 'run its tests' })).not.toExist(),
+    )
+  })
+
+  test('an edited classifier that was saved links to its tests and to the history', () => {
+    scene(
+      { update, view: sceneView() },
+      given(withNotice(Notice.Saved({ classifier: area, isNew: false }))),
+      expect(text('Área is saved')).toExist(),
+      expect(text(/See if it still answers well/)).toExist(),
+      expect(role('link', { name: 'run its tests' })).toHaveAttr(
+        'href',
+        '/classifiers/tests?classifier=area',
+      ),
+      expect(role('link', { name: 'try it on your past messages' })).toHaveAttr(
+        'href',
+        '/classifiers/history',
+      ),
+      expect(role('link', { name: 'add some tests' })).not.toExist(),
+    )
+  })
+
+  test('a deleted classifier is named', () => {
+    scene(
+      { update, view: sceneView() },
+      given(withNotice(Notice.Deleted({ name: 'Área' }))),
+      expect(text('Área is deleted')).toExist(),
+    )
+  })
+
+  test('a failure says something went wrong, with the reason', () => {
+    scene(
+      { update, view: sceneView() },
+      given(withNotice(Notice.Failed({ reason: 'disk full' }))),
+      expect(text('Something went wrong')).toExist(),
+      expect(text('disk full')).toExist(),
+    )
+  })
+
+  test('each goes away when dismissed', () => {
+    scene(
+      { update, view: sceneView() },
+      given(withNotice(Notice.Saved({ classifier: area, isNew: false }))),
+      expect(text('Área is saved')).toExist(),
+      click(role('button', { name: 'Dismiss' })),
+      expect(text('Área is saved')).not.toExist(),
+    )
+    scene(
+      { update, view: sceneView() },
+      given(withNotice(Notice.Deleted({ name: 'Área' }))),
+      click(role('button', { name: 'Dismiss' })),
+      expect(text('Área is deleted')).not.toExist(),
+    )
+  })
+
+  test('they sit on the list and nowhere else', () => {
+    const noticed = withNotice(Notice.Deleted({ name: 'Área' }))
+    const elsewhere: ReadonlyArray<ClassifiersRoute> = [
+      newRoute,
+      areaRoute,
+      testsRoute,
+      historyRoute,
+    ]
+
+    scene(
+      { update, view: sceneAt(listRoute) },
+      given(noticed),
+      expect(text('Área is deleted')).toExist(),
+    )
+    elsewhere.forEach(route => {
+      scene(
+        { update, view: sceneAt(route) },
+        given(noticed),
+        expect(text('Área is deleted')).not.toExist(),
+      )
+    })
+  })
+
+  test('the notice is gone when the person returns to the list after another page', () => {
+    scene(
+      { update, view: sceneAt(listRoute) },
+      given(
+        enterRoute(enterRoute(noticedModel(), testsRoute).model, listRoute)
+          .model,
+      ),
+      expect(text('Área is deleted')).not.toExist(),
+    )
+  })
+
+  test('the notice a save leaves is shown by the list the person is sent to', () => {
+    const afterSave = update(
+      enterRoute(withLoaded([area, urgent]), areaRoute).model,
+      Message.GotEditorMessage({
+        message: Editor.Message.CompletedSaveClassifier({
+          classifier: modifyFields(area, { name: () => 'Área nueva' }),
+        }),
+      }),
+    ).model
+
+    scene(
+      { update, view: sceneAt(listRoute) },
+      given(enterRoute(afterSave, listRoute).model),
+      expect(text('Área nueva is saved')).toExist(),
+      expect(role('link', { name: 'run its tests' })).toHaveAttr(
+        'href',
+        '/classifiers/tests?classifier=area',
+      ),
+    )
+  })
+})
+
+describe('the other pages', () => {
+  const testsHeading = role('heading', { name: 'Run tests', level: 2 })
+  const historyHeading = role('heading', {
+    name: 'Test with history',
+    level: 2,
+  })
+
+  test('the tests route shows the Run tests page once the list is read', () => {
+    scene(
+      { update, view: sceneAt(testsRoute) },
+      given(enterRoute(withLoaded([area, urgent]), testsRoute).model),
+      expect(testsHeading).toExist(),
+      expect(historyHeading).not.toExist(),
+      expect(text('No classifiers yet')).not.toExist(),
+      expectAll(rows).toBeEmpty(),
+    )
+  })
+
+  test('the tests route with a classifier shows the same page', () => {
+    scene(
+      {
+        update,
+        view: sceneAt(
+          AppRoute.ClassifierTests({ classifier: Option.some('area') }),
+        ),
+      },
+      given(
+        enterRoute(
+          withLoaded([area, urgent]),
+          AppRoute.ClassifierTests({ classifier: Option.some('area') }),
+        ).model,
+      ),
+      expect(testsHeading).toExist(),
+    )
+  })
+
+  test('the history route shows the Test with history page once the list is read', () => {
+    scene(
+      { update, view: sceneAt(historyRoute) },
+      given(enterRoute(withLoaded([area, urgent]), historyRoute).model),
+      expect(historyHeading).toExist(),
+      expect(testsHeading).not.toExist(),
+      expectAll(rows).toBeEmpty(),
+    )
+  })
+
+  test('both hold a placeholder while the list loads', () => {
+    scene(
+      { update, view: sceneAt(testsRoute) },
+      given(enterRoute(init(), testsRoute).model),
+      expect(testsHeading).not.toExist(),
+      expectAll(skeletons).toHaveCount(3),
+    )
+    scene(
+      { update, view: sceneAt(historyRoute) },
+      given(enterRoute(init(), historyRoute).model),
+      expect(historyHeading).not.toExist(),
+      expectAll(skeletons).toHaveCount(3),
+    )
+  })
+
+  test('both offer to try again when the list could not be read', () => {
+    scene(
+      { update, view: sceneAt(testsRoute) },
+      given(
+        modifyFields(enterRoute(init(), testsRoute).model, {
+          loaded: () => Loaded.Failed({ reason: 'disk full' }),
+        }),
+      ),
+      expect(text('The classifiers could not be read')).toExist(),
+      expect(role('button', { name: 'Try again' })).toExist(),
+    )
+  })
+
+  test('the pages show no status line of the list and no notice', () => {
+    scene(
+      { update, view: sceneAt(testsRoute) },
+      given(enterRoute(noticedModel(), testsRoute).model),
+      expect(text(/Up to date/)).not.toExist(),
+      expect(text('Área is deleted')).not.toExist(),
     )
   })
 })
 
 describe('the editor routes', () => {
-  const newRoute = { _tag: 'SettingsClassifierNew' } as const
+  const backLinks = all.role('link', { name: 'Classifiers' })
 
-  const areaRoute = { _tag: 'SettingsClassifier', id: 'area' } as const
-
-  const goneRoute = { _tag: 'SettingsClassifier', id: 'gone' } as const
-
-  test('show a back link to the list and the heading of a new classifier', () => {
+  test('the fresh editor has the heading of a new classifier, with no back link and no list', () => {
     scene(
-      { update, view: sceneView({ route: newRoute }) },
+      { update, view: sceneAt(newRoute) },
       given(enterRoute(init(), newRoute).model),
-      expect(role('link', { name: 'Classifiers' })).toHaveAttr(
-        'href',
-        '/settings/classifiers',
-      ),
-      expect(role('heading', { name: 'New classifier' })).toExist(),
+      expect(role('heading', { name: 'Define new' })).toExist(),
+      expect(text(/Write a question and the answers it can have/)).toExist(),
+      expectAll(backLinks).toHaveCount(1),
       expect(text('No classifiers yet')).not.toExist(),
-      expectAll(all.role('link', { name: 'New classifier' })).toBeEmpty(),
       expectAll(skeletons).toBeEmpty(),
+      expect(role('textbox', { name: 'Name' })).toExist(),
     )
   })
 
-  test('name the classifier being edited in the heading', () => {
+  test('a stored classifier`s editor has a back link to the list and its name as the heading', () => {
     scene(
-      { update, view: sceneView({ route: areaRoute }) },
+      { update, view: sceneAt(areaRoute) },
       given(enterRoute(withLoaded([area, urgent]), areaRoute).model),
-      expect(role('link', { name: 'Classifiers' })).toExist(),
+      expectAll(backLinks).toHaveCount(2),
       expect(role('heading', { name: 'Área' })).toExist(),
+      expect(role('textbox', { name: 'Name' })).toHaveValue('Área'),
       expect(selector('[data-slot="item-group"]')).not.toExist(),
       expect(text('This classifier no longer exists')).not.toExist(),
     )
   })
 
+  test('the heading of a stored classifier carries its colour and links to its tests', () => {
+    scene(
+      { update, view: sceneAt(areaRoute) },
+      given(
+        enterRoute(
+          modifyFields(withLoaded([area, urgent]), {
+            tests: () => [tintedTest('a', area)],
+          }),
+          areaRoute,
+        ).model,
+      ),
+      expect(selector('[data-slot="tint-dot"]')).toHaveStyle(
+        '--tint-hue',
+        `${area.hue}`,
+      ),
+      expect(role('link', { name: 'Área tests: 1 test, not run' })).toHaveAttr(
+        'href',
+        '/classifiers/tests?classifier=area',
+      ),
+    )
+  })
+
   test('hold a placeholder while the list loads', () => {
     scene(
-      { update, view: sceneView({ route: areaRoute }) },
+      { update, view: sceneAt(areaRoute) },
       given(enterRoute(init(), areaRoute).model),
-      expect(role('link', { name: 'Classifiers' })).toExist(),
+      expectAll(backLinks).toHaveCount(2),
       expect(role('heading', { name: 'Classifier' })).toExist(),
       expectAll(skeletons).toHaveCount(3),
       expect(text('This classifier no longer exists')).not.toExist(),
@@ -538,21 +1043,21 @@ describe('the editor routes', () => {
 
   test('say when the classifier no longer exists, with a link to the list', () => {
     scene(
-      { update, view: sceneView({ route: goneRoute }) },
+      { update, view: sceneAt(goneRoute) },
       given(enterRoute(withLoaded([area]), goneRoute).model),
       expect(text('This classifier no longer exists')).toExist(),
       expect(role('link', { name: 'See all classifiers' })).toHaveAttr(
         'href',
-        '/settings/classifiers',
+        '/classifiers',
       ),
-      expect(role('link', { name: 'Classifiers' })).toExist(),
+      expectAll(backLinks).toHaveCount(2),
       expectAll(skeletons).toBeEmpty(),
     )
   })
 
   test('offer to try again when the list could not be read', () => {
     scene(
-      { update, view: sceneView({ route: goneRoute }) },
+      { update, view: sceneAt(goneRoute) },
       given(
         modifyFields(enterRoute(init(), goneRoute).model, {
           loaded: () => Loaded.Failed({ reason: 'disk full' }),
@@ -576,56 +1081,127 @@ describe('the editor routes', () => {
 
   test('do not show the status line or the list', () => {
     scene(
-      { update, view: sceneView({ route: newRoute }) },
+      { update, view: sceneAt(newRoute) },
       given(enterRoute(withLoaded([area]), newRoute).model),
-      expect(text('Idle')).not.toExist(),
+      expect(text(/Up to date/)).not.toExist(),
       expect(selector('[data-slot="item-group"]')).not.toExist(),
     )
   })
 })
 
-describe('the settings card', () => {
-  const kev4b = 'onnx-community/kev-4b-ONNX'
-  const modelSelect = role('combobox', { name: 'Decision model' })
-  const business = role('textbox', { name: 'Your business' })
-  const save = role('button', { name: 'Save' })
+describe('the fresh editor', () => {
+  const typed = (): Model =>
+    update(
+      enterRoute(withLoaded([area]), newRoute).model,
+      Message.GotEditorMessage({
+        message: Editor.Message.UpdatedName({ value: 'Borrador' }),
+      }),
+    ).model
 
-  const withSettings = (
-    settings: AppSettings = DEFAULTS,
-    maybeDownloaded: Option.Option<ReadonlyArray<string>> = Option.some([
-      DEFAULT_DECISION_MODEL_ID,
-      kev4b,
-    ]),
-  ): Model =>
-    modifyFields(
-      update(withLoaded([area]), Message.CompletedLoadSettings({ settings }))
-        .model,
-      { maybeDownloaded: () => maybeDownloaded },
+  const name = role('textbox', { name: 'Name' })
+
+  test('shows what the person typed when they come back to it from another page', () => {
+    scene(
+      { update, view: sceneAt(newRoute) },
+      given(
+        enterRoute(enterRoute(typed(), historyRoute).model, newRoute).model,
+      ),
+      expect(name).toHaveValue('Borrador'),
     )
+  })
+
+  test('shows what the person typed after a walk through the list and the tests', () => {
+    scene(
+      { update, view: sceneAt(newRoute) },
+      given(
+        enterRoute(
+          enterRoute(enterRoute(typed(), listRoute).model, testsRoute).model,
+          newRoute,
+        ).model,
+      ),
+      expect(name).toHaveValue('Borrador'),
+    )
+  })
+
+  test('Cancel closes it and asks for the list', () => {
+    scene(
+      { update, view: sceneAt(newRoute) },
+      given(typed()),
+      expect(name).toHaveValue('Borrador'),
+      click(role('button', { name: 'Cancel' })),
+      expectOutMessage(OutMessage.RequestedNavigate({ href: '/classifiers' })),
+    )
+  })
+
+  test('starts blank again after Cancel', () => {
+    const cancelled = update(
+      typed(),
+      Message.GotEditorMessage({ message: Editor.Message.ClickedCancel() }),
+    ).model
+
+    scene(
+      { update, view: sceneAt(newRoute) },
+      given(enterRoute(cancelled, newRoute).model),
+      expect(name).toHaveValue(''),
+    )
+  })
+})
+
+describe('Advanced', () => {
+  const modelSelect = role('combobox', { name: 'Decision model' })
+  const advanced = role('button', { name: 'Advanced' })
 
   test('is absent until the settings are read', () => {
     scene(
       { update, view: sceneView() },
       given(withLoaded([area])),
+      expect(advanced).not.toExist(),
       expect(modelSelect).not.toExist(),
-      expect(business).not.toExist(),
+    )
+  })
+
+  test('is a closed disclosure at the foot of the list once they are', () => {
+    scene(
+      { update, view: sceneView() },
+      given(withSettings()),
+      expect(advanced).toExist(),
+      expect(advanced).toHaveAttr('aria-expanded', 'false'),
+    )
+  })
+
+  test('is there with no classifier too', () => {
+    scene(
+      { update, view: sceneView() },
+      given(withSettings(DEFAULTS, undefined, withLoaded([]))),
+      expect(text('No classifiers yet')).toExist(),
+      expect(advanced).toExist(),
+    )
+  })
+
+  test('opens to the decision model and closes again', () => {
+    scene(
+      { update, view: sceneView() },
+      given(withSettings()),
+      click(advanced),
+      expect(advanced).toHaveAttr('aria-expanded', 'true'),
+      expect(modelSelect).toHaveValue(DEFAULT_DECISION_MODEL_ID),
+      click(advanced),
+      expect(advanced).toHaveAttr('aria-expanded', 'false'),
     )
   })
 
   test('offers the downloaded kev models and saves the one picked', () => {
     scene(
       { update, view: sceneView() },
-      given(withSettings()),
+      given(modifyFields(withSettings(), { isAdvancedOpen: () => true })),
       expect(modelSelect).toHaveValue(DEFAULT_DECISION_MODEL_ID),
       expectAll(all.role('option')).toHaveCount(2),
       expect(role('option', { name: 'kev 4B' })).toExist(),
       change(modelSelect, kev4b),
-      Command.expectExact(
-        SaveSettings({ settings: withDecisionModel(DEFAULTS, kev4b) }),
-      ),
+      Command.expectExact(SaveDecisionModel({ modelId: kev4b })),
       expect(modelSelect).toBeDisabled(),
       Command.resolve(
-        SaveSettings,
+        SaveDecisionModel,
         Message.CompletedSaveSettings({
           settings: withDecisionModel(DEFAULTS, kev4b),
         }),
@@ -638,7 +1214,11 @@ describe('the settings card', () => {
   test('marks the chosen model when it is not downloaded, and links to the Models page when none is', () => {
     scene(
       { update, view: sceneView() },
-      given(withSettings(DEFAULTS, Option.some([]))),
+      given(
+        modifyFields(withSettings(DEFAULTS, Option.some([])), {
+          isAdvancedOpen: () => true,
+        }),
+      ),
       expectAll(all.role('option')).toHaveCount(1),
       expect(role('option', { name: 'kev 0.6B (not downloaded)' })).toExist(),
       expect(role('link', { name: 'Models page' })).toHaveAttr(
@@ -651,35 +1231,81 @@ describe('the settings card', () => {
   test('waits for the engine before offering a choice', () => {
     scene(
       { update, view: sceneView() },
-      given(withSettings(DEFAULTS, Option.none())),
+      given(
+        modifyFields(withSettings(DEFAULTS, Option.none()), {
+          isAdvancedOpen: () => true,
+        }),
+      ),
       expect(modelSelect).toBeDisabled(),
       expect(text(/Waiting for the engine/)).toExist(),
     )
   })
 
-  test('the business description saves once it was changed', () => {
+  test('says when a change could not be saved, and reads the settings again', () => {
     scene(
       { update, view: sceneView() },
-      given(withSettings()),
-      expect(save).toBeDisabled(),
-      typeInto(business, 'A dental clinic'),
-      expect(save).not.toBeDisabled(),
-      click(save),
-      Command.expectExact(
-        SaveSettings({
-          settings: withBusinessDescription(DEFAULTS, 'A dental clinic'),
-        }),
-      ),
+      given(modifyFields(withSettings(), { isAdvancedOpen: () => true })),
+      change(modelSelect, kev4b),
       Command.resolve(
-        SaveSettings,
+        SaveDecisionModel,
         Message.FailedSaveSettings({ reason: 'disk full' }),
       ),
-      expect(text('The settings could not be saved')).toExist(),
+      expect(text('The change could not be saved')).toExist(),
       expect(text('disk full')).toExist(),
       Command.resolve(
         LoadSettings,
         Message.CompletedLoadSettings({ settings: DEFAULTS }),
       ),
+    )
+  })
+
+  test('has no business description to edit: it moved to the tests page', () => {
+    scene(
+      { update, view: sceneView() },
+      given(modifyFields(withSettings(), { isAdvancedOpen: () => true })),
+      expect(role('textbox', { name: 'Your business' })).not.toExist(),
+      expect(role('button', { name: 'Save' })).not.toExist(),
+    )
+  })
+})
+
+describe('the examples', () => {
+  const empty = modifyFields(init(), {
+    loaded: () => Loaded.Loaded({ classifiers: [], staleCounts: {} }),
+  })
+
+  test('the empty list offers them, and the notice says where to look', () => {
+    scene(
+      { update, view: sceneView() },
+      given(empty),
+      expect(
+        role('button', { name: 'Load the Dunder Mifflin examples' }),
+      ).toExist(),
+      click(role('button', { name: 'Load the Dunder Mifflin examples' })),
+      Command.resolve(LoadExamples, Message.CompletedLoadExamples()),
+      Command.resolve(
+        LoadClassifiers,
+        Message.CompletedLoadClassifiers({
+          classifiers: ExampleSet.build(0).classifiers,
+          staleCounts: {},
+          tests: ExampleSet.build(0).tests,
+        }),
+      ),
+      expect(text('The Dunder Mifflin examples are ready')).toExist(),
+      expect(role('link', { name: 'Run the tests' })).toHaveAttr(
+        'href',
+        '/classifiers/tests',
+      ),
+      expect(role('link', { name: 'open Department' })).toHaveAttr(
+        'href',
+        '/classifiers/example-department',
+      ),
+      expect(
+        role('button', { name: 'Load the Dunder Mifflin examples' }),
+      ).not.toExist(),
+      expect(text('Department')).toExist(),
+      expect(text('Urgency')).toExist(),
+      expect(text('Complaint')).toExist(),
     )
   })
 })

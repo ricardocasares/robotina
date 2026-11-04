@@ -29,6 +29,7 @@ const area: Classifier = {
   }),
   isEnabled: true,
   showsInChat: true,
+  hue: 200,
   version: 2,
   updatedAt: 0,
 }
@@ -45,6 +46,7 @@ const urgency: Classifier = {
   }),
   isEnabled: false,
   showsInChat: false,
+  hue: 200,
   version: 1,
   updatedAt: 0,
 }
@@ -59,6 +61,7 @@ const human: Classifier = {
   }),
   isEnabled: true,
   showsInChat: true,
+  hue: 200,
   version: 1,
   updatedAt: 0,
 }
@@ -145,6 +148,7 @@ describe('isSameDefinition', () => {
         name: 'Otro nombre',
         isEnabled: false,
         showsInChat: false,
+        hue: 300,
         version: 9,
         updatedAt: 99,
       }),

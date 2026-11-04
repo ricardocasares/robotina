@@ -93,6 +93,7 @@ const startingModel: Model = {
   session: SessionState.Idle(),
   shell: Shell.init({ isCollapsed: false }),
   maybeSettings: Option.none(),
+  maybeClassifiers: Option.none(),
   chat: ChatArea.init(),
 }
 
@@ -187,43 +188,157 @@ describe('routes', () => {
     )
   })
 
-  test('the Classifiers section is the current one on its list and on its editor addresses', () => {
+  test('the settings area has only the Models and WhatsApp sections', () => {
     scene(
       { update, view },
-      given(enterRoute(startingModel, AppRoute.SettingsClassifiers()).model),
-      expect(role('navigation', { name: 'Settings sections' })).toExist(),
-      expect(role('link', { name: 'Classifiers' })).toHaveAttr(
-        'href',
-        '/settings/classifiers',
-      ),
-      expect(role('link', { name: 'Classifiers' })).toHaveAttr(
-        'aria-current',
-        'page',
-      ),
-      expect(role('link', { name: 'Models' })).not.toHaveAttr(
-        'aria-current',
-        'page',
-      ),
+      given(modelsModel),
+      expect(
+        within(
+          role('navigation', { name: 'Settings sections' }),
+          role('link', { name: 'Models' }),
+        ),
+      ).toExist(),
+      expect(
+        within(
+          role('navigation', { name: 'Settings sections' }),
+          role('link', { name: 'WhatsApp' }),
+        ),
+      ).toExist(),
+      expect(
+        within(
+          role('navigation', { name: 'Settings sections' }),
+          role('link', { name: 'Classifiers' }),
+        ),
+      ).toBeAbsent(),
     )
+  })
+
+  test('the sidebar has Classifiers as a destination of its own', () => {
     scene(
       { update, view },
-      given(enterRoute(startingModel, AppRoute.SettingsClassifierNew()).model),
-      expect(role('link', { name: 'Classifiers' })).toHaveAttr(
-        'aria-current',
-        'page',
-      ),
+      given(startingModel),
+      expect(
+        within(
+          role('navigation', { name: 'Main' }),
+          role('link', { name: 'Classifiers' }),
+        ),
+      ).toHaveAttr('href', '/classifiers'),
+      expect(
+        within(
+          role('navigation', { name: 'Main' }),
+          role('link', { name: 'Classifiers' }),
+        ),
+      ).not.toHaveAttr('aria-current', 'page'),
     )
-    scene(
-      { update, view },
-      given(
-        enterRoute(startingModel, AppRoute.SettingsClassifier({ id: 'area' }))
-          .model,
-      ),
-      expect(role('link', { name: 'Classifiers' })).toHaveAttr(
-        'aria-current',
-        'page',
-      ),
+  })
+
+  describe('the Classifiers area', () => {
+    const mainClassifiersLink = within(
+      role('navigation', { name: 'Main' }),
+      role('link', { name: 'Classifiers' }),
     )
+
+    const sectionLink = (name: string) =>
+      within(
+        role('navigation', { name: 'Classifiers sections' }),
+        role('link', { name }),
+      )
+
+    const routes: ReadonlyArray<readonly [string, AppRoute, string]> = [
+      ['the list', AppRoute.Classifiers(), 'Classifiers'],
+      [
+        'a classifier`s editor',
+        AppRoute.ClassifierEdit({ id: 'area' }),
+        'Classifiers',
+      ],
+      ['the fresh editor', AppRoute.ClassifierNew(), 'Define new'],
+      [
+        'every classifier`s tests',
+        AppRoute.ClassifierTests({ classifier: Option.none() }),
+        'Run tests',
+      ],
+      [
+        'the tests of one classifier',
+        AppRoute.ClassifierTests({ classifier: Option.some('area') }),
+        'Run tests',
+      ],
+      [
+        'the run over history',
+        AppRoute.ClassifierHistory(),
+        'Test with history',
+      ],
+    ]
+
+    const SECTION_NAMES = [
+      'Classifiers',
+      'Define new',
+      'Run tests',
+      'Test with history',
+    ]
+
+    test.each(routes)(
+      'the main sidebar marks Classifiers current and the second one marks the item of %s',
+      (_description, route, current) => {
+        scene(
+          { update, view },
+          given(enterRoute(startingModel, route).model),
+          expect(role('heading', { name: 'Classifiers', level: 1 })).toExist(),
+          expect(mainClassifiersLink).toHaveAttr('aria-current', 'page'),
+          expect(
+            within(
+              role('navigation', { name: 'Main' }),
+              role('link', { name: 'Settings' }),
+            ),
+          ).not.toHaveAttr('aria-current', 'page'),
+          expect(sectionLink(current)).toHaveAttr('aria-current', 'page'),
+          ...Array.map(
+            Array.filter(SECTION_NAMES, name => name !== current),
+            name =>
+              expect(sectionLink(name)).not.toHaveAttr('aria-current', 'page'),
+          ),
+        )
+      },
+    )
+
+    test('the second sidebar links to the four pages', () => {
+      scene(
+        { update, view },
+        given(enterRoute(startingModel, AppRoute.Classifiers()).model),
+        expect(sectionLink('Classifiers')).toHaveAttr('href', '/classifiers'),
+        expect(sectionLink('Define new')).toHaveAttr(
+          'href',
+          '/classifiers/new',
+        ),
+        expect(sectionLink('Run tests')).toHaveAttr(
+          'href',
+          '/classifiers/tests',
+        ),
+        expect(sectionLink('Test with history')).toHaveAttr(
+          'href',
+          '/classifiers/history',
+        ),
+      )
+    })
+
+    test('the settings area is not current while the Classifiers area is', () => {
+      scene(
+        { update, view },
+        given(enterRoute(startingModel, AppRoute.Classifiers()).model),
+        expect(role('navigation', { name: 'Settings sections' })).toBeAbsent(),
+      )
+    })
+
+    test('the area does not render before its Model exists', () => {
+      scene(
+        { update, view },
+        given(
+          modifyFields(startingModel, { route: () => AppRoute.Classifiers() }),
+        ),
+        expect(
+          role('navigation', { name: 'Classifiers sections' }),
+        ).toBeAbsent(),
+      )
+    })
   })
 
   test("an unlinked browser links from the WhatsApp section with the chat area's link page", () => {

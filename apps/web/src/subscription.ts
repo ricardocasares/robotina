@@ -12,6 +12,7 @@ import { attemptOf, fromConnectionState, isAcquired } from './domain/session'
 import { Message } from './message'
 import type { Model } from './model'
 import * as ChatArea from './page/chat/page'
+import * as Classifiers from './page/classifiers/page'
 import * as Settings from './page/settings/page'
 import { Database, type DatabaseService } from './whatsapp/database'
 import { SessionEvent, toSessionEvent } from './whatsapp/events'
@@ -51,7 +52,7 @@ const connectivity = Subscription.make<Model, Message>()(entry => ({
   ),
 }))
 
-/** The Models page's `progress` stream reads the engine, so it runs only while the engine is `Ready`; a History tab's `runProgress` reads the database, so only while that is. */
+/** The Models page's `progress` stream reads the engine, so it runs only while the engine is `Ready`. */
 const settingsSubscriptions = Subscription.lift(Settings.subscriptions)<
   Model,
   Message
@@ -60,6 +61,17 @@ const settingsSubscriptions = Subscription.lift(Settings.subscriptions)<
   toParentMessage: message => Message.GotSettingsMessage({ message }),
   when: {
     progress: model => model.engine._tag === 'Ready',
+  },
+})
+
+/** A run over history's `runProgress` reads the database, so it runs only while that is `Ready`. */
+const classifiersSubscriptions = Subscription.lift(Classifiers.subscriptions)<
+  Model,
+  Message
+>({
+  read: model => model.maybeClassifiers,
+  toParentMessage: message => Message.GotClassifiersMessage({ message }),
+  when: {
     runProgress: model => model.database._tag === 'Ready',
   },
 })
@@ -212,6 +224,7 @@ export const subscriptions = Subscription.aggregate(
   systemTheme,
   connectivity,
   settingsSubscriptions,
+  classifiersSubscriptions,
   tabLock,
   connection,
   chatSubscriptions,

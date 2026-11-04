@@ -63,6 +63,7 @@ export const init: Runtime.RoutingApplicationInit<
     session: SessionState.Idle(),
     shell: Shell.init(flags.shell),
     maybeSettings: Option.none(),
+    maybeClassifiers: Option.none(),
     chat: ChatArea.init(),
   }
 

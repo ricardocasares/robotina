@@ -1,4 +1,4 @@
-import { Array, Option } from 'effect'
+import { Array, Option, Result } from 'effect'
 import type { Url } from 'foldkit/url'
 import { describe, expect, test } from 'vitest'
 
@@ -10,13 +10,14 @@ import {
   chatFilteredHref,
   chatListHref,
   chatThreadRouter,
+  classifierEditRouter,
+  classifierHistoryRouter,
+  classifierNewRouter,
+  classifierTestsHref,
+  classifierTestsRouter,
+  classifiersRouter,
   defaultSettingsHref,
   homeRouter,
-  settingsClassifierHistoryRouter,
-  settingsClassifierNewRouter,
-  settingsClassifierRouter,
-  settingsClassifierTestsRouter,
-  settingsClassifiersRouter,
   settingsModelsRouter,
   settingsRouter,
   settingsWhatsAppRouter,
@@ -208,6 +209,13 @@ describe('routers', () => {
       [homeRouter(), AppRoute.Home()],
       [settingsRouter(), AppRoute.Settings()],
       [settingsWhatsAppRouter(), AppRoute.SettingsWhatsApp()],
+      [classifiersRouter(), AppRoute.Classifiers()],
+      [classifierNewRouter(), AppRoute.ClassifierNew()],
+      [classifierHistoryRouter(), AppRoute.ClassifierHistory()],
+      [
+        classifierTestsHref(),
+        AppRoute.ClassifierTests({ classifier: Option.none() }),
+      ],
       ...Array.map(MODEL_KINDS, (kind): readonly [string, AppRoute] => [
         settingsModelsRouter({ kind }),
         AppRoute.SettingsModels({ kind }),
@@ -249,11 +257,12 @@ describe('AppRoute', () => {
         Settings: () => 'settings',
         SettingsModels: ({ kind }) => `models:${kind}`,
         SettingsWhatsApp: () => 'whatsapp',
-        SettingsClassifiers: () => 'classifiers',
-        SettingsClassifierNew: () => 'classifiers:new',
-        SettingsClassifier: ({ id }) => `classifiers:${id}`,
-        SettingsClassifierTests: ({ id }) => `classifiers:${id}:tests`,
-        SettingsClassifierHistory: ({ id }) => `classifiers:${id}:history`,
+        Classifiers: () => 'classifiers',
+        ClassifierNew: () => 'classifiers:new',
+        ClassifierEdit: ({ id }) => `classifiers:${id}`,
+        ClassifierTests: ({ classifier }) =>
+          `classifiers:tests:${Option.getOrElse(classifier, () => 'all')}`,
+        ClassifierHistory: () => 'classifiers:history',
         Chat: () => 'chat',
         ChatThread: ({ jid }) => `chat:${jid}`,
         NotFound: ({ path }) => `not found:${path}`,
@@ -265,6 +274,16 @@ describe('AppRoute', () => {
       'models:decision',
     )
     expect(describeRoute(AppRoute.SettingsWhatsApp())).toBe('whatsapp')
+    expect(describeRoute(AppRoute.Classifiers())).toBe('classifiers')
+    expect(describeRoute(AppRoute.ClassifierEdit({ id: 'area' }))).toBe(
+      'classifiers:area',
+    )
+    expect(
+      describeRoute(AppRoute.ClassifierTests({ classifier: Option.none() })),
+    ).toBe('classifiers:tests:all')
+    expect(describeRoute(AppRoute.ClassifierHistory())).toBe(
+      'classifiers:history',
+    )
     expect(describeRoute(AppRoute.NotFound({ path: '/x' }))).toBe(
       'not found:/x',
     )
@@ -272,55 +291,146 @@ describe('AppRoute', () => {
 })
 
 describe('classifier routes', () => {
-  test('/settings/classifiers is the list', () => {
-    expect(urlToAppRoute(makeUrl('/settings/classifiers'))).toStrictEqual(
-      AppRoute.SettingsClassifiers(),
+  test('/classifiers is the list', () => {
+    expect(urlToAppRoute(makeUrl('/classifiers'))).toStrictEqual(
+      AppRoute.Classifiers(),
+    )
+    expect(urlToAppRoute(makeUrl('/classifiers/'))).toStrictEqual(
+      AppRoute.Classifiers(),
     )
   })
 
-  test('/settings/classifiers/new is the editor for a fresh classifier, never a classifier called new', () => {
-    expect(urlToAppRoute(makeUrl('/settings/classifiers/new'))).toStrictEqual(
-      AppRoute.SettingsClassifierNew(),
+  test('/classifiers/new is the editor for a fresh classifier, never a classifier called new', () => {
+    expect(urlToAppRoute(makeUrl('/classifiers/new'))).toStrictEqual(
+      AppRoute.ClassifierNew(),
     )
   })
 
-  test('/settings/classifiers/<id> is the editor of that classifier', () => {
+  test('/classifiers/<id> is the editor of that classifier', () => {
+    expect(urlToAppRoute(makeUrl('/classifiers/7f3a-area'))).toStrictEqual(
+      AppRoute.ClassifierEdit({ id: '7f3a-area' }),
+    )
+  })
+
+  test('/classifiers/tests is every classifier`s tests, never a classifier called tests', () => {
+    expect(urlToAppRoute(makeUrl('/classifiers/tests'))).toStrictEqual(
+      AppRoute.ClassifierTests({ classifier: Option.none() }),
+    )
+  })
+
+  test('/classifiers/history is the run over history, never a classifier called history', () => {
+    expect(urlToAppRoute(makeUrl('/classifiers/history'))).toStrictEqual(
+      AppRoute.ClassifierHistory(),
+    )
+  })
+
+  test('new, tests and history are not parsed as ids', () => {
+    const ids = Array.filterMap(['new', 'tests', 'history'], segment => {
+      const route = urlToAppRoute(makeUrl(`/classifiers/${segment}`))
+
+      return route._tag === 'ClassifierEdit'
+        ? Result.succeed(route.id)
+        : Result.failVoid
+    })
+
+    expect(ids).toStrictEqual([])
+  })
+
+  test('a classifier whose id starts like a reserved word is still an id', () => {
+    expect(urlToAppRoute(makeUrl('/classifiers/tests-2'))).toStrictEqual(
+      AppRoute.ClassifierEdit({ id: 'tests-2' }),
+    )
+    expect(urlToAppRoute(makeUrl('/classifiers/newer'))).toStrictEqual(
+      AppRoute.ClassifierEdit({ id: 'newer' }),
+    )
+  })
+
+  test('/classifiers/tests?classifier=<id> opens the tests filtered to that classifier', () => {
     expect(
-      urlToAppRoute(makeUrl('/settings/classifiers/7f3a-area')),
-    ).toStrictEqual(AppRoute.SettingsClassifier({ id: '7f3a-area' }))
+      urlToAppRoute(makeUrl('/classifiers/tests', '?classifier=area')),
+    ).toStrictEqual(
+      AppRoute.ClassifierTests({ classifier: Option.some('area') }),
+    )
+  })
+
+  test('an empty or unrelated query leaves the tests unfiltered', () => {
+    expect(
+      urlToAppRoute(makeUrl('/classifiers/tests', '?other=1')),
+    ).toStrictEqual(AppRoute.ClassifierTests({ classifier: Option.none() }))
+    expect(urlToAppRoute(makeUrl('/classifiers/tests', '?'))).toStrictEqual(
+      AppRoute.ClassifierTests({ classifier: Option.none() }),
+    )
+  })
+
+  test('a query on the other classifier addresses does not change the route', () => {
+    expect(
+      urlToAppRoute(makeUrl('/classifiers', '?classifier=area')),
+    ).toStrictEqual(AppRoute.Classifiers())
+    expect(
+      urlToAppRoute(makeUrl('/classifiers/history', '?classifier=area')),
+    ).toStrictEqual(AppRoute.ClassifierHistory())
   })
 
   test('the addresses round-trip through their routers', () => {
-    expect(settingsClassifiersRouter()).toBe('/settings/classifiers')
-    expect(settingsClassifierNewRouter()).toBe('/settings/classifiers/new')
-    expect(settingsClassifierRouter({ id: 'area' })).toBe(
-      '/settings/classifiers/area',
-    )
+    expect(classifiersRouter()).toBe('/classifiers')
+    expect(classifierNewRouter()).toBe('/classifiers/new')
+    expect(classifierEditRouter({ id: 'area' })).toBe('/classifiers/area')
+    expect(classifierHistoryRouter()).toBe('/classifiers/history')
     expect(
-      urlToAppRoute(makeUrl(settingsClassifierRouter({ id: 'area' }))),
-    ).toStrictEqual(AppRoute.SettingsClassifier({ id: 'area' }))
+      urlToAppRoute(makeUrl(classifierEditRouter({ id: 'area' }))),
+    ).toStrictEqual(AppRoute.ClassifierEdit({ id: 'area' }))
+    expect(urlToAppRoute(makeUrl(classifierHistoryRouter()))).toStrictEqual(
+      AppRoute.ClassifierHistory(),
+    )
   })
 
-  test('/settings/classifiers/<id>/tests and /history are the classifier`s other tabs', () => {
-    expect(
-      urlToAppRoute(makeUrl('/settings/classifiers/area/tests')),
-    ).toStrictEqual(AppRoute.SettingsClassifierTests({ id: 'area' }))
-    expect(
-      urlToAppRoute(makeUrl('/settings/classifiers/area/history')),
-    ).toStrictEqual(AppRoute.SettingsClassifierHistory({ id: 'area' }))
-    expect(settingsClassifierTestsRouter({ id: 'area' })).toBe(
-      '/settings/classifiers/area/tests',
+  test('the tests address prints the filter and parses it back', () => {
+    expect(classifierTestsHref()).toBe('/classifiers/tests')
+    expect(classifierTestsHref(Option.none())).toBe('/classifiers/tests')
+    expect(classifierTestsHref(Option.some('area'))).toBe(
+      '/classifiers/tests?classifier=area',
     )
-    expect(settingsClassifierHistoryRouter({ id: 'area' })).toBe(
-      '/settings/classifiers/area/history',
+    expect(classifierTestsRouter({ classifier: Option.some('area') })).toBe(
+      classifierTestsHref(Option.some('area')),
+    )
+
+    const filtered = classifierTestsHref(Option.some('area'))
+    const [pathname, search] = filtered.split('?')
+
+    expect(
+      urlToAppRoute(makeUrl(pathname ?? '', `?${search ?? ''}`)),
+    ).toStrictEqual(
+      AppRoute.ClassifierTests({ classifier: Option.some('area') }),
+    )
+  })
+
+  test('the area has no per-classifier tabs: /classifiers/<id>/tests and /history are NotFound', () => {
+    expect(urlToAppRoute(makeUrl('/classifiers/area/tests'))).toStrictEqual(
+      AppRoute.NotFound({ path: '/classifiers/area/tests' }),
+    )
+    expect(urlToAppRoute(makeUrl('/classifiers/area/history'))).toStrictEqual(
+      AppRoute.NotFound({ path: '/classifiers/area/history' }),
     )
   })
 
   test('any other path below a classifier is NotFound', () => {
-    expect(
-      urlToAppRoute(makeUrl('/settings/classifiers/area/other')),
-    ).toStrictEqual(
-      AppRoute.NotFound({ path: '/settings/classifiers/area/other' }),
+    expect(urlToAppRoute(makeUrl('/classifiers/area/other'))).toStrictEqual(
+      AppRoute.NotFound({ path: '/classifiers/area/other' }),
+    )
+    expect(urlToAppRoute(makeUrl('/classifiers/tests/extra'))).toStrictEqual(
+      AppRoute.NotFound({ path: '/classifiers/tests/extra' }),
+    )
+  })
+
+  test('the classifiers left the settings: their old addresses are NotFound', () => {
+    expect(urlToAppRoute(makeUrl('/settings/classifiers'))).toStrictEqual(
+      AppRoute.NotFound({ path: '/settings/classifiers' }),
+    )
+    expect(urlToAppRoute(makeUrl('/settings/classifiers/new'))).toStrictEqual(
+      AppRoute.NotFound({ path: '/settings/classifiers/new' }),
+    )
+    expect(urlToAppRoute(makeUrl('/settings/classifiers/area'))).toStrictEqual(
+      AppRoute.NotFound({ path: '/settings/classifiers/area' }),
     )
   })
 })

@@ -26,7 +26,6 @@ import { modifyFields } from 'foldkit/struct'
 import {
   Alert,
   Avatar,
-  Badge,
   Button,
   Dialog,
   Disclosure,
@@ -34,6 +33,7 @@ import {
   Select,
   Spinner,
   Textarea,
+  Tint,
   Tooltip,
   VirtualList,
 } from '@robotina/ui'
@@ -66,6 +66,7 @@ import {
 } from '../../../domain/chatMessage'
 import { YOU, isEligible, textOf } from '../../../domain/classificationInput'
 import { Classifier, byName, findById } from '../../../domain/classifier'
+import * as ClassifierColor from '../../../domain/classifierColor'
 import * as ClassifierFilter from '../../../domain/classifierFilter'
 import * as ClassifierTest from '../../../domain/classifierTest'
 import * as Directory from '../../../domain/directory'
@@ -83,13 +84,12 @@ import * as Playback from '../../../domain/playback'
 import { type SessionState, isConnected } from '../../../domain/session'
 import * as Thread from '../../../domain/thread'
 import {
-  type Bar,
   Verdict,
   distribution,
   labelOf,
   strengthOf,
 } from '../../../domain/verdict'
-import { chatListHref, settingsClassifierTestsRouter } from '../../../route'
+import { chatListHref, classifierTestsHref } from '../../../route'
 import { Database, type DatabaseService } from '../../../whatsapp/database'
 import {
   type BrokenMedia,
@@ -1846,9 +1846,20 @@ const chipsOf = (
             Option.map((verdict): Row.Chip => ({
               key: chipKeyOf(messageId, classifier.id),
               name: classifier.name,
+              question: classifier.question,
+              hue: ClassifierColor.answerHue(
+                classifier,
+                labelOf(verdict.answer),
+              ),
               label: labelOf(verdict.answer),
               strength: strengthOf(verdict.answer),
-              bars: distribution(verdict.answer, classifier.kind),
+              bars: Array.map(
+                distribution(verdict.answer, classifier.kind),
+                (bar): Row.ChipBar => ({
+                  ...bar,
+                  hue: ClassifierColor.answerHue(classifier, bar.label),
+                }),
+              ),
             })),
           ),
         ),
@@ -1859,13 +1870,25 @@ const chipsOf = (
 const percent = (probability: number): string =>
   `${Math.round(probability * 100)}%`
 
-const barsView = (bars: ReadonlyArray<Bar>, h: HtmlBuilder<Message>): Html =>
+const barsView = (
+  bars: ReadonlyArray<Row.ChipBar>,
+  h: HtmlBuilder<Message>,
+): Html =>
   h.ul(
     [h.Class('list-none')],
     Array.map(bars, bar =>
-      h.li([], [`${bar.label} ${percent(bar.probability)}`]),
+      h.li(
+        [h.Class('flex items-center gap-1.5 whitespace-nowrap')],
+        [Tint.dot(bar.hue, h), `${bar.label} ${percent(bar.probability)}`],
+      ),
     ),
   )
+
+const CHIP_CLASS_NAME =
+  'relative inline-block size-2 shrink-0 cursor-default rounded-full bg-tint outline-none after:absolute after:-inset-1 focus-visible:ring-2 focus-visible:ring-ring/50'
+
+const chipSummary = (chip: Row.Chip): string =>
+  `${chip.name}: ${chip.label} ${percent(chip.strength)}`
 
 const chipView = (
   model: Model,
@@ -1877,24 +1900,26 @@ const chipView = (
     model: chipTipOf(model, chip.key),
     view: Tooltip.view,
     viewInputs: {
-      ariaLabel: `${chip.name}: ${chip.label}`,
+      ariaLabel: chipSummary(chip),
       hasArrow: false,
       anchor: { placement: 'top' },
       toTrigger: ({ attributes }) =>
-        h.span(
+        h.span([
+          ...attributes,
+          ...Tint.attributes(chip.hue, h),
+          h.DataAttribute('slot', 'verdict-chip'),
+          h.Tabindex(0),
+          h.Class(CHIP_CLASS_NAME),
+        ]),
+      content: [
+        h.div(
+          [h.Class('flex flex-col gap-1')],
           [
-            ...attributes,
-            h.Tabindex(0),
-            h.Class(
-              Badge.className({
-                variant: 'outline',
-                className: 'cursor-default bg-background/60 text-foreground',
-              }),
-            ),
+            h.p([h.Class('font-medium')], [chip.question]),
+            barsView(chip.bars, h),
           ],
-          [`${chip.name}: ${chip.label} ${percent(chip.strength)}`],
         ),
-      content: [barsView(chip.bars, h)],
+      ],
     },
     toParentMessage: message =>
       Message.GotChipTipMessage({ chipId: chip.key, message }),
@@ -2224,8 +2249,6 @@ const messageList = (
     chipView: chip => chipView(model, chip, h),
     isCurrentMatch: messageId => Option.contains(model.maybeMatchId, messageId),
   }
-  const hasChips = (messageId: string): boolean =>
-    Array.isReadonlyArrayNonEmpty(chipsOf(model, inputs.classifiers, messageId))
 
   return h.submodel({
     slotId: model.list.id,
@@ -2235,7 +2258,7 @@ const messageList = (
       items: rows,
       itemToKey: Thread.rowKey,
       dynamicRowHeights: true,
-      itemToEstimatedRowHeightPx: row => Row.estimatedHeightPx(row, hasChips),
+      itemToEstimatedRowHeightPx: Row.estimatedHeightPx,
       contentAlignment: 'End',
       itemToContent: row => Row.view(row, rowInputs, h),
       label: `Messages with ${Directory.chatName(inputs.directory, inputs.chat)}`,
@@ -2455,7 +2478,7 @@ const testTargetSelect = (
   Select.view(
     {
       id: TEST_TARGET_SELECT_ID,
-      label: ['Expected answer'],
+      label: ['Should answer'],
       value: draft.targetKey,
       onChange: key => Message.SelectedTestTarget({ key }),
       children: Array.map(ClassifierFilter.targetsOf(classifier), target =>
@@ -2532,7 +2555,7 @@ const testSavedBody = (
       "'s tests. ",
       h.a(
         [
-          h.Href(settingsClassifierTestsRouter({ id: classifier.id })),
+          h.Href(classifierTestsHref(Option.some(classifier.id))),
           h.Class(LINK_CLASS_NAME),
         ],
         ['Open tests'],

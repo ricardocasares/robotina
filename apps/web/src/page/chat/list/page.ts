@@ -26,6 +26,7 @@ import {
   Progress,
   Select,
   Slider,
+  Tint,
   Toggle,
   VirtualList,
   cn,
@@ -41,6 +42,7 @@ import {
   byName,
   findById,
 } from '../../../domain/classifier'
+import * as ClassifierColor from '../../../domain/classifierColor'
 import * as ClassifierFilter from '../../../domain/classifierFilter'
 import * as Directory from '../../../domain/directory'
 import * as MessageTime from '../../../domain/messageTime'
@@ -536,9 +538,17 @@ const verdictBadge = (
     onSome: verdict =>
       Badge.view(
         {
-          variant: 'outline',
+          variant: 'tint',
           className: 'mt-0.5 w-fit',
+          attributes: Tint.attributes(
+            ClassifierColor.answerHue(
+              classifier,
+              Verdict.labelOf(verdict.answer),
+            ),
+            h,
+          ),
           children: [
+            Tint.dot(classifier.hue, h),
             h.span([h.Class('sr-only')], ['Verdict']),
             h.span(
               [],
@@ -957,8 +967,9 @@ const activeFilterChip = (
 ): Html =>
   Badge.view(
     {
-      variant: 'secondary',
+      variant: 'tint',
       className: 'w-fit',
+      attributes: Tint.attributes(classifier.hue, h),
       children: [
         ClassifierFilter.describe(filter, classifier),
         Button.view(

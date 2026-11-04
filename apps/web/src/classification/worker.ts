@@ -217,7 +217,7 @@ export const drainOnce = Effect.fn('ClassificationWorker.drainOnce')(function* (
 
 // THE LOOP
 
-const NO_CLASSIFIER = 'no classifier is enabled'
+export const NO_CLASSIFIER = 'no classifier is enabled'
 
 type StateQueue = Queue.Queue<ClassificationState, Cause.Done>
 

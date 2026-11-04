@@ -44,6 +44,8 @@ export const Classifier = Schema.Struct({
   isEnabled: Schema.Boolean,
   /** Chips under the message and on the chat row. */
   showsInChat: Schema.Boolean,
+  /** Its colour on the OKLCH wheel, picked once by `ClassifierColor.pick`. */
+  hue: Schema.Int,
   /** Bumped by every change to the question or the kind. */
   version: Schema.Int,
   /** Seconds. */
@@ -73,15 +75,17 @@ export const tagDescription = (tag: KindTag): string =>
     Match.when(
       'Choice',
       () =>
-        'The answer is one of options you name, with no order between them.',
+        'The answer is one of the options you name, like which department a message is for.',
     ),
     Match.when(
       'Score',
-      () => 'The answer sits on a spectrum you describe level by level.',
+      () =>
+        'The answer is a level from low to high, like how urgent a message is.',
     ),
     Match.when(
       'YesNo',
-      () => 'A clean question where the probability itself is the signal.',
+      () =>
+        'The answer is simply yes or no, like whether a message needs a reply today.',
     ),
     Match.exhaustive,
   )

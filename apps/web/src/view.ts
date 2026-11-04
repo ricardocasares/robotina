@@ -7,11 +7,17 @@ import * as Shell from './layout/shell'
 import { Message } from './message'
 import type { Model } from './model'
 import * as ChatArea from './page/chat/page'
+import * as Classifiers from './page/classifiers/page'
 import * as Home from './page/home'
 import * as NotFound from './page/notFound'
 import * as OtherTab from './page/otherTab'
 import * as Settings from './page/settings/page'
-import type { AppRoute, ChatRoute, SettingsRoute } from './route'
+import type {
+  AppRoute,
+  ChatRoute,
+  ClassifiersRoute,
+  SettingsRoute,
+} from './route'
 import * as ThemeMenu from './themeMenu'
 
 const SITE_TITLE = 'Robotina'
@@ -25,19 +31,22 @@ const documentTitle = (route: AppRoute): string =>
       ({ kind }) => `${kindLabel(kind)} | Settings | ${SITE_TITLE}`,
     ),
     Match.tag('SettingsWhatsApp', () => `WhatsApp | Settings | ${SITE_TITLE}`),
+    Match.tag('Classifiers', () => `Classifiers | ${SITE_TITLE}`),
     Match.tag(
-      'SettingsClassifiers',
-      () => `Classifiers | Settings | ${SITE_TITLE}`,
+      'ClassifierNew',
+      () => `Define new | Classifiers | ${SITE_TITLE}`,
     ),
     Match.tag(
-      'SettingsClassifierNew',
-      () => `New classifier | Settings | ${SITE_TITLE}`,
+      'ClassifierEdit',
+      () => `Classifier | Classifiers | ${SITE_TITLE}`,
     ),
     Match.tag(
-      'SettingsClassifier',
-      'SettingsClassifierTests',
-      'SettingsClassifierHistory',
-      () => `Classifier | Settings | ${SITE_TITLE}`,
+      'ClassifierTests',
+      () => `Run tests | Classifiers | ${SITE_TITLE}`,
+    ),
+    Match.tag(
+      'ClassifierHistory',
+      () => `Test with history | Classifiers | ${SITE_TITLE}`,
     ),
     Match.tag('Chat', 'ChatThread', () => `Chats | ${SITE_TITLE}`),
     Match.tag('NotFound', () => `Not found | ${SITE_TITLE}`),
@@ -51,12 +60,15 @@ const pageTitle = (route: AppRoute): string =>
       'Settings',
       'SettingsModels',
       'SettingsWhatsApp',
-      'SettingsClassifiers',
-      'SettingsClassifierNew',
-      'SettingsClassifier',
-      'SettingsClassifierTests',
-      'SettingsClassifierHistory',
       () => 'Settings',
+    ),
+    Match.tag(
+      'Classifiers',
+      'ClassifierNew',
+      'ClassifierEdit',
+      'ClassifierTests',
+      'ClassifierHistory',
+      () => 'Classifiers',
     ),
     Match.tag('Chat', 'ChatThread', () => 'Chats'),
     Match.tag('NotFound', () => 'Not found'),
@@ -89,7 +101,6 @@ const settings = (
           route,
           engine: model.engine,
           connectivity: model.connectivity,
-          classification: model.classification,
           whatsapp: {
             database: model.database,
             session: model.session,
@@ -100,6 +111,27 @@ const settings = (
           toLinkPage: () => linkPage(model, h),
         },
         toParentMessage: message => Message.GotSettingsMessage({ message }),
+      }),
+  })
+
+const classifiers = (
+  model: Model,
+  route: ClassifiersRoute,
+  h: HtmlBuilder<Message>,
+): Html =>
+  Option.match(model.maybeClassifiers, {
+    onNone: () => h.empty,
+    onSome: classifiersModel =>
+      h.submodel({
+        slotId: 'classifiers',
+        model: classifiersModel,
+        view: Classifiers.view,
+        viewInputs: {
+          route,
+          engine: model.engine,
+          classification: model.classification,
+        },
+        toParentMessage: message => Message.GotClassifiersMessage({ message }),
       }),
   })
 
@@ -123,11 +155,11 @@ const page = (model: Model, h: HtmlBuilder<Message>): Html =>
       Settings: route => settings(model, route, h),
       SettingsModels: route => settings(model, route, h),
       SettingsWhatsApp: route => settings(model, route, h),
-      SettingsClassifiers: route => settings(model, route, h),
-      SettingsClassifierNew: route => settings(model, route, h),
-      SettingsClassifier: route => settings(model, route, h),
-      SettingsClassifierTests: route => settings(model, route, h),
-      SettingsClassifierHistory: route => settings(model, route, h),
+      Classifiers: route => classifiers(model, route, h),
+      ClassifierNew: route => classifiers(model, route, h),
+      ClassifierEdit: route => classifiers(model, route, h),
+      ClassifierTests: route => classifiers(model, route, h),
+      ClassifierHistory: route => classifiers(model, route, h),
       Chat: route => chat(model, route, h),
       ChatThread: route => chat(model, route, h),
       NotFound: ({ path }) => NotFound.view(path, h),

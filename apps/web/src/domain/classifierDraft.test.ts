@@ -2,6 +2,7 @@ import { Array, Option } from 'effect'
 import { describe, expect, it } from 'vitest'
 
 import { type Classifier, Kind, MAX_LEVELS, MIN_OPTIONS } from './classifier'
+import * as ClassifierColor from './classifierColor'
 import * as ClassifierDraft from './classifierDraft'
 import { type Draft, type OptionDraft } from './classifierDraft'
 
@@ -33,6 +34,7 @@ const existing: Classifier = {
   }),
   isEnabled: true,
   showsInChat: true,
+  hue: 200,
   version: 3,
   updatedAt: 100,
 }
@@ -50,6 +52,7 @@ const score: Classifier = {
   }),
   isEnabled: false,
   showsInChat: false,
+  hue: 200,
   version: 1,
   updatedAt: 5,
 }
@@ -64,6 +67,7 @@ const yesNo: Classifier = {
   }),
   isEnabled: true,
   showsInChat: false,
+  hue: 200,
   version: 2,
   updatedAt: 7,
 }
@@ -560,9 +564,76 @@ describe('toClassifier', () => {
       kind: ClassifierDraft.toKind(choiceDraft),
       isEnabled: true,
       showsInChat: true,
+      hue: ClassifierColor.pick('new', []),
       version: 1,
       updatedAt: 1234,
     })
+  })
+
+  it('picks the hue of a new classifier away from the hues taken', () => {
+    const taken = [120, 240]
+    const saved = ClassifierDraft.toClassifier(
+      choiceDraft,
+      'new',
+      Option.none(),
+      1,
+      taken,
+    )
+
+    expect(saved.hue).toBe(ClassifierColor.pick('new', taken))
+    Array.forEach(taken, hue =>
+      expect(Math.abs(saved.hue - hue)).toBeGreaterThanOrEqual(40),
+    )
+    expect(Number.isInteger(saved.hue)).toBe(true)
+    expect(saved.hue >= 5 && saved.hue <= 44).toBe(false)
+  })
+
+  it('picks the hue of a new classifier from its id alone when nothing is taken', () => {
+    const saved = ClassifierDraft.toClassifier(
+      choiceDraft,
+      'new',
+      Option.none(),
+      1,
+    )
+
+    expect(saved.hue).toBe(ClassifierColor.pick('new', []))
+    expect(Object.keys(saved)).not.toContain('answerHues')
+  })
+
+  it('keeps the hue of an existing classifier, whatever the hues taken', () => {
+    const kept = ClassifierDraft.toClassifier(
+      choiceDraft,
+      existing.id,
+      Option.some(existing),
+      1,
+      [existing.hue, 10, 90, 150],
+    )
+    const edited = ClassifierDraft.toClassifier(
+      ClassifierDraft.setQuestion(choiceDraft, '¿Otra pregunta?'),
+      existing.id,
+      Option.some(existing),
+      1,
+    )
+
+    expect(kept.hue).toBe(existing.hue)
+    expect(edited.hue).toBe(existing.hue)
+    expect(Object.keys(kept)).not.toContain('answerHues')
+    expect(ClassifierColor.answerHue(edited, 'soporte')).toBe(
+      ClassifierColor.answerHue(existing, 'soporte'),
+    )
+  })
+
+  it('does not bump the version when only the hue differs', () => {
+    const recoloured: Classifier = { ...existing, hue: 300 }
+    const saved = ClassifierDraft.toClassifier(
+      choiceDraft,
+      existing.id,
+      Option.some(recoloured),
+      1,
+    )
+
+    expect(saved.hue).toBe(300)
+    expect(saved.version).toBe(existing.version)
   })
 
   it('trims the name and the question', () => {

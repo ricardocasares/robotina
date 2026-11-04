@@ -1,4 +1,4 @@
-import { Array, Context, Effect, Layer, Option, Record } from 'effect'
+import { Array, Context, Effect, HashSet, Layer, Option, Record } from 'effect'
 import { describe, expect, it } from 'vitest'
 
 import { MessageStore } from '@robotina/whatsapp'
@@ -8,7 +8,8 @@ import { fresh } from '../domain/chat'
 import { type ChatJid, decode } from '../domain/chatJid'
 import { fromStored, idOf } from '../domain/chatMessage'
 import * as Directory from '../domain/directory'
-import { PAGE_SIZE, jobsSince } from './history'
+import { PAGE_SIZE, jobsSince, unansweredBy } from './history'
+import { type Job, jobKeyOf, jobOfMessage } from './store'
 
 const ANN: ChatJid = Option.getOrThrow(decode('5491112345678@s.whatsapp.net'))
 const ANN_LID: ChatJid = Option.getOrThrow(decode('123456789@lid'))
@@ -148,4 +149,56 @@ describe('jobsSince', () => {
         expect(yield* jobsSince(messages, Directory.empty(), 0)).toEqual([])
       }),
     ))
+})
+
+describe('unansweredBy', () => {
+  const jobOf = (id: string): Job =>
+    jobOfMessage(Option.getOrThrow(fromStored(stored(ANN, id, 100))))
+
+  const jobs = [jobOf('a'), jobOf('b'), jobOf('c')]
+
+  const scoredOf = (ids: ReadonlyArray<string>) =>
+    HashSet.fromIterable(Array.map(ids, id => jobKeyOf(jobOf(id))))
+
+  const idsLeft = (left: ReadonlyArray<Job>) =>
+    Array.map(left, job => job.key.id)
+
+  it('keeps a job one of the classifiers has not scored', () => {
+    expect(
+      idsLeft(unansweredBy(jobs, [scoredOf(['a', 'b']), scoredOf(['a'])])),
+    ).toEqual(['b', 'c'])
+  })
+
+  it('drops a job only when every classifier has scored it', () => {
+    expect(
+      idsLeft(
+        unansweredBy(jobs, [scoredOf(['a', 'b', 'c']), scoredOf(['b', 'c'])]),
+      ),
+    ).toEqual(['a'])
+  })
+
+  it('has nothing left when all of them have scored everything', () => {
+    expect(
+      unansweredBy(jobs, [
+        scoredOf(['a', 'b', 'c']),
+        scoredOf(['a', 'b', 'c']),
+      ]),
+    ).toEqual([])
+  })
+
+  it('keeps every job when no classifier has scored anything', () => {
+    expect(idsLeft(unansweredBy(jobs, [scoredOf([]), scoredOf([])]))).toEqual([
+      'a',
+      'b',
+      'c',
+    ])
+  })
+
+  it('has nothing to answer with no classifier', () => {
+    expect(unansweredBy(jobs, [])).toEqual([])
+  })
+
+  it('has nothing left without jobs', () => {
+    expect(unansweredBy([], [scoredOf(['a'])])).toEqual([])
+  })
 })

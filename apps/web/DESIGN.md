@@ -93,8 +93,8 @@ app adds are:
 | `src/domain/classifierDraft.ts`             | integrator  | `Draft`: the editor's form state, its issues and warnings, and the `Classifier` it saves as. |
 | `src/domain/classifierSample.ts`            | integrator  | `Sample`: a try-it message with context, and the `Input` the model reads for it.             |
 | `src/domain/classifierFilter.ts`            | integrator  | `ClassifierFilter`, `Target`: what the chat list asks of a chat's latest verdict.            |
-| `src/page/settings/classifiers/page.ts`     | classifiers | The Classifiers section: the list, the status line, the stale notice, the editor slot.       |
-| `src/page/settings/classifiers/editor.ts`   | editor      | The classifier editor: the Define form, the try-it panel, save and delete.                   |
+| `src/page/classifiers/page.ts`              | classifiers | The Classifiers section: the list, the status line, the stale notice, the editor slot.       |
+| `src/page/classifiers/editor.ts`            | editor      | The classifier editor: the Define form, the try-it panel, save and delete.                   |
 | `src/page/chat/page.ts`                     | integrator  | The chat area: link page or list + thread, the forwarded events, the clock.                  |
 | `src/page/chat/link/**`                     | link        | The link page: QR code, countdown, pairing code, refresh.                                    |
 | `src/page/chat/list/**`                     | list        | The chat list: search, filter chips, rows.                                                   |
@@ -111,32 +111,32 @@ integrator.
 
 ## Routes
 
-| URL                                  | Route                              | Shows                                                                                                                              |
-| ------------------------------------ | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `/`                                  | `Home`                             | A welcome card that points at the models.                                                                                          |
-| `/settings`                          | `Settings`                         | The settings landing: the root replaces the URL with the default Models tab.                                                       |
-| `/settings/models/language`          | `SettingsModels { kind }`          | The Models page, language tab.                                                                                                     |
-| `/settings/models/decision`          | `SettingsModels { kind }`          | The Models page, decision tab.                                                                                                     |
-| `/settings/whatsapp`                 | `SettingsWhatsApp`                 | The WhatsApp settings page: link the account, or its details and unlink.                                                           |
-| `/settings/classifiers`              | `SettingsClassifiers`              | The Classifiers section: the list, the status line, the stale notices.                                                             |
-| `/settings/classifiers/new`          | `SettingsClassifierNew`            | The editor for a fresh classifier.                                                                                                 |
-| `/settings/classifiers/<id>`         | `SettingsClassifier { id }`        | The editor for a stored classifier: its Define tab.                                                                                |
-| `/settings/classifiers/<id>/tests`   | `SettingsClassifierTests { id }`   | The classifier's Tests tab.                                                                                                        |
-| `/settings/classifiers/<id>/history` | `SettingsClassifierHistory { id }` | The classifier's History tab.                                                                                                      |
-| `/chat`                              | `Chat { classifier, target }`      | The chat area: the link page, or the chat list with no chat open; `?classifier=<id>&target=<key>` filters the list to that answer. |
-| `/chat/<jid>`                        | `ChatThread { jid }`               | The chat area with that chat open beside the list.                                                                                 |
-| anything else                        | `NotFound { path }`                | The fallback with a link home.                                                                                                     |
+| URL                         | Route                            | Shows                                                                                                                              |
+| --------------------------- | -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `/`                         | `Home`                           | A welcome card that points at the models.                                                                                          |
+| `/settings`                 | `Settings`                       | The settings landing: the root replaces the URL with the default Models tab.                                                       |
+| `/settings/models/language` | `SettingsModels { kind }`        | The Models page, language tab.                                                                                                     |
+| `/settings/models/decision` | `SettingsModels { kind }`        | The Models page, decision tab.                                                                                                     |
+| `/settings/whatsapp`        | `SettingsWhatsApp`               | The WhatsApp settings page: link the account, or its details and unlink.                                                           |
+| `/classifiers`              | `Classifiers`                    | The Classifiers area: the list, where things stand, Advanced.                                                                      |
+| `/classifiers/new`          | `ClassifierNew`                  | The editor for a fresh classifier.                                                                                                 |
+| `/classifiers/<id>`         | `ClassifierEdit { id }`          | The editor for a stored classifier.                                                                                                |
+| `/classifiers/tests`        | `ClassifierTests { classifier }` | Every classifier's tests; `?classifier=<id>` opens filtered to one.                                                                |
+| `/classifiers/history`      | `ClassifierHistory`              | Every enabled classifier over the stored messages.                                                                                 |
+| `/chat`                     | `Chat { classifier, target }`    | The chat area: the link page, or the chat list with no chat open; `?classifier=<id>&target=<key>` filters the list to that answer. |
+| `/chat/<jid>`               | `ChatThread { jid }`             | The chat area with that chat open beside the list.                                                                                 |
+| anything else               | `NotFound { path }`              | The fallback with a link home.                                                                                                     |
 
 `kind` is a `schemaSegment` over `ModelKind`, so a misspelt kind is
 `NotFound`, not a page with an empty tab. `settingsModelsRouter({ kind })`
 prints a tab's address; `defaultSettingsHref()` is where `Settings` lands;
 `settingsWhatsAppRouter()` prints the WhatsApp section's.
-`settingsClassifiersRouter()`, `settingsClassifierNewRouter()` and
-`settingsClassifierRouter({ id })` print the Classifiers section's; `new` is
-parsed before an id, so no classifier is ever addressed as `new`.
-`SettingsRoute` is `AppRoute.subset(['Settings', 'SettingsModels',
-'SettingsWhatsApp', 'SettingsClassifiers', 'SettingsClassifierNew',
-'SettingsClassifier'])` and `ClassifiersRoute` the last three.
+`classifiersRouter()`, `classifierNewRouter()`, `classifierEditRouter({ id })`,
+`classifierTestsHref(maybeId)` and `classifierHistoryRouter()` print the
+Classifiers area's; `new`, `tests` and `history` are parsed before an id, so no
+classifier is ever addressed by them. `SettingsRoute` is
+`AppRoute.subset(['Settings', 'SettingsModels', 'SettingsWhatsApp'])` and
+`ClassifiersRoute` the five Classifiers routes.
 `jid` is a `schemaSegment` over `ChatJid` (`src/domain/chat.ts`), so only a
 well-formed WhatsApp JID (`5491112345678@s.whatsapp.net`, `1234@lid`,
 `1234-5678@g.us`, `...@broadcast`) is a route; `chatRouter()` and
@@ -281,36 +281,32 @@ of total` otherwise) and a link-style `Cancel` beside the value.
 ## The settings area and the root
 
 `src/page/settings/page.ts` (root task) holds `{ models: Models.Model,
-classifiers: Classifiers.Model, whatsapp: WhatsApp.Model }`, folds the
-three pages (forwarding their OutMessages as its own union:
-`RequestedKind`, `RequestedEngineRestart`, `RequestedUnlink`,
-`RequestedReconnect`, `RequestedNavigate { href }`), lifts the Models
-subscriptions, exposes `refresh` (the Models page), `refreshWhatsApp`,
-`enterClassifiersRoute(model, route)` and `refreshClassifiers`, and
-renders the area: a heading, a vertical `Nav` of sections (`Models`,
-current on `Settings` and `SettingsModels`, linking to the default tab;
-`Classifiers`, current on the three `SettingsClassifier*` routes;
-`WhatsApp`, current on `SettingsWhatsApp`) and the current section's page
-beside it. Below the `@3xl` container width the nav stacks above the
-content. Its `ViewInputs` are `{ route: SettingsRoute, engine,
-connectivity, classification, whatsapp: Omit<WhatsApp.ViewInputs,
-'toLinkPage'>, toLinkPage }`: Foldkit allows a function only at the top
-level of `viewInputs`, where it is scoped to the boundary that passed it,
-so the link page keeps dispatching the root's Messages.
+whatsapp: WhatsApp.Model }`, folds the two pages (forwarding their OutMessages
+as its own union: `RequestedKind`, `RequestedEngineRestart`, `RequestedUnlink`,
+`RequestedReconnect`), lifts the Models subscriptions, exposes `refresh` (the
+Models page) and `refreshWhatsApp`, and renders the area: a heading, a vertical
+`Nav` of sections (`Models`, current on `Settings` and `SettingsModels`, linking
+to the default tab; `WhatsApp`, current on `SettingsWhatsApp`) and the current
+section's page beside it. Below the `@3xl` container width the nav stacks above
+the content. Its `ViewInputs` are `{ route: SettingsRoute, engine, connectivity,
+whatsapp: Omit<WhatsApp.ViewInputs, 'toLinkPage'>, toLinkPage }`: Foldkit allows
+a function only at the top level of `viewInputs`, where it is scoped to the
+boundary that passed it, so the link page keeps dispatching the root's Messages.
 
 The root (`src/update.ts`) folds the settings page, navigates on
 `RequestedKind` (`pushUrl(settingsModelsRouter({ kind }))`) and on
 `RequestedNavigate`, restarts the engine on `RequestedEngineRestart`,
 replaces the URL on entering `Settings`, keeps the page's Model across
-visits (as the design app's `enterRoute` does), calls `Settings.refresh`
+visits (as the design app's `enterRoute` does), and calls `Settings.refresh`
 when `StartedEngine` arrives and when a `Settings*` route is entered while
-the engine is `Ready`, `Settings.enterClassifiersRoute` on entering any
-Classifiers address, and `Settings.refreshClassifiers` when the database
-becomes ready while one is shown.
+the engine is `Ready`. It folds the Classifiers area the same way:
+`Classifiers.enterRoute` on entering any of its addresses, `Classifiers.refresh`
+when the database or the engine becomes ready while one is shown, and a push of
+the address on `RequestedNavigate`.
 
 The shell (`src/layout/shell.ts`) is a Submodel modelled on the design app's
 sidebar block: a sidebar in the `sidebar-*` tokens with the brand and a
-`Nav` of `Chat`, `Home` and `Settings`, the inbox's unread total as a badge
+`Nav` of `Chat`, `Home`, `Classifiers` and `Settings`, the inbox's unread total as a badge
 on the right of `Chat` (`ChatArea.unreadCount`; the collapsed rail puts the
 count in the link's label instead); a top bar with the page title and, on
 the right, two status icon buttons and the theme menu; below `md` the sidebar
@@ -1417,8 +1413,7 @@ mappings and the app state's `LidMapping` and `Contact` actions.
 The plan and the spike behind it are in [`CLASSIFICATION.md`](./CLASSIFICATION.md);
 this section holds what the first slice built and the contracts it added.
 Robotina scores every incoming message with text against the enabled
-classifiers (questions the person writes in the Classifiers section of
-the settings), with the kev 0.6B decision model on the shared engine, and
+classifiers (questions the person writes in the Classifiers area), with the kev 0.6B decision model on the shared engine, and
 files one `Verdict` per message and classifier.
 
 - **Domain** (`src/domain/`): `Classifier` (`id`, `name`, `question`,
@@ -1557,7 +1552,7 @@ modelId, input, classifiers)` (loads the model for the call and scores the
   unsaved definition) and `MODEL_NOT_DOWNLOADED`, the `Off` reason the
   Classifiers page recognises.
 
-#### The page (`src/page/settings/classifiers/page.ts`, classifiers task)
+#### The page (`src/page/classifiers/page.ts`, classifiers task)
 
 ```ts
 export const Target = defineTaggedUnion({ New: {}, Existing: { id } }) // what the route asks the editor to open
@@ -1649,7 +1644,7 @@ classifier })` from the loaded list unless an editor for that id is
   slot (`h.submodel` over `Editor.view` with `{ engine, listHref }`), or
   the not-found notice, or a `Skeleton` while the list loads.
 
-#### The editor (`src/page/settings/classifiers/editor.ts`, editor task)
+#### The editor (`src/page/classifiers/editor.ts`, editor task)
 
 ```ts
 export const Source = defineTaggedUnion({
@@ -2023,7 +2018,7 @@ directory, since)`, every eligible message (`isEligible`) stored since
   every person or group chat of the directory and its `aliasesOf`, newest
   first until a page reaches back past `since`.
 
-#### The Tests tab (`src/page/settings/classifiers/tests.ts`, tests task)
+#### The Tests tab (`src/page/classifiers/tests.ts`, tests task)
 
 ```ts
 export const Loaded = defineTaggedUnion({
@@ -2136,7 +2131,7 @@ export const view: Submodel.View<Model, Message, ViewInputs>
   `targetLabel`), and `Add` (`Icon.plus`; disabled without text or while
   saving) with the add failure as an `Alert`.
 
-#### The History tab (`src/page/settings/classifiers/history.ts`, history task)
+#### The History tab (`src/page/classifiers/history.ts`, history task)
 
 ```ts
 export const Count = defineTaggedUnion({
@@ -2322,7 +2317,7 @@ draft.targetKey)` (none → `FailedSaveTest`), `ClassifierTest.make` with
   link "Open tests" to `settingsClassifierTestsRouter({ id })` and the
   footer only `Close`.
 
-#### The page (`src/page/settings/classifiers/page.ts`, integrator)
+#### The page (`src/page/classifiers/page.ts`, integrator)
 
 `Target.Existing` gains `tab: Tab` (`Tab = Literals(['Define', 'Tests',
 'History'])`); `Model` gains `tests: Schema.Array(TestCase)` (every
@@ -2425,7 +2420,7 @@ downloaded`) and `maybeMissingModel(reason)` reads the model's name back
   constrains want an object at the root, and a small model keeps to an
   object better than to a bare array.
 
-- **The Classifiers page** (`src/page/settings/classifiers/page.ts`) gains
+- **The Classifiers page** (`src/page/classifiers/page.ts`) gains
   the two settings above the list, on the list route only (the tabs read
   the settings themselves).
 
@@ -2482,7 +2477,7 @@ downloaded`) and `maybeMissingModel(reason)` reads the model's name back
     as an `Alert`. The status line's link reads `Download <name>` from
     `maybeMissingModel`.
 
-- **The Tests tab** (`src/page/settings/classifiers/tests.ts`) gains the
+- **The Tests tab** (`src/page/classifiers/tests.ts`) gains the
   generator.
 
   ```ts
@@ -2560,6 +2555,329 @@ downloaded`) and `maybeMissingModel(reason)` reads the model's name back
     `Add <n>` (`Icon.plus`; disabled at 0 or while adding, a spinner
     while adding) beside `Cancel`. `Failed` → the failure as a
     destructive `Alert` and `Try again`, which goes back to `Idle`.
+
+### Classifiers as a top-level area
+
+The sixth slice takes Classifiers out of the settings and rethinks the flows
+for a person who is not technical. It **supersedes** what the sections above
+say about the settings section, the per-classifier tabs and the settings card;
+the rest of them (the editor, the domain types, the store) still holds.
+
+**The shape.** `Classifiers` is a destination of the shell's main sidebar
+(`Chat`, `Home`, `Classifiers`, `Settings`). The area
+(`src/page/classifiers/page.ts`) has a heading and a second sidebar:
+
+| Sidebar item      | URL                                  | Route                            | Page                                          |
+| ----------------- | ------------------------------------ | -------------------------------- | --------------------------------------------- |
+| Classifiers       | `/classifiers`                       | `Classifiers`                    | The list                                      |
+| Classifiers       | `/classifiers/<id>`                  | `ClassifierEdit { id }`          | The editor of a stored classifier             |
+| Define new        | `/classifiers/new`                   | `ClassifierNew`                  | The editor of a fresh classifier              |
+| Run tests         | `/classifiers/tests[?classifier=id]` | `ClassifierTests { classifier }` | Every classifier's tests, optionally filtered |
+| Test with history | `/classifiers/history`               | `ClassifierHistory`              | Every enabled classifier over stored messages |
+
+Tests and history belong to no classifier: a test names its classifier, and a
+run over history scores every enabled classifier anyway, because the worker
+does so for every job. A `Run` no longer has a `classifierId`.
+
+**Decisions.**
+
+- **Say what happens, not how.** Page copy talks about questions, answers and
+  messages. `Verdict`, `Score`, `pending`, `Idle` and `Re-run` stay in the code.
+  `status.ts` is where things stand in words; what blocks the person is an
+  `Alert` that says what to do.
+- **The first thing on a page is what the page is for.** The settings card no
+  longer sits on top of the list. The decision model lives under a collapsed
+  **Advanced** at the foot of the list; "Your business" moved into the Generate
+  dialog, the only place it is used, and it saves itself when the person
+  generates.
+- **Every ending says what is next.** Saving from the editor lands on the list
+  with a notice linking to the two ways to check the classifier. A disabled
+  button says why nearby; an empty state offers the action that fills it.
+- **Typed work survives.** A fresh classifier's editor outlives a walk around
+  the sidebar, parked in `maybeParkedEditor` while a stored one is open; only Save
+  and Cancel (now a Message, `Editor.OutMessage.Cancelled`) end it. Nothing is
+  lost by exploring.
+- **Colour is data.** A classifier has one hue everywhere: list, tests, history,
+  chat chips, the chat filter.
+
+**The colour.** `ClassifierColor` (`src/domain/classifierColor.ts`): `pick(id,
+taken)` (the middle of the widest gap between the hues taken; with none taken,
+where the id hashes to; never the reds around `--destructive`) and `withHues(stored)`
+(gives rows from before colours a hue, by id order). `Classifier.hue` is picked
+once in `ClassifierDraft.toClassifier(draft, id, maybeExisting, now, takenHues)`
+and stored, so it is unique among the classifiers when picked and never changes
+after. The store's SQL backend decodes `StoredClassifier` (`hue` optional) and
+writes the hues back the first time it reads rows without one.
+`Tint` (`@robotina/ui`) renders a hue: `Tint.attributes(hue, h)` sets
+`data-tint` and `--tint-hue`, `Tint.dot(hue, h)` is a swatch, and `styles.css`
+fixes lightness and chroma per theme for `bg-tint`, `bg-tint-soft` and
+`text-tint-text`, so any hue reads alike and keeps its contrast in both themes.
+`Badge` gains `variant: 'tint'` and `attributes`; `Progress` gains
+`indicatorClassName`.
+
+**The settings.** `AppSettings.classification` gains `maybeGeneratorModelId:
+Schema.OptionFromOptional(Schema.String)`, so a row saved before it decodes as
+`None` instead of falling back to `DEFAULTS`. `maybeGeneratorModelId(settings)`
+and `withGeneratorModel(settings, maybeModelId)`.
+
+**The store.** `latestRun` replaces `latestRunOf(classifierId)`; `saveRun` no
+longer writes `classifier_id` (the column stays, unused); deleting a classifier
+leaves the runs alone.
+
+#### The area (`src/page/classifiers/page.ts`, integrator)
+
+`Target = New | Existing { id } | Tests { maybeClassifierId } | History`, and
+`maybeTarget: None` is the list. `init`, `enterRoute(model, route)`,
+`refresh(model)`, `classifiersOf`, `subscriptions`, `OutMessage.RequestedNavigate`.
+The root keeps `maybeClassifiers: Option<Classifiers.Model>` beside
+`maybeSettings`, made on the first entry. `Notice = Saved { classifier, isNew } |
+Deleted { name } | Queued { id, count } | Failed { reason }`; a notice is dropped
+when the person moves to a page other than the list. Choosing the decision model is
+`SaveDecisionModel { modelId }`, which reads the settings inside `execute`, so what
+the Run tests page saved stays.
+
+#### Run tests (`src/page/classifiers/tests.ts`, tests task)
+
+```ts
+export const init: (
+  classifiers: ReadonlyArray<Classifier>,
+  maybeFilter: Option<ClassifierId>,
+) => UpdateReturn
+export const receiveClassifiers: (model, classifiers) => Model // the list was read again
+export const receiveFilter: (model, maybeFilter) => Model // the route's ?classifier
+export type ViewInputs = Readonly<{ engine: EngineState }>
+```
+
+The page holds every test of every classifier. A filter naming no classifier
+that exists reads as no filter.
+
+- **Header.** `h2` "Run tests" and "Examples with the answer you expect. Run them
+  to see if your classifiers still get them right."
+- **Filter.** Above the table when there is more than one classifier: links
+  "All" and one per classifier (`byName`) with its `Tint.dot`, to
+  `classifierTestsHref`, `aria-current` on the current one, as
+  `Button.className({ variant: current ? 'secondary' : 'ghost', size: 'sm' })`.
+- **Summary and actions.** On the left the summary of what is shown
+  (`ClassifierTest.describeSummary`: `12 of 15 pass · 3 not run`). On the right
+  `Add a test` (outline), `Generate with AI` (outline, sparkles) and the primary
+  `Run 15 tests` / `Run 1 test` (play), naming how many it will run (the filtered
+  ones), `Running 15 tests…` with a spinner while it runs. Run waits for the
+  engine (the note says so) and is disabled with no test.
+- **The table.** Message; Classifier (a tint `Badge`, only with no filter);
+  Should answer (`targetLabel`); Result: passed → check and `92%`, failed →
+  `Answered X · 70%` in destructive, no answer → `No answer`, errored → the
+  reason, not run under this version → `Not run yet`; delete. Sorted by the
+  classifier's name, then `byCreation`, so a classifier's tests stay together.
+- **Run.** One load of the decision model; each test scored against its own
+  classifier as it is now, whether on or off. `RunFailure.ModelNotDownloaded`
+  keeps its alert and link to the Models page.
+- **Empty states.** No classifier: "Define a classifier first" and a link to
+  `classifierNewRouter()`. No test (under the filter): "No tests yet" (or "No
+  tests for Área yet"), the two actions, and a hint about _Use as test example_
+  in a chat.
+- **Add a test** is a dialog (`classifier-add-test-dialog`, `sm:max-w-lg`):
+  Classifier (`Select`, the filter's or the first by name), Message, Should answer
+  (`Select`, follows the classifier), and the Earlier messages disclosure. `Add
+test` saves and closes; a failure stays in the dialog.
+- **Generate with AI** is a dialog (`classifier-generate-dialog`):
+  - _Set up_: Classifier (`Select`, as above); Your business (`Textarea`, from
+    the settings, "Helps the AI write messages like your customers'."); a
+    disclosure whose label says what will happen (`Options: Gemma 4 E2B, 3 per
+answer`) holding **Language model** (`Select` over the downloaded ones of
+    `GENERATOR_PREFERENCE`, first `Automatic (<best>)` meaning `None`, a link to
+    the Models page for more) and **Examples per answer**. With none downloaded,
+    instead of the disclosure, an `Alert` that says a language model is needed
+    and links to `settingsModelsRouter({ kind: 'language' })`, and Generate is
+    disabled.
+  - _Generate_ remembers the choice: `SaveGeneratorSettings { description,
+maybeModelId }` reads the current settings inside `execute` and writes both
+    with `withBusinessDescription` and `withGeneratorModel`, only when they
+    changed; its only result is `CompletedSaveGeneratorSettings` (a failed write
+    only costs the memory), and generating does not wait for it. `GenerateTests`
+    takes `{ classifier, modelId, business, perAnswer }`.
+  - _Generating_: a spinner, `Writing examples with Gemma 4 E2B…` and "This can
+    take a minute." Cancel closes and the late result is ignored.
+  - _Reviewing_: "Keep the ones that read right." with `Select all` / `Clear`, one
+    `Checkbox` per candidate with the expected answer as the description, and `Add
+N tests` beside Cancel and a `Try again` that writes new ones. No candidate:
+    says so and offers `Try again`.
+  - _Failed_: the alert and `Try again`.
+
+Domain additions: `ClassifierTest.summarize(tests, classifiers)` (a `PassRate`
+over several classifiers), `describeSummary(rate)`;
+`TestGeneration.resolveGenerator(maybeChosen, downloaded)` (the chosen one when
+it is downloaded, else the first of `GENERATOR_PREFERENCE` downloaded) and
+`setAllKept(candidates, isKept)`.
+
+#### Test with history (`src/page/classifiers/history.ts`, history task)
+
+```ts
+export const init: (classifiers: ReadonlyArray<Classifier>) => UpdateReturn
+export const receiveClassifiers: (model, classifiers) => Model // the list was read again
+export const subscriptions // `runProgress`, as before
+export type ViewInputs = Readonly<{
+  engine: EngineState
+  classification: ClassificationState
+  toChatHref: (classifierId: ClassifierId, target: Target) => string
+}>
+```
+
+The page always answers one question: _how did my classifiers answer these
+messages?_ The range picks the messages; the answers show at once, whatever
+produced them (the worker, or a run). What has no answer yet is a count and an
+offer.
+
+- **Header.** `h2` "Test with history" and "See how your classifiers answer the
+  messages you already have."
+- **No enabled classifier.** An `Empty`: with none at all "Define a classifier
+  first" and a link to `classifierNewRouter()`; with all off "Every classifier is
+  off" and a link to `classifiersRouter()`. Nothing else shows.
+- **The bar.** `Select` "Messages from" over `RANGES`, then the offer:
+  - counting → spinner and `Counting…`;
+  - some unanswered → primary `Answer 142 messages` (play) and a note `About 2
+minutes. You can leave this page; it keeps going.` (`describeDuration`);
+  - none → `Every message in this range has an answer.` and no button;
+  - the engine not ready → the button disabled and the note that the engine is
+    starting or not running.
+- **Status.** `Status.view(inputs.classification, h)`.
+- **A run.** `Progress` `Answering` `38 of 142` with a `Stop`. On finish or stop,
+  the count and the results are read again.
+- **Results.** One `Card` per enabled classifier (`byName`), with its `Tint.dot`,
+  name and question, and `n answers` on the right; one row per answer in the
+  kind's order, a `Progress` with `indicatorClassName: 'bg-tint'` under
+  `Tint.attributes(hue, h)`, `count · percent%`, as a link to
+  `toChatHref(classifier.id, target)`. A classifier with no answer in the range
+  says "No answers in this range yet.". Below: `Last run: …` when there is one.
+
+**Commands.** `LoadRun` (`latestRun`). `CountEligible { classifiers, range }`: the
+jobs of the range lacking a verdict at the current version from at least one
+enabled classifier. `StartRun { classifiers, range }` as before without a
+classifier id. `LoadResults { classifiers, range }`: reads the clock inside
+`execute` and `labelCounts` per enabled classifier →
+`CompletedLoadResults { range, results: Array<{ classifierId, buckets }> }`, ignored
+when the range is no longer current. `SelectedRange` recounts and re-reads the
+results; `CompletedLoadResults` for another range changes nothing.
+
+### Generating that works, answer colours and the examples
+
+The seventh slice answers what using the sixth showed.
+
+**Why generating failed.** The brief asked for one array of every example, with
+nothing bounding its length, and the model decodes greedily. It kept writing
+until `maxNewTokens` (1024) cut it off; `extractJson` then saved the first
+balanced span in what was left, one inner `{ text, expected }`, and decoding
+failed with `Missing key at ["examples"]`. Raising the limit only moves the cut.
+
+**`TestGeneration`, one answer at a time.** Each request asks for exactly `count`
+messages for one answer, in a shape that cannot run on, so the grammar closes it,
+and the answer is known rather than named by the model, so a message can never
+come back under a wrong one.
+
+```ts
+export const Length = Schema.Literals(['Short', 'Medium', 'Long'])
+export const LENGTHS: ReadonlyArray<Length>
+export const DEFAULT_LENGTH: Length // 'Medium'
+export const lengthLabel: (length) => string // 'Short', 'A few sentences', 'A paragraph'; the option in the Select
+export const outputOf: (count: number) => Schema // Struct of `message1`..`messageN`, all Schema.String
+export const messagesOf: (output, count) => ReadonlyArray<string> // in key order
+export const maxTokensFor: (count, length) => number // overhead plus count times the length's tokens; generous, this is the only cut-off left
+export const prompt: (args: {
+  classifier
+  answer: Answer
+  business: string
+  count: number
+  length: Length
+}) => string
+export const answersOf // as before
+export const candidatesOf: (args: {
+  answer: string
+  messages
+  startIndex: number
+  seen: ReadonlyArray<string>
+}) => ReadonlyArray<Candidate> // trimmed, no empty text, no text in `seen` or twice, `Target.Label`, isKept: true
+```
+
+The brief names the business only when there is one, lists every answer with its
+description so the messages tell them apart, says which answer these messages must
+get, and asks for the language of the question unless the business says otherwise.
+Lengths: `Short` under 15 words, `Medium` two or three sentences, `Long` a paragraph
+of four to six sentences with real detail. `Output`, `Example`, `toCandidates` and
+the `perAnswer` brief go.
+
+A candidate starts kept: it was written for that answer, so reviewing means
+unticking what reads wrong.
+
+**The Generate dialog.**
+
+- `GenerateState.Generating { modelId, classifier, business, perAnswer, length, pending: Array<Answer labels>, total, candidates, failedAnswers }`:
+  `ClickedStartGenerate` issues `GenerateAnswer` for the first answer;
+  `CompletedGenerateAnswer` and `FailedGenerateAnswer` fold in and issue the next.
+  Every run has an `attempt` (a Model field, carried by the Command and both
+  Messages), and a result for another attempt is dropped, so Cancel really stops
+  and a late reply cannot join a later run. `GenerateFailure.EngineUnavailable`
+  ends the run; any other failure notes the answer and goes on.
+- Generation options for `TransformersLanguageModel.layer`: `doSample: true`,
+  `temperature: 0.8`, `topP: 0.95`, `repetitionPenalty: 1.1`, `maxNewTokens:
+maxTokensFor(count, length)`, `enableThinking: false`.
+- _While writing_: `Progress` with `Writing examples for "sales"` and `1 of 4`,
+  then "This can take a minute." and Cancel.
+- _Reviewing_: as before with candidates kept, the button `Add N tests`. When some
+  answers failed, a note: `Could not write examples for: sales, support.` and Try
+  again writes everything again.
+- _All failed_ (`Failed`): the alert titled "The examples could not be written",
+  saying in plain words: "The AI's reply came back incomplete. Try again, or ask
+  for fewer examples, shorter messages or another model." and the technical reason
+  below in small muted text.
+- **Your business leaves the top of the dialog**: it moves inside the options
+  disclosure as "About your business (optional)", with "Robotina already knows your
+  question and its answers. Add this only if you want the examples to sound like
+  your customers, for example a dental clinic whose patients write in Spanish."
+- **The options disclosure** holds Language model, Examples per answer and **Message
+  length** (`Select` over `LENGTHS`). Its label reads `Options: Gemma 4 E2B, 3 per
+answer, a few sentences`.
+
+**Answer colours.** `ClassifierColor.answerHue(classifier, label)` and
+`listHue(tag, hue, index, count)`, documented in that module: worked out from the
+classifier's stored hue and the answer's position, so a scale runs as a ramp and the
+other kinds step around the arc by the golden ratio. Nothing makes answers of different
+classifiers unique, and reordering a list reorders its colours. Chips, the tooltip's
+dots, Run tests' "Should answer", history's bars and the editor's rows all read them.
+`ClassifierFilter.targetAnswer(target)` names the answer a target points at.
+
+**The examples.** `ExampleSet` (`src/domain/exampleSet.ts`): a fictional paper
+company, Dunder Mifflin in Scranton, one classifier of each kind and at least five
+tests each. The list's empty state offers `Load the Dunder Mifflin examples` beside
+`Define your first classifier`; `CreateExamples` saves them, sets the business
+description when there is none, and the list says what to try next.
+
+### Watching things happen
+
+The eighth slice makes the chat's verdicts quiet and the long runs visible.
+
+**Chips.** A verdict in a chat is a dot in the colour of its answer; the
+classifier shows in the tooltip's question. They sit at the start of the footer, on the row of the time and the test
+button, about the height of the time, so a bubble with verdicts is no taller than one
+without: `CHIPS_LINE_HEIGHT_PX` and `estimatedHeightPx`'s `hasChips` are gone. They show
+only when the bubble is hovered or one has focus, and always on a touch screen, which
+cannot hover. The tooltip shows the question, then the answers with their dots; `Department: sales 86%` is
+the chip's accessible name.
+
+**Run tests, one by one.** `RunTests` over the whole batch becomes `RunTest { classifier,
+test, attempt }`, one at a time: `CompletedRunTest` shows the result and issues the next.
+`RunState.Running { pending, finished }`; the first of `pending` reads `Answering…`,
+the others `Waiting`, so an earlier result does not pass for a new one. A result is
+always kept, the store holding it already, but only the current `runAttempt`'s answer
+to the test it waits for moves on. `Stop` (`ClickedStopRun`) ends the run with what it
+has. A failure such as a model that is not downloaded ends the run too, keeping what
+finished. The summary reads `2 of 3 pass so far`, a `Progress` shows the count, and
+deleting waits for the run. The engine keeps the model resident between tests, so
+one load serves them all. Leaving the page stops the run, as its note says.
+
+**History, filling up.** While a run goes, each change of `remaining` reads the answers
+again (`refreshResults`, one at a time through `isRefreshingResults`), with no loading
+state, so the bars and the counts grow in place. Its end reads them once more the same
+way, and a failed read leaves what shows. A range change still shows the loading state,
+so old answers never pass for the new range.
 
 ## The WhatsApp settings page
 

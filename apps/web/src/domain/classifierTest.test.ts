@@ -10,12 +10,14 @@ import {
   byCreation,
   currentOutcome,
   describePassRate,
+  describeSummary,
   hasText,
   judge,
   make,
   markErrored,
   passRate,
   passes,
+  summarize,
   testsOf,
   toSample,
 } from './classifierTest'
@@ -37,6 +39,7 @@ const priority: Classifier = {
   }),
   isEnabled: true,
   showsInChat: true,
+  hue: 200,
   version: 1,
   updatedAt: 0,
 }
@@ -234,5 +237,90 @@ describe('byCreation', () => {
     )
 
     expect(sorted.map(({ id }) => id)).toEqual(['a', 'c', 'b'])
+  })
+})
+
+describe('summarize', () => {
+  const sales = Answer.Choice({
+    label: 'ventas',
+    probabilities: { contabilidad: 0.1, soporte: 0.2, ventas: 0.7 },
+    confidence: 0.4,
+  })
+  const yes = Answer.YesNo({ probability: 0.9 })
+
+  const cases = [
+    judge(
+      caseOf('a', 'area', Target.Label({ label: 'ventas' })),
+      area,
+      Option.some(sales),
+    ),
+    judge(
+      caseOf('b', 'area', Target.Label({ label: 'soporte' })),
+      area,
+      Option.some(sales),
+    ),
+    caseOf('c', 'area', Target.Label({ label: 'ventas' })),
+    judge(
+      caseOf('d', 'urgent', Target.Label({ label: 'yes' })),
+      urgent,
+      Option.some(yes),
+    ),
+    caseOf('orphan', 'gone', Target.Label({ label: 'yes' })),
+  ]
+
+  test('counts the cases of every classifier it is given, each under its own version', () => {
+    expect(summarize(cases, [area, urgent])).toEqual({
+      passed: 2,
+      ran: 3,
+      total: 4,
+    })
+  })
+
+  test('leaves out a case whose classifier is not in the list', () => {
+    expect(summarize(cases, [area])).toEqual({ passed: 1, ran: 2, total: 3 })
+    expect(summarize(cases, [])).toEqual({ passed: 0, ran: 0, total: 0 })
+  })
+
+  test('reads a case as not run once its classifier changed', () => {
+    expect(summarize(cases, [{ ...area, version: 2 }, urgent])).toEqual({
+      passed: 1,
+      ran: 1,
+      total: 4,
+    })
+  })
+
+  test('agrees with passRate for one classifier', () => {
+    expect(summarize(cases, [area])).toEqual(passRate(cases, area))
+  })
+})
+
+describe('describeSummary', () => {
+  test('says how many pass and how many have not run', () => {
+    expect(describeSummary({ passed: 12, ran: 12, total: 15 })).toBe(
+      '12 of 15 pass · 3 not run',
+    )
+    expect(describeSummary({ passed: 10, ran: 14, total: 15 })).toBe(
+      '10 of 15 pass · 1 not run',
+    )
+  })
+
+  test('is only the rate once every case has run', () => {
+    expect(describeSummary({ passed: 14, ran: 16, total: 16 })).toBe(
+      '14 of 16 pass',
+    )
+    expect(describeSummary({ passed: 0, ran: 1, total: 1 })).toBe('0 of 1 pass')
+  })
+
+  test('says the cases have not run before any run', () => {
+    expect(describeSummary({ passed: 0, ran: 0, total: 1 })).toBe(
+      '1 test · not run yet',
+    )
+    expect(describeSummary({ passed: 0, ran: 0, total: 15 })).toBe(
+      '15 tests · not run yet',
+    )
+  })
+
+  test('says there are no tests without a case', () => {
+    expect(describeSummary({ passed: 0, ran: 0, total: 0 })).toBe('No tests')
   })
 })

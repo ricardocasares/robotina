@@ -69,17 +69,21 @@ const STANDALONE_CHROME_HEIGHT_PX = 30
 
 const AUDIO_ROW_HEIGHT_PX = 76
 
-/** One verdict as a bubble shows it: the classifier's name, the answer and its probability; the whole distribution (`bars`) is the tooltip's. `key` names the chip among a thread's. */
+/** One answer of the distribution, with its own colour. */
+export type ChipBar = Readonly<Bar & { hue: number }>
+
+/** One verdict as a bubble shows it: a dot in the colour of the answer; the question and the whole distribution (`bars`) are the tooltip's, and the name, the answer and its probability its accessible name. `key` names the chip among a thread's. */
 export type Chip = Readonly<{
   key: string
   name: string
+  /** The classifier's question, at the top of the tooltip. */
+  question: string
+  /** The colour of the most likely answer, which the chip takes. */
+  hue: number
   label: string
   strength: number
-  bars: ReadonlyArray<Bar>
+  bars: ReadonlyArray<ChipBar>
 }>
-
-/** What a line of chips adds under a bubble's content. */
-export const CHIPS_LINE_HEIGHT_PX = 24
 
 export type RowInputs<Message> = Readonly<{
   directory: Directory
@@ -237,8 +241,12 @@ const authorLine = <Message>(
   })
 }
 
-/** The verdicts of an incoming message, as a row of chips under its content; nothing for a message without any. */
-const chipsLine = <Message>(
+/** Out of sight until the bubble is hovered or one has focus; a touch screen cannot hover, so they stay there. */
+const CHIPS_CLASS_NAME =
+  'mr-auto flex flex-wrap items-center gap-1 pr-2 opacity-0 group-hover/bubble:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100'
+
+/** The verdicts of an incoming message, at the start of its footer, shown on hover; nothing for a message without any. */
+const chipsOf = <Message>(
   message: ChatMessage,
   inputs: RowInputs<Message>,
   h: HtmlBuilder<Message>,
@@ -246,8 +254,12 @@ const chipsLine = <Message>(
   Array.match(inputs.chipsOf(idOf(message.key)), {
     onEmpty: () => h.empty,
     onNonEmpty: chips =>
-      h.div(
-        [h.Class('mt-1 flex flex-wrap gap-1'), h.AriaLabel('Classification')],
+      h.span(
+        [
+          h.Class(CHIPS_CLASS_NAME),
+          h.Role('group'),
+          h.AriaLabel('Classification'),
+        ],
         Array.map(chips, inputs.chipView),
       ),
   })
@@ -284,6 +296,7 @@ const footerLine = <Message>(
   surface: TickSurface,
   h: HtmlBuilder<Message>,
   trailing: Html = h.empty,
+  leading: Html = h.empty,
 ): Html =>
   h.span(
     [
@@ -292,6 +305,7 @@ const footerLine = <Message>(
       ),
     ],
     [
+      leading,
       h.span([h.Class('opacity-70')], [clock(message.timestamp)]),
       message.isFromMe ? statusTicks(message.status, surface, h) : h.empty,
       trailing,
@@ -1326,8 +1340,13 @@ const textBubble = <Message>(
     [
       authorLine(message, inputs, h),
       otherContentView(message.content, h),
-      chipsLine(message, inputs, h),
-      footerLine(message, 'Bubble', h, useAsTestButton(message, inputs, h)),
+      footerLine(
+        message,
+        'Bubble',
+        h,
+        useAsTestButton(message, inputs, h),
+        chipsOf(message, inputs, h),
+      ),
     ],
     inputs,
     h,
@@ -1348,10 +1367,17 @@ const mediaBubble = <Message>(
       h.div([h.Class('px-1.5')], [authorLine(message, inputs, h)]),
       media,
       captionLine(maybeCaption, h),
-      h.div([h.Class('px-1.5')], [chipsLine(message, inputs, h)]),
       h.div(
         [h.Class('px-1.5')],
-        [footerLine(message, 'Bubble', h, useAsTestButton(message, inputs, h))],
+        [
+          footerLine(
+            message,
+            'Bubble',
+            h,
+            useAsTestButton(message, inputs, h),
+            chipsOf(message, inputs, h),
+          ),
+        ],
       ),
     ],
     inputs,
@@ -1522,15 +1548,10 @@ const messageHeightPx = (message: ChatMessage): number =>
     () => MESSAGE_ROW_HEIGHT_PX,
   )
 
-/** What a row is likely to measure, before the list has measured it; `hasChips` says whether a line of chips sits under the message. */
-export const estimatedHeightPx = (
-  row: ThreadRow,
-  hasChips: (messageId: string) => boolean,
-): number =>
+/** What a row is likely to measure, before the list has measured it. */
+export const estimatedHeightPx = (row: ThreadRow): number =>
   ThreadRow.match(row, {
     Beginning: () => BEGINNING_ROW_HEIGHT_PX,
     Day: () => DAY_ROW_HEIGHT_PX,
-    Message: ({ message }) =>
-      messageHeightPx(message) +
-      (hasChips(idOf(message.key)) ? CHIPS_LINE_HEIGHT_PX : 0),
+    Message: ({ message }) => messageHeightPx(message),
   })
