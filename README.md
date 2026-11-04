@@ -10,6 +10,8 @@ A Bun + Turborepo monorepo.
 | `packages/tsconfig`        | Shared TypeScript config                                         |
 | `packages/whatsapp`        | Effect WhatsApp Web client (browser, Node, Bun)                  |
 | `packages/ai-transformers` | Effect AI provider for in-browser LLMs (Transformers.js, WebGPU) |
+| `packages/benchmarks`      | Language and decision model benchmarks on WebGPU                 |
+| `benchmarks/*`             | One model to benchmark per workspace, with its stored results    |
 
 ## Getting Started
 

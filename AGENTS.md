@@ -9,6 +9,7 @@ This is a Bun workspaces monorepo orchestrated by Turborepo.
 - `packages/ui`: the design system, Foldkit UI components styled as Tailwind class strings in the shadcn Mira style. Read [`packages/ui/AGENTS.md`](./packages/ui/AGENTS.md) before touching it.
 - `apps/design`: the design-system site (showcase, component pages, blocks), a Foldkit app over `packages/ui`. Read [`apps/design/AGENTS.md`](./apps/design/AGENTS.md) before touching it.
 - `apps/cli`: a small Bun terminal client over `packages/whatsapp` (link a device by QR or pairing code, print events, send a few commands), with its session in a SQLite file under `apps/cli/data/` (ignored by git). Read [`apps/cli/AGENTS.md`](./apps/cli/AGENTS.md) before touching it.
+- `packages/benchmarks` and `benchmarks/*`: language and decision model benchmarks on WebGPU, one workspace per model so Turborepo caches each on its own. `bun run bench:report` reads the results without running anything. Read [`packages/benchmarks/AGENTS.md`](./packages/benchmarks/AGENTS.md) before adding a model or touching them.
 - `.repos`: vendored upstream sources (Foldkit, Effect v4, Baileys, Transformers.js, browser-ai) as git subtrees. They're read-only references and must never be imported. Read [`.repos/AGENTS.md`](./.repos/AGENTS.md) before using them.
 
 ## Conventions
@@ -19,7 +20,7 @@ This is a Bun workspaces monorepo orchestrated by Turborepo.
 - Add a dependency to a workspace with `bun add <pkg> --cwd apps/web`. Reference workspace packages with `"workspace:*"`.
 - Formatting (`oxfmt`) is configured and run once at the root: `bun run format` writes, `bun run format:check` only checks. Both pass `--disable-nested-config`, because a `.repos` subtree that ships its own formatter config (`.repos/foldkit/.oxfmtrc.jsonc`) would otherwise escape `ignorePatterns` and get formatted. CI runs the check as the Turborepo root task `//#format:check`, whose `inputs` are the tracked files outside `.repos`; keep them in step with what `oxfmt` formats, or Turborepo will replay a stale result. Linting (`oxlint`) is per workspace.
 - Each workspace's `lint` script patches oxlint for the Effect rules, and every workspace shares one patched copy under the root `node_modules`. Patching it from several tasks at once races (`PatcherError: Transaction source does not exist`) on a fresh install, which is the state CI starts in. So `lint` depends on the root `//#lint:patch` task, which patches once before the workspace lint tasks run in parallel; the per-workspace patch then finds it already applied. Keep that task `cache: false`, or a cache hit would skip the patch on a fresh install.
-- New workspaces go in `apps/*` (deployables) or `packages/*` (shared code), and get a task entry in `turbo.json` only if they need one beyond the shared defaults.
+- New workspaces go in `apps/*` (deployables), `packages/*` (shared code) or `benchmarks/*` (one model to benchmark, added with `bun run bench:add`), and get a task entry in `turbo.json` only if they need one beyond the shared defaults.
 
 ## Branch Names
 
@@ -58,6 +59,7 @@ The scope names the area the commit touches and always comes first. Pick it from
 | `ui`              | `packages/ui` (go narrower when it fits: `ui/button`, `ui/theme`)                                         |
 | `design`          | `apps/design` (go narrower when it fits: `design/showcase`, `design/blocks`)                              |
 | `cli`             | `apps/cli`                                                                                                |
+| `benchmarks`      | `packages/benchmarks` and `benchmarks/*` (go narrower when it fits: `benchmarks/kev-0.8b`)                |
 | `repos/<name>`    | the `.repos/<name>` subtree and its pin (`repos/effect`); `repos` for `.repos` docs                       |
 | `build`           | root tooling: `turbo.json`, root `package.json`, `bun.lock`, `.oxfmtrc.json`, CI (`.github/workflows`)    |
 | `agents`          | agent instructions: `AGENTS.md` files outside `.repos`                                                    |
