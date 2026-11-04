@@ -341,6 +341,14 @@ export const house = (className: string = DEFAULT_CLASS_NAME): Html =>
     ),
   ])
 
+export const layoutDashboard = (className: string = DEFAULT_CLASS_NAME): Html =>
+  lucide(className, [
+    rect('3', '3', '7', '9', '1'),
+    rect('14', '3', '7', '5', '1'),
+    rect('14', '12', '7', '9', '1'),
+    rect('3', '16', '7', '5', '1'),
+  ])
+
 export const download = (className: string = DEFAULT_CLASS_NAME): Html =>
   lucide(className, [
     path('M12 15V3'),
