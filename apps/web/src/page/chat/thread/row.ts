@@ -72,11 +72,11 @@ const AUDIO_ROW_HEIGHT_PX = 76
 /** One answer of the distribution, with its own colour. */
 export type ChipBar = Readonly<Bar & { hue: number }>
 
-/** One verdict as a bubble shows it: a dot in the colour of the answer; the question and the whole distribution (`bars`) are the tooltip's, and the name, the answer and its probability its accessible name. `key` names the chip among a thread's. */
+/** One verdict as a bubble shows it: a dot in the colour of the answer; the name, the question and the whole distribution (`bars`) are the hover card's, and the name, the answer and its probability the dot's accessible name. `key` names the chip among a thread's. */
 export type Chip = Readonly<{
   key: string
   name: string
-  /** The classifier's question, at the top of the tooltip. */
+  /** The classifier's question, under its name in the hover card. */
   question: string
   /** The colour of the most likely answer, which the chip takes. */
   hue: number
@@ -92,7 +92,7 @@ export type RowInputs<Message> = Readonly<{
   playback: Playback.Playback
   /** The verdict chips of a message, none for a message without verdicts shown. */
   chipsOf: (messageId: string) => ReadonlyArray<Chip>
-  /** One chip, as the thread draws it: a tooltip trigger. */
+  /** One chip, as the thread draws it: a hover card trigger. */
   chipView: (chip: Chip) => Html
   /** Whether `Next match` last went to this message, so its bubble stands out. */
   isCurrentMatch: (messageId: string) => boolean
@@ -243,7 +243,7 @@ const authorLine = <Message>(
 
 /** Out of sight until the bubble is hovered or one has focus; a touch screen cannot hover, so they stay there. */
 const CHIPS_CLASS_NAME =
-  'mr-auto flex flex-wrap items-center gap-1 pr-2 opacity-0 group-hover/bubble:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100'
+  'mr-auto flex flex-wrap items-center gap-1 pr-1.5 opacity-0 group-hover/bubble:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100 has-data-open:opacity-100'
 
 /** The verdicts of an incoming message, at the start of its footer, shown on hover; nothing for a message without any. */
 const chipsOf = <Message>(

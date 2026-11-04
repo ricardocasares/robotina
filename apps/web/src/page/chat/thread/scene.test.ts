@@ -28,8 +28,7 @@ import {
 import { modifyFields } from 'foldkit/struct'
 import { describe, expect as expectValue, test } from 'vitest'
 
-import { AnchorTooltip } from '@foldkit/ui/tooltip'
-import { Animation, Dialog, Tooltip, VirtualList } from '@robotina/ui'
+import { Animation, Dialog, HoverCard, VirtualList } from '@robotina/ui'
 
 import { FIXTURE_CLASSIFIERS } from '../../../classification/fixture'
 import { type Chat, Mute } from '../../../domain/chat'
@@ -1304,7 +1303,7 @@ describe('the chips', () => {
 
   const footer = selector('span.justify-end')
 
-  test('show the verdict as a ring with no text, named for the tooltip trigger and without a title', () => {
+  test('show the verdict as a ring with no text, named for the hover card trigger and without a title', () => {
     scene(
       { update, view: sceneView(classified) },
       given(withVerdict),
@@ -1317,7 +1316,7 @@ describe('the chips', () => {
       expect(text('ventas 80%')).not.toExist(),
       expect(text('Área: ventas 80%')).not.toExist(),
       expect(selector('[title]')).not.toExist(),
-      expect(selector('[role="tooltip"]')).not.toExist(),
+      expect(text(area.question)).not.toExist(),
     )
   })
 
@@ -1351,7 +1350,7 @@ describe('the chips', () => {
       given(withVerdict),
       measured(),
       scrolledOnce,
-      expect(chip).toHaveClass('size-2'),
+      expect(chip).toHaveClass('size-1.5'),
       expect(chip).toHaveClass('rounded-full'),
     )
   })
@@ -1400,56 +1399,72 @@ describe('the chips', () => {
     )
   })
 
-  test('draw a dot of each answer in the tooltip', () => {
-    const dotOf = (position: number) =>
-      nth(all.selector('[role="tooltip"] [data-slot="tint-dot"]'), position)
+  const openedCard = [
+    focus(chip),
+    SceneMount.resolve(
+      HoverCard.AnchorHoverCard,
+      HoverCard.Message.CompletedAnchorHoverCard(),
+    ),
+    Command.resolveAll(
+      [
+        Animation.WaitForPaint,
+        Animation.Message.CompletedWaitForPaint({ generation: 1 }),
+      ],
+      [
+        Animation.WaitForAnimationSettled,
+        Animation.Message.EndedAnimation({ generation: 1 }),
+      ],
+    ),
+  ] as const
+
+  test('open a hover card titled with the name above the question in muted text', () => {
+    scene(
+      { update, view: sceneView(classified) },
+      given(withVerdict),
+      measured(),
+      scrolledOnce,
+      ...openedCard,
+      expect(chip).toHaveAttr('data-open', ''),
+      expect(text(area.name)).toHaveClass('font-medium'),
+      expect(text(area.question)).toHaveClass('text-muted-foreground'),
+    )
+  })
+
+  test('draw a bar of each answer in its colour in the hover card', () => {
+    const barOf = (position: number) =>
+      nth(all.selector('li[data-tint]'), position)
 
     scene(
       { update, view: sceneView(classified) },
       given(withVerdict),
       measured(),
       scrolledOnce,
-      focus(chip),
-      SceneMount.resolve(
-        AnchorTooltip,
-        Tooltip.Message.CompletedAnchorTooltip(),
-      ),
-      expect(selector('[role="tooltip"] [data-slot="tint-dot"]')).toExist(),
-      expect(dotOf(0)).toHaveStyle(
+      ...openedCard,
+      expect(barOf(0)).toHaveStyle(
         '--tint-hue',
         `${hueOfAnswer('contabilidad')}`,
       ),
-      expect(dotOf(1)).toHaveStyle('--tint-hue', `${hueOfAnswer('soporte')}`),
-      expect(dotOf(2)).toHaveStyle('--tint-hue', `${hueOfAnswer('ventas')}`),
-    )
-  })
-
-  test('show the question in the tooltip, then the whole distribution', () => {
-    scene(
-      { update, view: sceneView(classified) },
-      given(withVerdict),
-      measured(),
-      scrolledOnce,
-      focus(chip),
-      SceneMount.resolve(
-        AnchorTooltip,
-        Tooltip.Message.CompletedAnchorTooltip(),
+      expect(barOf(1)).toHaveStyle('--tint-hue', `${hueOfAnswer('soporte')}`),
+      expect(barOf(2)).toHaveStyle('--tint-hue', `${hueOfAnswer('ventas')}`),
+      expect(within(barOf(0), role('progressbar'))).toHaveAttr(
+        'aria-valuenow',
+        '5',
       ),
-      expect(selector('[role="tooltip"]')).toExist(),
-      expect(selector('[role="tooltip"] p')).toHaveText(area.question),
+      expect(within(barOf(2), role('progressbar'))).toHaveAttr(
+        'aria-valuenow',
+        '80',
+      ),
       expect(
-        within(selector('[role="tooltip"]'), text('contabilidad 5%')),
-      ).toExist(),
-      expect(
-        within(selector('[role="tooltip"]'), text('soporte 15%')),
-      ).toExist(),
-      expect(
-        within(selector('[role="tooltip"]'), text('ventas 80%')),
-      ).toExist(),
+        within(barOf(2), selector('[role="progressbar"] div')),
+      ).toHaveClass('bg-tint'),
+      expect(within(barOf(0), text('contabilidad'))).toExist(),
+      expect(within(barOf(0), text('5%'))).toExist(),
+      expect(within(barOf(2), text('ventas'))).toExist(),
+      expect(within(barOf(2), text('80%'))).toExist(),
     )
   })
 
-  test('stay out of sight until the bubble is hovered or one has focus', () => {
+  test('stay out of sight until the bubble is hovered, one has focus or its hover card is open', () => {
     scene(
       { update, view: sceneView(classified) },
       given(withVerdict),
@@ -1460,6 +1475,9 @@ describe('the chips', () => {
       ),
       expect(selector('[aria-label="Classification"]')).toHaveClass(
         'group-hover/bubble:opacity-100',
+      ),
+      expect(selector('[aria-label="Classification"]')).toHaveClass(
+        'has-data-open:opacity-100',
       ),
       expect(selector('[aria-label="Classification"]')).toHaveClass(
         'focus-within:opacity-100',

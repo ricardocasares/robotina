@@ -29,12 +29,13 @@ import {
   Button,
   Dialog,
   Disclosure,
+  HoverCard,
   Icon,
+  Progress,
   Select,
   Spinner,
   Textarea,
   Tint,
-  Tooltip,
   VirtualList,
 } from '@robotina/ui'
 import {
@@ -156,9 +157,9 @@ const ThreadListView = VirtualList.view<Thread.ThreadRow>()
 const chipKeyOf = (messageId: string, classifierId: string): string =>
   `${messageId}/${classifierId}`
 
-const chipTipOf = (model: Model, key: string): Tooltip.Model =>
-  Option.getOrElse(Record.get(model.chipTips, key), () =>
-    Tooltip.init({ id: `chip-tip-${key}` }),
+const chipCardOf = (model: Model, key: string): HoverCard.Model =>
+  Option.getOrElse(Record.get(model.chipCards, key), () =>
+    HoverCard.init({ id: `chip-card-${key}`, isAnimated: true }),
   )
 
 export const TestSave = defineTaggedUnion({
@@ -195,7 +196,7 @@ export const Model = Schema.Struct({
   playback: Playback.Playback,
   verdicts: Schema.Record(Schema.String, Schema.Array(Verdict)), // by `idOf(key)`
   maybeMatchId: Schema.Option(Schema.String), // the message `Next match` last went to
-  chipTips: Schema.Record(Schema.String, Tooltip.Model), // by `chipKeyOf`
+  chipCards: Schema.Record(Schema.String, HoverCard.Model), // by `chipKeyOf`
   testDialog: Dialog.Model,
   maybeTestDraft: Schema.Option(TestDraft),
 })
@@ -219,7 +220,7 @@ export const init = (
   playback: Playback.Playback.Idle(),
   verdicts: {},
   maybeMatchId: Option.none(),
-  chipTips: {},
+  chipCards: {},
   testDialog: Dialog.init({ id: TEST_DIALOG_ID, isAnimated: true }),
   maybeTestDraft: Option.none(),
 })
@@ -282,7 +283,7 @@ export const Message = defineMessageUnion({
   ClickedNextMatch: {
     filters: Schema.Array(ClassifierFilter.ClassifierFilter),
   },
-  GotChipTipMessage: { chipId: Schema.String, message: Tooltip.Message },
+  GotChipCardMessage: { chipId: Schema.String, message: HoverCard.Message },
   ClickedUseAsTest: {
     messageId: Schema.String,
     text: Schema.String,
@@ -951,21 +952,21 @@ const foldListScrollToEnd = Update.foldChildStep({
   ...listFold,
 })
 
-const ignoreChipTipOutMessage = Tooltip.OutMessage.match<UpdateStep>({
-  Shown: () => model => ({ model }),
-  Hidden: () => model => ({ model }),
+const foldChipCardOutMessage = HoverCard.OutMessage.match<UpdateStep>({
+  Opened: () => model => ({ model }),
+  Closed: () => model => ({ model }),
 })
 
-const foldChipTip = Update.foldChildAt({
-  update: Tooltip.update,
-  readAt: (model: Model, key: string) => Option.some(chipTipOf(model, key)),
-  writeAt: (model, key, nextChipTip) =>
+const foldChipCard = Update.foldChildAt({
+  update: HoverCard.update,
+  readAt: (model: Model, key: string) => Option.some(chipCardOf(model, key)),
+  writeAt: (model, key, nextChipCard) =>
     modifyFields(model, {
-      chipTips: chipTips => Record.set(chipTips, key, nextChipTip),
+      chipCards: chipCards => Record.set(chipCards, key, nextChipCard),
     }),
   toParentMessage: (chipId, message) =>
-    Message.GotChipTipMessage({ chipId, message }),
-  foldOutMessage: () => ignoreChipTipOutMessage,
+    Message.GotChipCardMessage({ chipId, message }),
+  foldOutMessage: () => foldChipCardOutMessage,
 })
 
 const testDialogFold = {
@@ -1664,8 +1665,8 @@ export const update = (model: Model, message: Message) =>
 
     ClickedNextMatch: ({ filters }) => goToNextMatch(model, filters),
 
-    GotChipTipMessage: ({ chipId, message: chipTipMessage }) =>
-      foldChipTip(model, chipId, chipTipMessage),
+    GotChipCardMessage: ({ chipId, message: chipCardMessage }) =>
+      foldChipCard(model, chipId, chipCardMessage),
 
     ClickedUseAsTest: ({ messageId, text, context }) =>
       openTestDialog(
@@ -1859,25 +1860,41 @@ const chipsOf = (
       ),
   )
 
-const percent = (probability: number): string =>
-  `${Math.round(probability * 100)}%`
+const PERCENT = 100
 
-const barsView = (
-  bars: ReadonlyArray<Row.ChipBar>,
+const percentOf = (probability: number): number =>
+  Math.round(probability * PERCENT)
+
+const percent = (probability: number): string => `${percentOf(probability)}%`
+
+const barView = (
+  chipKey: string,
+  bar: Row.ChipBar,
+  index: number,
   h: HtmlBuilder<Message>,
 ): Html =>
-  h.ul(
-    [h.Class('list-none')],
-    Array.map(bars, bar =>
-      h.li(
-        [h.Class('flex items-center gap-1.5 whitespace-nowrap')],
-        [Tint.dot(bar.hue, h), `${bar.label} ${percent(bar.probability)}`],
-      ),
+  h.keyed('li')(bar.label, Tint.attributes(bar.hue, h), [
+    Progress.view(
+      {
+        id: `chip-card-${chipKey}-bar-${index}`,
+        value: percentOf(bar.probability),
+        max: PERCENT,
+        label: [bar.label],
+        valueLabel: [percent(bar.probability)],
+        indicatorClassName: 'bg-tint',
+      },
+      h,
     ),
+  ])
+
+const barsView = (chip: Row.Chip, h: HtmlBuilder<Message>): Html =>
+  h.ul(
+    [h.Class('flex list-none flex-col gap-1.5')],
+    Array.map(chip.bars, (bar, index) => barView(chip.key, bar, index, h)),
   )
 
 const CHIP_CLASS_NAME =
-  'relative inline-block size-2 shrink-0 cursor-default rounded-full bg-tint outline-none after:absolute after:-inset-1 focus-visible:ring-2 focus-visible:ring-ring/50'
+  'relative inline-block size-1.5 shrink-0 cursor-default rounded-full bg-tint outline-none after:absolute after:-inset-1 focus-visible:ring-2 focus-visible:ring-ring/50'
 
 const chipSummary = (chip: Row.Chip): string =>
   `${chip.name}: ${chip.label} ${percent(chip.strength)}`
@@ -1888,13 +1905,14 @@ const chipView = (
   h: HtmlBuilder<Message>,
 ): Html =>
   h.submodel({
-    slotId: `chip-tip-${chip.key}`,
-    model: chipTipOf(model, chip.key),
-    view: Tooltip.view,
+    slotId: `chip-card-${chip.key}`,
+    model: chipCardOf(model, chip.key),
+    view: HoverCard.view,
     viewInputs: {
       ariaLabel: chipSummary(chip),
-      hasArrow: false,
-      anchor: { placement: 'top' },
+      anchor: { placement: 'top', portal: true },
+      panelClassName: 'flex flex-col gap-4 pb-3.5',
+      className: 'flex',
       toTrigger: ({ attributes }) =>
         h.span([
           ...attributes,
@@ -1903,18 +1921,19 @@ const chipView = (
           h.Tabindex(0),
           h.Class(CHIP_CLASS_NAME),
         ]),
-      content: [
+      toContent: () => [
         h.div(
           [h.Class('flex flex-col gap-1')],
           [
-            h.p([h.Class('font-medium')], [chip.question]),
-            barsView(chip.bars, h),
+            h.p([h.Class('text-sm font-medium')], [chip.name]),
+            h.p([h.Class('text-muted-foreground')], [chip.question]),
           ],
         ),
+        barsView(chip, h),
       ],
     },
     toParentMessage: message =>
-      Message.GotChipTipMessage({ chipId: chip.key, message }),
+      Message.GotChipCardMessage({ chipId: chip.key, message }),
   })
 
 const INITIALS_LENGTH = 2

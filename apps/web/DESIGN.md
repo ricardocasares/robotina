@@ -1917,11 +1917,11 @@ DESC` in SQL; the memory backend folds its verdicts) and then kept in step:
 
 - **The thread** (`src/page/chat/thread/page.ts`) gains
   `maybeMatchId: Schema.Option(Schema.String)` (the message `Next match`
-  last went to) and `chipTips: Schema.Record(Schema.String, Tooltip.Model)`
-  (the tooltips of the chips hovered so far, keyed `${messageId}/${classifierId}`,
-  made on first use with `Tooltip.init({ id })`); `Message` gains
+  last went to) and `chipCards: Schema.Record(Schema.String, HoverCard.Model)`
+  (the hover cards of the chips hovered so far, keyed `${messageId}/${classifierId}`,
+  made on first use with `HoverCard.init({ id, isAnimated: true })`); `Message` gains
   `ClickedNextMatch { filters: Array<ClassifierFilter> }`
-  and `GotChipTipMessage { chipId, message: Tooltip.Message }` (the chip's key); `ViewInputs`
+  and `GotChipCardMessage { chipId, message: HoverCard.Message }` (the chip's key); `ViewInputs`
   gains `filters: ReadonlyArray<ClassifierFilter>`. The matches of the
   filters are the loaded incoming messages with a verdict that `matches`
   each one, newest first; `ClickedNextMatch` moves `maybeMatchId` to the match after
@@ -1932,9 +1932,12 @@ DESC` in SQL; the memory backend folds its verdicts) and then kept in step:
   `Next match` (outline, `sm`, `Icon.arrowUp`, disabled without matches)
   with a count beside it ("2 of 5", "5 matches", "No matches") and the
   current match's bubble carries `data-current-match` and a ring. A chip is
-  now a `Tooltip` trigger (`Badge` classes, `tabindex` 0) whose bubble
-  lists `Verdict.distribution` one bar per line (`contabilidad 82%`);
-  `Row.Chip` is `{ key, name, label, strength, bars }` and `RowInputs`
+  now a `HoverCard` trigger (`tabindex` 0, kept visible while its card is open
+  through `has-data-open`), portaled so the list does not clip it. The card
+  holds the classifier's name, the question in muted text, and
+  under them `Verdict.distribution` is a `Progress` per answer, labelled with its
+  percentage, its indicator in the `Tint` of `ClassifierColor.answerHue`;
+  `Row.Chip` is `{ key, name, question, hue, label, strength, bars }` and `RowInputs`
   takes `chipView: (chip) => Html` in place of a title, plus
   `isCurrentMatch`.
 

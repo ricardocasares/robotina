@@ -15,7 +15,8 @@ import { Command, given, message, model, story } from 'foldkit/story'
 import { modifyFields } from 'foldkit/struct'
 import { describe, expect, test } from 'vitest'
 
-import { Animation, Dialog, Tooltip, VirtualList } from '@robotina/ui'
+import { HoverIntent } from '@foldkit/ui'
+import { Animation, Dialog, HoverCard, VirtualList } from '@robotina/ui'
 import {
   AuthStore,
   ConnectionState,
@@ -2441,26 +2442,43 @@ describe('next match', () => {
     )
   })
 
-  describe('the tooltips of the chips', () => {
+  describe('the hover cards of the chips', () => {
     const KEY = 'them-m1/area'
+
+    const focusedChip = (chipId: string) =>
+      message(
+        Message.GotChipCardMessage({
+          chipId,
+          message: HoverCard.Message.GotHoverIntentMessage({
+            message: HoverIntent.Message.FocusedTrigger(),
+          }),
+        }),
+      )
+
+    const settled = Command.resolveAll(
+      [
+        Animation.WaitForPaint,
+        Animation.Message.CompletedWaitForPaint({ generation: 1 }),
+      ],
+      [
+        Animation.WaitForAnimationSettled,
+        Animation.Message.EndedAnimation({ generation: 1 }),
+      ],
+    )
 
     test('are made on first use under the chip key', () => {
       story(
         update,
         given(withVerdicts),
         model(current => {
-          expect(current.chipTips).toEqual({})
+          expect(current.chipCards).toEqual({})
         }),
-        message(
-          Message.GotChipTipMessage({
-            chipId: KEY,
-            message: Tooltip.Message.FocusedTrigger(),
-          }),
-        ),
+        focusedChip(KEY),
+        settled,
         model(current => {
-          expect(Object.keys(current.chipTips)).toEqual([KEY])
-          expect(current.chipTips[KEY]?.id).toBe(`chip-tip-${KEY}`)
-          expect(current.chipTips[KEY]?.isOpen).toBe(true)
+          expect(Object.keys(current.chipCards)).toEqual([KEY])
+          expect(current.chipCards[KEY]?.id).toBe(`chip-card-${KEY}`)
+          expect(current.chipCards[KEY]?.hoverIntent.isOpen).toBe(true)
         }),
       )
     })
@@ -2471,51 +2489,18 @@ describe('next match', () => {
       story(
         update,
         given(withVerdicts),
-        message(
-          Message.GotChipTipMessage({
-            chipId: KEY,
-            message: Tooltip.Message.FocusedTrigger(),
-          }),
-        ),
-        message(
-          Message.GotChipTipMessage({
-            chipId: OTHER_KEY,
-            message: Tooltip.Message.FocusedTrigger(),
-          }),
-        ),
-        message(
-          Message.GotChipTipMessage({
-            chipId: KEY,
-            message: Tooltip.Message.BlurredTrigger(),
-          }),
-        ),
+        focusedChip(KEY),
+        settled,
         model(current => {
-          expect(Object.keys(current.chipTips)).toEqual([KEY, OTHER_KEY])
-          expect(current.chipTips[KEY]?.isOpen).toBe(false)
-          expect(current.chipTips[OTHER_KEY]?.isOpen).toBe(true)
+          expect(Object.keys(current.chipCards)).toEqual([KEY])
         }),
-      )
-    })
-
-    test('are updated in place afterwards', () => {
-      story(
-        update,
-        given(withVerdicts),
-        message(
-          Message.GotChipTipMessage({
-            chipId: KEY,
-            message: Tooltip.Message.FocusedTrigger(),
-          }),
-        ),
-        message(
-          Message.GotChipTipMessage({
-            chipId: KEY,
-            message: Tooltip.Message.BlurredTrigger(),
-          }),
-        ),
+        focusedChip(OTHER_KEY),
+        settled,
         model(current => {
-          expect(Object.keys(current.chipTips)).toEqual([KEY])
-          expect(current.chipTips[KEY]?.isOpen).toBe(false)
+          expect(Object.keys(current.chipCards)).toEqual([KEY, OTHER_KEY])
+          expect(current.chipCards[KEY]?.id).not.toBe(
+            current.chipCards[OTHER_KEY]?.id,
+          )
         }),
       )
     })
