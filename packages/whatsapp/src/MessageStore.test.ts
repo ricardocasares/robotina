@@ -710,6 +710,95 @@ const summaryBehaviours = (it: Vitest.MethodsNonLive<MessageStore>) => {
   )
 }
 
+const sortedIdsOf = (messages: ReadonlyArray<StoredMessage>) =>
+  idsOf(messages).sort()
+
+// These read across chats, so they run over a store of their own too.
+const incomingBehaviours = (it: Vitest.MethodsNonLive<MessageStore>) => {
+  it.effect('reads the incoming messages of every chat from a time on', () =>
+    Effect.gen(function* () {
+      const store = yield* emptied
+      yield* store.upsert([
+        message(chatOf('since-a'), 'OLD', 99),
+        message(chatOf('since-a'), 'EDGE', 100),
+        message(chatOf('since-a'), 'NEW', 150),
+        message(chatOf('since-b'), 'OTHER', 200),
+      ])
+
+      assert.deepStrictEqual(sortedIdsOf(yield* store.incomingSince(100)), [
+        'EDGE',
+        'NEW',
+        'OTHER',
+      ])
+      assert.deepStrictEqual(sortedIdsOf(yield* store.incomingSince(0)), [
+        'EDGE',
+        'NEW',
+        'OLD',
+        'OTHER',
+      ])
+      assert.deepStrictEqual(yield* store.incomingSince(201), [])
+    }),
+  )
+
+  it.effect('leaves out what I sent', () =>
+    Effect.gen(function* () {
+      const store = yield* emptied
+      const chat = chatOf('since-mine')
+      const theirs = message(chat, 'SAME', 10)
+      yield* store.upsert([
+        theirs,
+        { ...theirs, key: { ...theirs.key, fromMe: true } },
+        message(chat, 'THEIRS', 20),
+        {
+          ...message(chat, 'MINE', 30),
+          key: { remoteJid: chat, fromMe: true, id: 'MINE' },
+        },
+      ])
+
+      assert.deepStrictEqual(sortedIdsOf(yield* store.incomingSince(0)), [
+        'SAME',
+        'THEIRS',
+      ])
+    }),
+  )
+
+  it.effect('returns the messages whole, whatever their address', () =>
+    Effect.gen(function* () {
+      const store = yield* emptied
+      const full: StoredMessage = {
+        key: {
+          remoteJid: 'group@g.us',
+          fromMe: false,
+          id: 'WHOLE',
+          participant: 'p@lid',
+        },
+        timestamp: 2_147_483_648,
+        status: 3,
+        pushName: 'Ann',
+        message: bytes(32, 7),
+      }
+      yield* store.upsert([full])
+
+      assert.deepStrictEqual(yield* store.incomingSince(2_147_483_648), [full])
+    }),
+  )
+
+  it.effect('follows deletes and replacements', () =>
+    Effect.gen(function* () {
+      const store = yield* emptied
+      const chat = chatOf('since-changes')
+      const moved = message(chat, 'MOVED', 10)
+      const gone = message(chat, 'GONE', 20)
+      yield* store.upsert([moved, gone])
+      yield* store.upsert([{ ...moved, timestamp: 30 }])
+      yield* store.delete([gone.key])
+
+      assert.deepStrictEqual(idsOf(yield* store.incomingSince(25)), ['MOVED'])
+      assert.deepStrictEqual(idsOf(yield* store.incomingSince(0)), ['MOVED'])
+    }),
+  )
+}
+
 const clearBehaviours = (it: Vitest.MethodsNonLive<MessageStore>) => {
   it.effect('forgets every message of every chat', () =>
     Effect.gen(function* () {
@@ -828,7 +917,11 @@ const sqlSummaryBehaviours = (
       const store = yield* MessageStore
       yield* sql`ALTER TABLE wa_messages RENAME TO wa_messages_gone`
       const failures = yield* Effect.all(
-        [Effect.flip(store.summary), Effect.flip(store.clear)],
+        [
+          Effect.flip(store.summary),
+          Effect.flip(store.clear),
+          Effect.flip(store.incomingSince(0)),
+        ],
         { concurrency: 1 },
       ).pipe(
         Effect.ensuring(
@@ -841,7 +934,7 @@ const sqlSummaryBehaviours = (
       }
       assert.deepStrictEqual(
         failures.map(error => error.reason),
-        ['summarise messages', 'clear messages'],
+        ['summarise messages', 'clear messages', 'list incoming messages'],
       )
     }),
   )
@@ -880,6 +973,7 @@ layer(MessageStore.layerMemory, ownStore)(
   it => {
     summaryBehaviours(it)
     clearBehaviours(it)
+    incomingBehaviours(it)
   },
 )
 
@@ -891,5 +985,6 @@ layer(
 )('MessageStore.layerSql (pglite, summary and clear)', it => {
   summaryBehaviours(it)
   clearBehaviours(it)
+  incomingBehaviours(it)
   sqlSummaryBehaviours(it)
 })

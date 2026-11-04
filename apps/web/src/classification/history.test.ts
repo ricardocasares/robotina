@@ -8,7 +8,7 @@ import { fresh } from '../domain/chat'
 import { type ChatJid, decode } from '../domain/chatJid'
 import { fromStored, idOf } from '../domain/chatMessage'
 import * as Directory from '../domain/directory'
-import { PAGE_SIZE, jobsSince, unansweredBy } from './history'
+import { jobsSince, unansweredBy } from './history'
 import { type Job, jobKeyOf, jobOfMessage } from './store'
 
 const ANN: ChatJid = Option.getOrThrow(decode('5491112345678@s.whatsapp.net'))
@@ -121,23 +121,51 @@ describe('jobsSince', () => {
       }),
     ))
 
-  it('pages through a long chat and stops once a page reaches back past the time', () =>
+  it('reads the whole range of a long chat, the messages sharing a second included', () =>
     withMessages(messages =>
       Effect.gen(function* () {
-        const count = PAGE_SIZE * 2 + 10
+        const count = 450
         yield* messages.upsert(
-          Array.makeBy(count, index => stored(ANN, `m${index}`, 1_000 + index)),
+          Array.makeBy(count, index =>
+            stored(ANN, `m${index}`, 1_000 + Math.floor(index / 3)),
+          ),
         )
 
         const everything = yield* jobsSince(messages, directoryOf([ANN]), 0)
         const recent = yield* jobsSince(
           messages,
           directoryOf([ANN]),
-          1_000 + count - 5,
+          1_000 + 148,
         )
 
         expect(everything).toHaveLength(count)
-        expect(recent).toHaveLength(5)
+        expect(recent).toHaveLength(6)
+      }),
+    ))
+
+  it('keeps a chat filed under a LID whose phone number has no chat of its own', () =>
+    withMessages(messages =>
+      Effect.gen(function* () {
+        yield* messages.upsert([stored(ANN_LID, 'l', 110)])
+
+        const jobs = yield* jobsSince(
+          messages,
+          directoryOf([ANN_LID], { [ANN_LID]: ANN }),
+          0,
+        )
+
+        expect(idsOf(jobs)).toEqual([idOf(keyOf(ANN_LID, 'l'))])
+      }),
+    ))
+
+  it('leaves out a chat the directory does not hold', () =>
+    withMessages(messages =>
+      Effect.gen(function* () {
+        yield* messages.upsert([stored(ANN, 'a', 100), stored(TEAM, 'g', 110)])
+
+        const jobs = yield* jobsSince(messages, directoryOf([TEAM]), 0)
+
+        expect(idsOf(jobs)).toEqual([idOf(keyOf(TEAM, 'g'))])
       }),
     ))
 

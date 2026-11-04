@@ -258,6 +258,7 @@ export class MessageStore extends Context.Service<MessageStore, {
   upsert(messages: ReadonlyArray<StoredMessage>): Effect<void, MessageStoreError>
   get(key: MessageKey): Effect<Option<StoredMessage>, MessageStoreError>
   list(chatJid: string, options?: { limit?: number; before?: number }): Effect<ReadonlyArray<StoredMessage>, MessageStoreError>  // newest first
+  incomingSince(since: number): Effect<ReadonlyArray<StoredMessage>, MessageStoreError>  // every chat, not fromMe, timestamp >= since, in no particular order
   updateStatus(key: MessageKey, status: number): Effect<void, MessageStoreError>
   delete(keys: ReadonlyArray<MessageKey>): Effect<void, MessageStoreError>
   readonly summary: Effect<MessageStoreSummary, MessageStoreError>  // { messages, chats (distinct chat_jid), oldest?, newest? (seconds; absent when empty) }
@@ -278,7 +279,8 @@ tag. Tables: `wa_creds(id TEXT PRIMARY KEY, data TEXT)`, `wa_keys(kind TEXT,
 id TEXT, data TEXT, PRIMARY KEY (kind, id))`, `wa_messages(chat_jid TEXT, id
 TEXT, from_me INTEGER, participant TEXT, timestamp INTEGER, data TEXT, PRIMARY
 KEY (chat_jid, id, from_me, participant))` — booleans as `0/1` integers since
-SQLite has no boolean. Tests run against `@effect/sql-pglite` in memory and
+SQLite has no boolean — indexed on `(chat_jid, timestamp)` for `list` and on
+`(timestamp) WHERE from_me = 0` for `incomingSince`. Tests run against `@effect/sql-pglite` in memory and
 against the memory layer with the same test suite.
 
 ### Noise (`Noise.ts`, `FrameCodec.ts`)

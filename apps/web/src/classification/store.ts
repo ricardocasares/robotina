@@ -703,6 +703,9 @@ const makeSqlBackend: Effect.Effect<
       sql`ALTER TABLE app_verdicts ADD COLUMN IF NOT EXISTS key TEXT`,
     ),
     Effect.andThen(
+      sql`CREATE INDEX IF NOT EXISTS app_verdicts_by_classifier ON app_verdicts (classifier_id, version, timestamp)`,
+    ),
+    Effect.andThen(
       sql`ALTER TABLE app_classification_queue ADD COLUMN IF NOT EXISTS run_id TEXT`,
     ),
     Effect.andThen(

@@ -81,6 +81,11 @@ export const canonicalJid = (directory: Directory, jid: ChatJid): ChatJid =>
     ? Option.getOrElse(Record.get(directory.lidToPn, jid), () => jid)
     : jid
 
+/** Whether the directory holds the chat of a message stored under `jid`: one at that address, or the phone-number chat its LID is filed under. */
+export const hasChatOf = (directory: Directory, jid: ChatJid): boolean =>
+  Record.has(directory.chats, jid) ||
+  Record.has(directory.chats, canonicalJid(directory, jid))
+
 /** The LIDs filed under a phone-number chat: the other addresses its messages are stored under. */
 export const aliasesOf = (
   directory: Directory,

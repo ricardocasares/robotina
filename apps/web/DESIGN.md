@@ -2043,9 +2043,10 @@ corrected. What it adds:
   input.
 - **`History`** (`src/classification/history.ts`): `jobsSince(messages,
 directory, since)`, every eligible message (`isEligible`) stored since
-  `since` as jobs, paged out of `MessageStore.list` (`PAGE_SIZE`, 200) for
-  every person or group chat of the directory and its `aliasesOf`, newest
-  first until a page reaches back past `since`.
+  `since` in a chat of the directory (`hasChatOf`) as jobs, in one read of
+  `MessageStore.incomingSince`. One read matters: in the browser every query
+  also waits for PGlite to sync its files with IndexedDB, about 16 ms, so
+  reading chat by chat took half a minute for any range over 1,200 chats.
 
 #### The Tests tab (`src/page/classifiers/tests.ts`, tests task)
 

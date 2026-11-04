@@ -112,6 +112,10 @@ interface Backend {
   readonly list: (
     query: ListQuery,
   ) => Effect.Effect<ReadonlyArray<string>, MessageStoreError>
+  /** The data of every row not from me with a timestamp of at least `since`. */
+  readonly incomingSince: (
+    since: number,
+  ) => Effect.Effect<ReadonlyArray<string>, MessageStoreError>
   readonly remove: (
     addresses: ReadonlyArray<Address>,
   ) => Effect.Effect<void, MessageStoreError>
@@ -168,6 +172,15 @@ const makeMemoryBackend = Effect.gen(function* () {
           )
         }),
       ),
+    incomingSince: since =>
+      Ref.get(rows).pipe(
+        Effect.map(current =>
+          Arr.filter(
+            HashMap.toValues(current),
+            row => !row.fromMe && row.timestamp >= since,
+          ).map(row => row.data),
+        ),
+      ),
     remove: addresses =>
       Ref.update(rows, current =>
         HashMap.removeMany(current, addresses.map(addressKey)),
@@ -214,6 +227,9 @@ const makeSqlBackend = Effect.gen(function* () {
   yield* sql`CREATE TABLE IF NOT EXISTS wa_messages (chat_jid TEXT, id TEXT, from_me INTEGER, participant TEXT, timestamp BIGINT, data TEXT, PRIMARY KEY (chat_jid, id, from_me, participant))`.pipe(
     Effect.andThen(
       sql`CREATE INDEX IF NOT EXISTS wa_messages_by_chat ON wa_messages (chat_jid, timestamp)`,
+    ),
+    Effect.andThen(
+      sql`CREATE INDEX IF NOT EXISTS wa_messages_incoming_by_time ON wa_messages (timestamp) WHERE from_me = 0`,
     ),
     Effect.mapError(failed('create tables')),
   )
@@ -266,6 +282,14 @@ const makeSqlBackend = Effect.gen(function* () {
     )
   }
 
+  /** `from_me = 0` stays a literal: a bound value would not match the partial index. */
+  const incomingSince = (since: number) =>
+    sql`SELECT data FROM wa_messages WHERE from_me = 0 AND timestamp >= ${since}`.pipe(
+      Effect.flatMap(Schema.decodeUnknownEffect(DataRows)),
+      Effect.map(found => found.map(row => row.data)),
+      Effect.mapError(failed('list incoming messages')),
+    )
+
   const remove = (addresses: ReadonlyArray<Address>) =>
     sql
       .withTransaction(
@@ -296,7 +320,15 @@ const makeSqlBackend = Effect.gen(function* () {
     Effect.mapError(failed('clear messages')),
   )
 
-  return { upsert, get, list, remove, summary, clear } satisfies Backend
+  return {
+    upsert,
+    get,
+    list,
+    incomingSince,
+    remove,
+    summary,
+    clear,
+  } satisfies Backend
 })
 
 // ---------------------------------------------------------------------------
@@ -368,6 +400,13 @@ const makeMessageStore = Effect.fnUntraced(function* (backend: Backend) {
     return yield* Effect.forEach(found, decode)
   })
 
+  const incomingSince = Effect.fn('MessageStore.incomingSince')(function* (
+    since: number,
+  ) {
+    const found = yield* backend.incomingSince(since)
+    return yield* Effect.forEach(found, decode)
+  })
+
   const updateStatus = Effect.fn('MessageStore.updateStatus')(function* (
     key: MessageKey,
     status: number,
@@ -400,6 +439,7 @@ const makeMessageStore = Effect.fnUntraced(function* (backend: Backend) {
     upsert,
     get,
     list,
+    incomingSince,
     updateStatus,
     delete: remove,
     summary,
@@ -428,6 +468,14 @@ export class MessageStore extends Context.Service<
     list(
       chatJid: string,
       options?: { readonly limit?: number; readonly before?: number },
+    ): Effect.Effect<ReadonlyArray<StoredMessage>, MessageStoreError>
+    /**
+     * Every chat's incoming messages (not `fromMe`) with a timestamp of at
+     * least `since`, in no particular order. One query, however many chats
+     * there are, where listing chat by chat is a query each.
+     */
+    incomingSince(
+      since: number,
     ): Effect.Effect<ReadonlyArray<StoredMessage>, MessageStoreError>
     /** Sets the status of a stored message; unknown keys are ignored. */
     updateStatus(

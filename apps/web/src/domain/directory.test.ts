@@ -24,6 +24,7 @@ import {
   chatName,
   empty,
   foldDuplicateChats,
+  hasChatOf,
   isHistoryComplete,
   markRead,
   resolveContact,
@@ -1590,6 +1591,24 @@ describe('one person, one chat', () => {
   test('the LIDs filed under a number are its aliases', () => {
     expect(aliasesOf(known, jid(ALICE))).toEqual([jid(ALICE_LID)])
     expect(aliasesOf(known, jid(BOB))).toEqual([])
+  })
+
+  test("a message's chat is the one at its address or the number its LID is filed under", () => {
+    const number = directoryWith({
+      chats: chatsOf(chat(ALICE)),
+      lidToPn: { [ALICE_LID]: jid(ALICE) },
+    })
+    const lid = directoryWith({
+      chats: chatsOf(chat(ALICE_LID)),
+      lidToPn: { [ALICE_LID]: jid(ALICE) },
+    })
+
+    expect(hasChatOf(number, jid(ALICE))).toBe(true)
+    expect(hasChatOf(number, jid(ALICE_LID))).toBe(true)
+    expect(hasChatOf(number, jid(BOB))).toBe(false)
+    expect(hasChatOf(number, jid(BOB_LID))).toBe(false)
+    expect(hasChatOf(lid, jid(ALICE_LID))).toBe(true)
+    expect(hasChatOf(lid, jid(ALICE))).toBe(false)
   })
 
   test('a history chat under a LID whose number the same chunk maps is filed under the number', () => {
