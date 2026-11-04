@@ -113,7 +113,7 @@ export const Message = defineMessageUnion({
   GotConfidenceSliderMessage: { message: Slider.Message },
   ClickedAnswer: { classifierId: ClassifierId, answer: Schema.String },
   ClickedClearClassifierFilter: { classifierId: ClassifierId },
-  ToggledYesNoFilter: { classifierId: ClassifierId, isPressed: Schema.Boolean },
+  ClickedYesNoFilter: { classifierId: ClassifierId },
   ClickedShowMore: {},
   CompletedFocusSearch: {},
 })
@@ -268,16 +268,10 @@ export const update = (model: Model, message: Message) =>
         }),
       ),
 
-    ToggledYesNoFilter: ({ classifierId, isPressed }) => ({
+    ClickedYesNoFilter: ({ classifierId }) => ({
       model: modifyFields(model, {
         classifierFilters: filters =>
-          isPressed
-            ? ClassifierFilter.withAnswer(
-                filters,
-                classifierId,
-                ClassifierFilter.YES,
-              )
-            : ClassifierFilter.without(filters, classifierId),
+          ClassifierFilter.withNextYesNo(filters, classifierId),
         limit: () => MessageSearch.PAGE_SIZE,
       }),
     }),
@@ -1254,19 +1248,13 @@ const yesNoToggle = (
       variant: isPressed ? 'tint' : 'outline',
       size: 'sm',
       className: classifierButtonClassName(isPressed),
-      onClick: Message.ToggledYesNoFilter({
-        classifierId: classifier.id,
-        isPressed: !isPressed,
-      }),
+      onClick: Message.ClickedYesNoFilter({ classifierId: classifier.id }),
       attributes: [h.AriaPressed(isPressed ? 'true' : 'false')],
       children: [
-        Option.match(
-          Option.filter(maybeAnswer, answer => answer !== ClassifierFilter.YES),
-          {
-            onNone: () => classifier.name,
-            onSome: answer => `${classifier.name}: ${answer}`,
-          },
-        ),
+        Option.match(maybeAnswer, {
+          onNone: () => classifier.name,
+          onSome: answer => `${classifier.name}: ${answer}`,
+        }),
       ],
     },
     h,

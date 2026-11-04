@@ -19,6 +19,7 @@ import {
   targetsOf,
   withAnswer,
   withMinConfidence,
+  withNextYesNo,
   without,
   withoutAnswer,
 } from './classifierFilter'
@@ -165,6 +166,36 @@ describe('maybeAnswerOf, withAnswer and without', () => {
 
     expect(without(filters, area.id)).toEqual([ofAnswer(urgent.id, 'yes')])
     expect(without(filters, 'gone')).toEqual(filters)
+  })
+})
+
+describe('withNextYesNo', () => {
+  test('goes from off to yes, to no, and off again', () => {
+    const atYes = withNextYesNo([], urgent.id)
+    const atNo = withNextYesNo(atYes, urgent.id)
+    const off = withNextYesNo(atNo, urgent.id)
+
+    expect(maybeAnswerOf(atYes, urgent.id)).toEqual(Option.some('yes'))
+    expect(maybeAnswerOf(atNo, urgent.id)).toEqual(Option.some('no'))
+    expect(off).toEqual([])
+    expect(withNextYesNo(off, urgent.id)).toEqual(atYes)
+  })
+
+  test('leaves the other classifiers', () => {
+    const filters = withAnswer([], area.id, 'ventas')
+
+    expect(maybeAnswerOf(withNextYesNo(filters, urgent.id), area.id)).toEqual(
+      Option.some('ventas'),
+    )
+  })
+
+  test('starts at yes from an answer a yes/no does not give', () => {
+    expect(
+      maybeAnswerOf(
+        withNextYesNo(withAnswer([], urgent.id, 'ventas'), urgent.id),
+        urgent.id,
+      ),
+    ).toEqual(Option.some('yes'))
   })
 })
 

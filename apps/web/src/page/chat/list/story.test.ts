@@ -375,26 +375,27 @@ describe('the classifier filters', () => {
     )
   })
 
-  test('turn a yes/no on and off', () => {
+  test('step a yes/no through yes, no and off', () => {
+    const clickedYesNo = Message.ClickedYesNoFilter({
+      classifierId: URGENT.id,
+    })
+
     story(
       update,
       given(init()),
-      message(
-        Message.ToggledYesNoFilter({
-          classifierId: URGENT.id,
-          isPressed: true,
-        }),
-      ),
+      message(clickedYesNo),
       model(current => {
         expect(current.classifierFilters).toEqual([YES])
       }),
       Command.expectNone(),
-      message(
-        Message.ToggledYesNoFilter({
-          classifierId: URGENT.id,
-          isPressed: false,
-        }),
-      ),
+      message(clickedYesNo),
+      model(current => {
+        expect(current.classifierFilters).toEqual([
+          ClassifierFilter.ofAnswer(URGENT.id, 'no'),
+        ])
+      }),
+      Command.expectNone(),
+      message(clickedYesNo),
       model(current => {
         expect(current.classifierFilters).toEqual([])
       }),
@@ -510,9 +511,7 @@ describe('the search it asks for', () => {
         expect(current.limit).toBe(MessageSearch.PAGE_SIZE)
       }),
       message(Message.ClickedShowMore()),
-      message(
-        Message.ToggledYesNoFilter({ classifierId: 'urgent', isPressed: true }),
-      ),
+      message(Message.ClickedYesNoFilter({ classifierId: 'urgent' })),
       model(current => {
         expect(current.limit).toBe(MessageSearch.PAGE_SIZE)
       }),

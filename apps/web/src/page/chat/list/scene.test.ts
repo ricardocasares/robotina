@@ -1382,31 +1382,40 @@ describe('the toggle of a yes/no', () => {
     )
   })
 
-  test('turns on in the colour of yes, showing the messages found, and off again', () => {
+  test('steps to yes in its colour, showing the messages found, then to no in its colour, then off', () => {
+    const yesToggle = role('button', { name: 'Urgente: yes' })
+    const noToggle = role('button', { name: 'Urgente: no' })
+    const urgent = classifierOf('urgent')
+
     scene(
       { update, view: classifierView },
       given(withHits(init(), [ventasOfCarla])),
       click(urgentToggle),
-      expect(urgentToggle).toHaveAttr('aria-pressed', 'true'),
-      expect(urgentToggle).toHaveText('Urgente'),
-      expect(urgentToggle).toHaveClass('bg-tint-soft'),
+      expect(yesToggle).toHaveAttr('aria-pressed', 'true'),
+      expect(yesToggle).toHaveText('Urgente: yes'),
+      expect(yesToggle).toHaveClass('bg-tint-soft'),
       expect(
-        first(filter(all.selector('[data-tint]'), { has: urgentToggle })),
-      ).toHaveStyle(
-        '--tint-hue',
-        `${answerHue(classifierOf('urgent'), 'yes')}`,
-      ),
+        first(filter(all.selector('[data-tint]'), { has: yesToggle })),
+      ).toHaveStyle('--tint-hue', `${answerHue(urgent, 'yes')}`),
       expectAll(rows).toHaveCount(1),
       expect(titleAt(0)).toHaveText('Carla Gomez'),
       expect(inRow('Carla Gomez', text('Urgente: yes 90%'))).toExist(),
-      click(urgentToggle),
+      click(yesToggle),
+      expect(noToggle).toHaveAttr('aria-pressed', 'true'),
+      expect(noToggle).toHaveText('Urgente: no'),
+      expect(noToggle).toHaveClass('bg-tint-soft'),
+      expect(
+        first(filter(all.selector('[data-tint]'), { has: noToggle })),
+      ).toHaveStyle('--tint-hue', `${answerHue(urgent, 'no')}`),
+      click(noToggle),
       expect(urgentToggle).toHaveAttr('aria-pressed', 'false'),
+      expect(urgentToggle).toHaveText('Urgente'),
       expect(urgentToggle).toHaveClass('border-input'),
       expectAll(rows).toHaveCount(4),
     )
   })
 
-  test('says so when the address asked for no, and turns off like yes', () => {
+  test('goes on to off from a no the address asked for', () => {
     const noToggle = role('button', { name: 'Urgente: no' })
 
     scene(

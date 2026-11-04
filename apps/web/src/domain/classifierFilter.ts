@@ -43,7 +43,7 @@ export const ofAnswer = (
   minConfidence: 0,
 })
 
-export const YES = 'yes'
+const YES = 'yes'
 
 const NO = 'no'
 
@@ -170,6 +170,22 @@ export const withMinConfidence = (
     maybeAnswer: maybeAnswerOf(filters, classifierId),
     minConfidence,
   })
+
+/** The filters a yes/no's button moves on a step: off, yes, no, off again. */
+export const withNextYesNo = (
+  filters: ReadonlyArray<ClassifierFilter>,
+  classifierId: ClassifierId,
+): ReadonlyArray<ClassifierFilter> => {
+  const maybeAnswer = maybeAnswerOf(filters, classifierId)
+
+  if (Option.contains(maybeAnswer, YES)) {
+    return withAnswer(filters, classifierId, NO)
+  } else if (Option.contains(maybeAnswer, NO)) {
+    return without(filters, classifierId)
+  } else {
+    return withAnswer(filters, classifierId, YES)
+  }
+}
 
 /** The filters that still mean something: their classifier is among `classifiers` and can still give the answer they name. */
 export const applicableOf = (

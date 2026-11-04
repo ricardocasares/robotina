@@ -1830,7 +1830,6 @@ row, and a `Next match` control in the open thread. What it added:
     maybeAnswer: Schema.Option(Schema.String), // the option, the level, or 'yes' / 'no'; None takes any answer
     minConfidence: Schema.Number, // from 0 to 1, read as Verdict.strengthOf, the figure a verdict shows; 0 takes any verdict
   })
-  export const YES: string
   export const ofAnswer: (classifierId, answer) => ClassifierFilter // the answer, however sure the classifier is
   export const targetsOf: (classifier) => ReadonlyArray<Target> // what the classifier offers, in its order: every option as Label; every level as AtLeast, the highest as Label; yes then no as Label
   export const targetAnswer: (target) => string // the label, or the level an AtLeast starts at
@@ -1858,6 +1857,10 @@ row, and a `Next match` control in the open thread. What it added:
     classifierId,
     minConfidence,
   ) => ReadonlyArray<ClassifierFilter> // keeps the answer; a filter left asking nothing is dropped
+  export const withNextYesNo: (
+    filters,
+    classifierId,
+  ) => ReadonlyArray<ClassifierFilter> // off, yes, no, off again
   export const without: (
     filters,
     classifierId,
@@ -1891,7 +1894,7 @@ row, and a `Next match` control in the open thread. What it added:
     GotConfidenceSliderMessage: { message: Slider.Message },
     ClickedAnswer: { classifierId, answer: Schema.String }, // again on the selected answer lets go of it
     ClickedClearClassifierFilter: { classifierId }, // also closes the panel
-    ToggledYesNoFilter: { classifierId, isPressed: Schema.Boolean },
+    ClickedYesNoFilter: { classifierId }, // moves it on a step: off, yes, no, off again
   })
   export const subscriptions // the slider's drag; the chat area lifts them
   export type ViewInputs = Readonly<{
@@ -1924,10 +1927,10 @@ row, and a `Next match` control in the open thread. What it added:
     confidence (`ventas ≥ 80%`, `Área ≥ 80%`), and sits under a `Tint` of the
     answer's hue or else the classifier's; a screen reader hears
     `Área: ventas, at least 80%`.
-  - A **yes/no** is a `Button` with `aria-pressed`. Off it is `outline`; on
-    it looks for `yes`, in the `tint` variant under the hue of `yes`, and
-    keeps the classifier's name. An address can ask for `no`: the button is
-    then on, in the hue of `no`, and says `Urgente: no`. A click turns it off.
+  - A **yes/no** is a `Button` with `aria-pressed` that a click moves on a
+    step: off, `yes`, `no`, off again. Off it is `outline` and says the
+    classifier's name; on it is the `tint` variant under the hue of its answer
+    and says it, `Urgente: yes`. An address can start it at either answer.
 
   The list searches every message for the `applicableOf` the filters; see
   "Searching the messages". A filter whose classifier is gone or no longer
