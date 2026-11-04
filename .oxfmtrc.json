@@ -26,6 +26,7 @@
     "*.tsbuildinfo",
     "pnpm-lock.yaml",
     "bun.lock",
-    ".turbo"
+    ".turbo",
+    "benchmarks/*/results"
   ]
 }

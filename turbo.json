@@ -29,6 +29,25 @@
     },
     "//#format:check": {
       "inputs": ["$TURBO_DEFAULT$", "!.repos/**"]
+    },
+    "bench:decision": {
+      "dependsOn": ["^build"],
+      "inputs": [
+        "model.json",
+        "reference.json",
+        "$TURBO_ROOT$/packages/benchmarks/suites/decision/**"
+      ],
+      "outputs": ["results/**"],
+      "passThroughEnv": ["ROBOTINA_BENCH_CACHE", "ROBOTINA_BENCH_FORCE"]
+    },
+    "bench:language": {
+      "dependsOn": ["^build"],
+      "inputs": [
+        "model.json",
+        "$TURBO_ROOT$/packages/benchmarks/suites/language/**"
+      ],
+      "outputs": ["results/**"],
+      "passThroughEnv": ["ROBOTINA_BENCH_CACHE", "ROBOTINA_BENCH_FORCE"]
     }
   }
 }

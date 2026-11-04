@@ -1,0 +1,30 @@
+{
+  "$schema": "https://turborepo.com/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    "build": {
+      "dependsOn": [],
+      "inputs": [
+        "src/run/**",
+        "src/measure/**",
+        "src/browser/**",
+        "src/domain/**",
+        "vite.config.ts",
+        "!src/**/*.test.ts",
+        "$TURBO_ROOT$/packages/ai-transformers/package.json",
+        "$TURBO_ROOT$/packages/ai-transformers/src/**",
+        "!$TURBO_ROOT$/packages/ai-transformers/src/**/*.test.ts",
+        "!$TURBO_ROOT$/packages/ai-transformers/src/testing/**",
+        "!$TURBO_ROOT$/packages/ai-transformers/src/fixtures/**"
+      ],
+      "outputs": ["dist/**"]
+    },
+    "test": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/benchmarks/*/model.json",
+        "$TURBO_ROOT$/benchmarks/*/package.json"
+      ]
+    }
+  }
+}

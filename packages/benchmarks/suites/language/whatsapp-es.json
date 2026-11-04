@@ -1,0 +1,181 @@
+{
+  "id": "whatsapp-es",
+  "description": "What the app asks a language model for: Spanish replies, extraction, structured output and tool calls about a small business's WhatsApp messages, with checks a program can score, and generation speed over growing context.",
+  "speed": {
+    "system": "Sos el asistente de una pequeña empresa. Respondé en español, en una o dos oraciones.",
+    "context": "Cliente: Hola, me llegó la factura de octubre pero el total está mal.\nEmpresa: Lo reviso y te aviso hoy.",
+    "question": "Cliente: ¿Ya pudieron revisar la factura? Redactá la respuesta de la empresa.",
+    "contextRepeats": [0, 8, 32, 128],
+    "maxNewTokens": 64,
+    "iterations": 3
+  },
+  "tasks": [
+    {
+      "id": "extract-amount",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Mensaje: \"Habíamos acordado 12 mil, no 15 mil, y la factura dice 15 mil.\"\n¿Cuál es el monto acordado? Respondé sólo con el número."
+        }
+      ],
+      "maxNewTokens": 32,
+      "check": {
+        "kind": "contains",
+        "anyOf": ["12000", "12.000", "12 mil"],
+        "noneOf": ["15"]
+      }
+    },
+    {
+      "id": "extract-date",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Mensaje: \"Paso a dejar los papeles el martes a las 10.\"\n¿Qué día pasa a dejar los papeles? Respondé con una sola palabra."
+        }
+      ],
+      "maxNewTokens": 16,
+      "check": {
+        "kind": "contains",
+        "anyOf": ["martes"],
+        "noneOf": ["papeles"]
+      }
+    },
+    {
+      "id": "reply-in-spanish",
+      "messages": [
+        {
+          "role": "system",
+          "content": "Sos el asistente de una pequeña empresa. Respondé siempre en español."
+        },
+        {
+          "role": "user",
+          "content": "Cliente: Buen día, ¿a qué hora abren mañana? Abrimos a las 9. Redactá la respuesta."
+        }
+      ],
+      "maxNewTokens": 64,
+      "check": {
+        "kind": "contains",
+        "anyOf": ["9", "nueve"],
+        "noneOf": ["Redactá", "a qué hora"]
+      }
+    },
+    {
+      "id": "classify-one-word",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Mensaje: \"No me anda el sistema, me tira error al iniciar sesión.\"\nÁrea: contabilidad, soporte o ventas. Respondé sólo con el área."
+        }
+      ],
+      "maxNewTokens": 16,
+      "check": {
+        "kind": "contains",
+        "anyOf": ["soporte"],
+        "noneOf": ["contabilidad", "ventas"]
+      }
+    },
+    {
+      "id": "json-urgency",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Mensaje: \"Se cayó todo, ningún cliente puede comprar en la tienda.\"\nDevolvé un objeto JSON con la clave \"urgente\": true si el mensaje es urgente y false si no."
+        }
+      ],
+      "maxNewTokens": 32,
+      "responseFormat": {
+        "type": "json_schema",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "urgente": {
+              "type": "boolean"
+            }
+          },
+          "required": ["urgente"],
+          "additionalProperties": false
+        }
+      },
+      "check": {
+        "kind": "json",
+        "equals": {
+          "urgente": true
+        }
+      }
+    },
+    {
+      "id": "json-examples",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Inventá dos mensajes de WhatsApp de clientes de una clínica dental en Buenos Aires, en español. Devolvé un objeto JSON con la clave \"examples\": una lista de textos."
+        }
+      ],
+      "maxNewTokens": 256,
+      "responseFormat": {
+        "type": "json_schema",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "examples": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": ["examples"],
+          "additionalProperties": false
+        }
+      },
+      "check": {
+        "kind": "json",
+        "keys": ["examples"]
+      }
+    },
+    {
+      "id": "tool-call",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Necesito saber el estado de la factura 1234."
+        }
+      ],
+      "maxNewTokens": 128,
+      "tools": [
+        {
+          "name": "buscar_factura",
+          "description": "Busca una factura por su número y devuelve su estado.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "numero": {
+                "type": "string",
+                "description": "El número de la factura"
+              }
+            },
+            "required": ["numero"]
+          }
+        },
+        {
+          "name": "agendar_demo",
+          "description": "Agenda una demostración del producto.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "fecha": {
+                "type": "string",
+                "description": "La fecha"
+              }
+            },
+            "required": ["fecha"]
+          }
+        }
+      ],
+      "check": {
+        "kind": "tool",
+        "name": "buscar_factura"
+      }
+    }
+  ]
+}

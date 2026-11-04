@@ -1,0 +1,2731 @@
+{
+  "schemaVersion": 1,
+  "turboHash": "212ee58cc6bd9a1a",
+  "model": {
+    "id": "kev-0.8b",
+    "name": "kev 0.8B",
+    "repo": "midudev/kev-0.8b-ONNX",
+    "revision": "bcf43117b80476cfaf6785bfe3bd2b89ea32518e",
+    "kind": "decision",
+    "runtime": "kev-rows"
+  },
+  "environment": {
+    "device": {
+      "adapter": {
+        "vendor": "apple",
+        "architecture": "metal-3",
+        "description": ""
+      },
+      "shaderF16": true,
+      "onnxRuntime": "1.31.0-dev.20260914-8d85527a0",
+      "transformers": "4.3.1"
+    },
+    "browser": "Chrome 156.0.8078.80",
+    "platform": "darwin 27.0.0",
+    "cpu": "Apple M2 Max",
+    "commit": "764e66605f52641c8eab63c02cbc267257e59831 (dirty)",
+    "startedAt": "2026-11-04T16:57:22.708Z",
+    "wallSeconds": 250.92
+  },
+  "measurements": {
+    "kind": "decision",
+    "downloadBytes": 750274491,
+    "cold": [
+      {
+        "loadMillis": 1041.800000011921,
+        "firstMillis": 632.9000000059605
+      },
+      {
+        "loadMillis": 1028.800000011921,
+        "firstMillis": 638.9000000059605
+      },
+      {
+        "loadMillis": 1021.5,
+        "firstMillis": 646.5
+      }
+    ],
+    "suites": [
+      {
+        "suite": {
+          "id": "whatsapp-es",
+          "description": "Twenty Spanish WhatsApp messages of a small business, synthetic, labelled by hand. The milestone 0 spike of apps/web/CLASSIFICATION.md, with its best state shape: the full JSON state, questions that name message.",
+          "sweeps": {
+            "stateLines": [
+              1,
+              8,
+              32,
+              64,
+              128,
+              256
+            ],
+            "questionCounts": [
+              1,
+              2,
+              4,
+              7
+            ],
+            "iterations": 10
+          },
+          "questions": {
+            "area": {
+              "kind": "classify",
+              "instructions": "¿A qué área del negocio corresponde message?",
+              "criteria": {
+                "contabilidad": "Facturas, pagos, comprobantes, reembolsos, impuestos, gastos",
+                "soporte": "Problemas técnicos, errores, cómo usar el producto",
+                "ventas": "Precios, planes, cotizaciones, demos, clientes nuevos"
+              }
+            },
+            "areaWithCatchAll": {
+              "kind": "classify",
+              "instructions": "¿A qué área del negocio corresponde message?",
+              "criteria": {
+                "contabilidad": "Facturas, pagos, comprobantes, reembolsos, impuestos, gastos",
+                "soporte": "Problemas técnicos, errores, cómo usar el producto",
+                "ventas": "Precios, planes, cotizaciones, demos, clientes nuevos",
+                "otro": "Saludos, charla personal, felicitaciones, noticias; nada que ver con facturas, soporte ni ventas"
+              }
+            },
+            "urgency4": {
+              "kind": "rate",
+              "instructions": "¿Qué tan urgente es message?",
+              "criteria": [
+                {
+                  "label": "baja",
+                  "description": "Puede esperar varios días"
+                },
+                {
+                  "label": "media",
+                  "description": "Conviene responder hoy"
+                },
+                {
+                  "label": "alta",
+                  "description": "Necesita respuesta en pocas horas"
+                },
+                {
+                  "label": "urgente",
+                  "description": "Hay que atenderlo ahora mismo: hay plazos, pérdidas o reclamos en juego"
+                }
+              ]
+            },
+            "urgency3": {
+              "kind": "rate",
+              "instructions": "¿Qué tan urgente es message?",
+              "criteria": [
+                {
+                  "label": "baja",
+                  "description": "Puede esperar varios días"
+                },
+                {
+                  "label": "media",
+                  "description": "Conviene responder hoy"
+                },
+                {
+                  "label": "alta",
+                  "description": "Hay que atenderlo ahora: plazos, pérdidas o reclamos en juego"
+                }
+              ]
+            },
+            "urgencyTime": {
+              "kind": "rate",
+              "instructions": "¿Cuánto puede esperar la respuesta a message?",
+              "criteria": [
+                {
+                  "label": "dias",
+                  "description": "Varios días"
+                },
+                {
+                  "label": "hoy",
+                  "description": "Hasta el final del día"
+                },
+                {
+                  "label": "horas",
+                  "description": "Unas pocas horas"
+                },
+                {
+                  "label": "ahora",
+                  "description": "Nada: hay que responder ahora mismo"
+                }
+              ]
+            },
+            "business": {
+              "kind": "probability",
+              "instructions": "¿message trata sobre el negocio (facturas, pagos, soporte técnico, precios o planes)?"
+            },
+            "needsHuman": {
+              "kind": "probability",
+              "instructions": "¿message necesita que una persona del equipo intervenga personalmente?",
+              "criteria": {
+                "true": "Pide hablar con alguien, reclama con enojo, o toca una decisión que sólo el dueño puede tomar (precios, legal, quejas)",
+                "false": "Una respuesta automática o un asistente puede resolverlo"
+              }
+            }
+          },
+          "samples": [
+            {
+              "id": "factura-mal",
+              "state": {
+                "chat": {
+                  "name": "Lucía",
+                  "kind": "Person"
+                },
+                "earlier": [],
+                "message": {
+                  "from": "Lucía",
+                  "text": "Hola! Me llegó la factura de octubre pero el total está mal, habíamos acordado 12 mil no 15. Lo necesito corregido hoy porque cierro el mes",
+                  "sentAt": "2026-11-03 09:14"
+                }
+              },
+              "labels": {
+                "area": "contabilidad",
+                "areaWithCatchAll": "contabilidad",
+                "urgency4": "urgente",
+                "urgency3": "alta",
+                "urgencyTime": "ahora",
+                "business": "yes",
+                "needsHuman": "yes"
+              }
+            },
+            {
+              "id": "error-login",
+              "state": {
+                "chat": {
+                  "name": "Martín",
+                  "kind": "Person"
+                },
+                "earlier": [],
+                "message": {
+                  "from": "Martín",
+                  "text": "Buenas, no me anda el sistema, me tira error al iniciar sesión desde esta mañana",
+                  "sentAt": "2026-11-03 09:14"
+                }
+              },
+              "labels": {
+                "area": "soporte",
+                "areaWithCatchAll": "soporte",
+                "urgency4": "alta",
+                "urgency3": "alta",
+                "urgencyTime": "horas",
+                "business": "yes",
+                "needsHuman": "no"
+              }
+            },
+            {
+              "id": "precio-plan",
+              "state": {
+                "chat": {
+                  "name": "Sofía",
+                  "kind": "Person"
+                },
+                "earlier": [],
+                "message": {
+                  "from": "Sofía",
+                  "text": "Qué precio tiene el plan mensual para 5 usuarios?",
+                  "sentAt": "2026-11-03 09:14"
+                }
+              },
+              "labels": {
+                "area": "ventas",
+                "areaWithCatchAll": "ventas",
+                "urgency4": "media",
+                "urgency3": "media",
+                "urgencyTime": "hoy",
+                "business": "yes",
+                "needsHuman": "no"
+              }
+            },
+            {
+              "id": "cumple",
+              "state": {
+                "chat": {
+                  "name": "Tía Marta",
+                  "kind": "Person"
+                },
+                "earlier": [],
+                "message": {
+                  "from": "Tía Marta",
+                  "text": "Feliz cumple Ricardo!! 🎉 que la pases genial",
+                  "sentAt": "2026-11-03 09:14"
+                }
+              },
+              "labels": {
+                "areaWithCatchAll": "otro",
+                "urgency4": "baja",
+                "urgency3": "baja",
+                "urgencyTime": "dias",
+                "business": "no",
+                "needsHuman": "no"
+              }
+            },
+            {
+              "id": "reclamo-sin-respuesta",
+              "state": {
+                "chat": {
+                  "name": "Jorge",
+                  "kind": "Person"
+                },
+                "earlier": [],
+                "message": {
+                  "from": "Jorge",
+                  "text": "Necesito hablar con alguien YA, es la tercera vez que les escribo y nadie responde",
+                  "sentAt": "2026-11-03 09:14"
+                }
+              },
+              "labels": {
+                "areaWithCatchAll": "otro",
+                "urgency4": "urgente",
+                "urgency3": "alta",
+                "urgencyTime": "ahora",
+                "business": "no",
+                "needsHuman": "yes"
+              }
+            },
+            {
+              "id": "comprobante",
+              "state": {
+                "chat": {
+                  "name": "Carla",
+                  "kind": "Person"
+                },
+                "earlier": [],
+                "message": {
+                  "from": "Carla",
+                  "text": "Me podés pasar el comprobante de la transferencia de ayer? lo necesita mi contador",
+                  "sentAt": "2026-11-03 09:14"
+                }
+              },
+              "labels": {
+                "area": "contabilidad",
+                "areaWithCatchAll": "contabilidad",
+                "urgency4": "media",
+                "urgency3": "media",
+                "urgencyTime": "hoy",
+                "business": "yes",
+                "needsHuman": "no"
+              }
+            },
+            {
+              "id": "integracion-mercado-pago",
+              "state": {
+                "chat": {
+                  "name": "Diego",
+                  "kind": "Person"
+                },
+                "earlier": [],
+                "message": {
+                  "from": "Diego",
+                  "text": "Hola, quería saber si hacen integraciones con Mercado Pago",
+                  "sentAt": "2026-11-03 09:14"
+                }
+              },
+              "labels": {
+                "area": "ventas",
+                "areaWithCatchAll": "ventas",
+                "urgency4": "baja",
+                "urgency3": "baja",
+                "urgencyTime": "dias",
+                "business": "yes",
+                "needsHuman": "no"
+              }
+            },
+            {
+              "id": "reporte-no-carga",
+              "state": {
+                "chat": {
+                  "name": "Valentina",
+                  "kind": "Person"
+                },
+                "earlier": [],
+                "message": {
+                  "from": "Valentina",
+                  "text": "El reporte de ventas no carga, queda la ruedita girando. Probé en Chrome y Firefox",
+                  "sentAt": "2026-11-03 09:14"
+                }
+              },
+              "labels": {
+                "area": "soporte",
+                "areaWithCatchAll": "soporte",
+                "urgency4": "media",
+                "urgency3": "media",
+                "urgencyTime": "hoy",
+                "business": "yes",
+                "needsHuman": "no"
+              }
+            },
+            {
+              "id": "ok-dale",
+              "state": {
+                "chat": {
+                  "name": "Pablo",
+                  "kind": "Person"
+                },
+                "earlier": [
+                  {
+                    "from": "Pablo",
+                    "text": "Pudiste ver lo del presupuesto?"
+                  },
+                  {
+                    "from": "You",
+                    "text": "Sí, te mando el presupuesto actualizado mañana a primera hora"
+                  }
+                ],
+                "message": {
+                  "from": "Pablo",
+                  "text": "ok dale, gracias",
+                  "sentAt": "2026-11-03 09:14"
+                }
+              },
+              "labels": {
+                "area": "ventas",
+                "areaWithCatchAll": "ventas",
+                "urgency4": "baja",
+                "urgency3": "baja",
+                "urgencyTime": "dias",
+                "business": "yes",
+                "needsHuman": "no"
+              }
+            },
+            {
+              "id": "reembolso-defensa-consumidor",
+              "state": {
+                "chat": {
+                  "name": "Romina",
+                  "kind": "Person"
+                },
+                "earlier": [],
+                "message": {
+                  "from": "Romina",
+                  "text": "Todavía no me acreditaron el reembolso, pasaron 15 días. Si no está mañana hago el reclamo en Defensa del Consumidor",
+                  "sentAt": "2026-11-03 09:14"
+                }
+              },
+              "labels": {
+                "area": "contabilidad",
+                "areaWithCatchAll": "contabilidad",
+                "urgency4": "urgente",
+                "urgency3": "alta",
+                "urgencyTime": "ahora",
+                "business": "yes",
+                "needsHuman": "yes"
+              }
+            },
+            {
+              "id": "papeles-afip",
+              "state": {
+                "chat": {
+                  "name": "Hernán",
+                  "kind": "Person"
+                },
+                "earlier": [],
+                "message": {
+                  "from": "Hernán",
+                  "text": "Mañana a las 10 les paso a dejar los papeles de la AFIP, están?",
+                  "sentAt": "2026-11-03 09:14"
+                }
+              },
+              "labels": {
+                "area": "contabilidad",
+                "areaWithCatchAll": "contabilidad",
+                "urgency4": "media",
+                "urgency3": "media",
+                "urgencyTime": "hoy",
+                "business": "yes",
+                "needsHuman": "no"
+              }
+            },
+            {
+              "id": "tienda-caida",
+              "state": {
+                "chat": {
+                  "name": "Gastón",
+                  "kind": "Person"
+                },
+                "earlier": [],
+                "message": {
+                  "from": "Gastón",
+                  "text": "se cayó todo, ningún cliente puede comprar en la tienda, estamos perdiendo ventas cada minuto",
+                  "sentAt": "2026-11-03 09:14"
+                }
+              },
+              "labels": {
+                "area": "soporte",
+                "areaWithCatchAll": "soporte",
+                "urgency4": "urgente",
+                "urgency3": "alta",
+                "urgencyTime": "ahora",
+                "business": "yes",
+                "needsHuman": "yes"
+              }
+            },
+            {
+              "id": "agendar-demo",
+              "state": {
+                "chat": {
+                  "name": "Florencia",
+                  "kind": "Person"
+                },
+                "earlier": [],
+                "message": {
+                  "from": "Florencia",
+                  "text": "Buen día, me gustaría agendar una demo para mi equipo la semana que viene",
+                  "sentAt": "2026-11-03 09:14"
+                }
+              },
+              "labels": {
+                "area": "ventas",
+                "areaWithCatchAll": "ventas",
+                "urgency4": "media",
+                "urgency3": "media",
+                "urgencyTime": "hoy",
+                "business": "yes",
+                "needsHuman": "no"
+              }
+            },
+            {
+              "id": "nota-clarin",
+              "state": {
+                "chat": {
+                  "name": "Nico",
+                  "kind": "Person"
+                },
+                "earlier": [],
+                "message": {
+                  "from": "Nico",
+                  "text": "Les dejo el link de la nota que salió en Clarín sobre ustedes, felicitaciones!",
+                  "sentAt": "2026-11-03 09:14"
+                }
+              },
+              "labels": {
+                "areaWithCatchAll": "otro",
+                "urgency4": "baja",
+                "urgency3": "baja",
+                "urgencyTime": "dias",
+                "business": "no",
+                "needsHuman": "no"
+              }
+            },
+            {
+              "id": "cambiar-contrasena",
+              "state": {
+                "chat": {
+                  "name": "Ana",
+                  "kind": "Person"
+                },
+                "earlier": [],
+                "message": {
+                  "from": "Ana",
+                  "text": "Cómo hago para cambiar la contraseña? no encuentro la opción",
+                  "sentAt": "2026-11-03 09:14"
+                }
+              },
+              "labels": {
+                "area": "soporte",
+                "areaWithCatchAll": "soporte",
+                "urgency4": "baja",
+                "urgency3": "baja",
+                "urgencyTime": "dias",
+                "business": "yes",
+                "needsHuman": "no"
+              }
+            },
+            {
+              "id": "carta-documento",
+              "state": {
+                "chat": {
+                  "name": "Esteban",
+                  "kind": "Person"
+                },
+                "earlier": [],
+                "message": {
+                  "from": "Esteban",
+                  "text": "Nos llegó una carta documento de un proveedor por una factura impaga, necesito que lo veas vos personalmente",
+                  "sentAt": "2026-11-03 09:14"
+                }
+              },
+              "labels": {
+                "area": "contabilidad",
+                "areaWithCatchAll": "contabilidad",
+                "urgency4": "urgente",
+                "urgency3": "alta",
+                "urgencyTime": "ahora",
+                "business": "yes",
+                "needsHuman": "yes"
+              }
+            },
+            {
+              "id": "si-ese",
+              "state": {
+                "chat": {
+                  "name": "Julieta",
+                  "kind": "Person"
+                },
+                "earlier": [
+                  {
+                    "from": "Julieta",
+                    "text": "Quiero pasar al plan con soporte prioritario"
+                  },
+                  {
+                    "from": "You",
+                    "text": "¿Te referís al plan Pro o al Business?"
+                  },
+                  {
+                    "from": "Julieta",
+                    "text": "el que tiene soporte prioritario"
+                  },
+                  {
+                    "from": "You",
+                    "text": "Ese es el Business, ¿lo paso?"
+                  }
+                ],
+                "message": {
+                  "from": "Julieta",
+                  "text": "si, ese",
+                  "sentAt": "2026-11-03 09:14"
+                }
+              },
+              "labels": {
+                "area": "ventas",
+                "areaWithCatchAll": "ventas",
+                "urgency4": "media",
+                "urgency3": "media",
+                "urgencyTime": "hoy",
+                "business": "yes",
+                "needsHuman": "no"
+              }
+            },
+            {
+              "id": "cotizar-licencias",
+              "state": {
+                "chat": {
+                  "name": "María (TechSur)",
+                  "kind": "Person"
+                },
+                "earlier": [],
+                "message": {
+                  "from": "María (TechSur)",
+                  "text": "Hola, soy María de Recursos Humanos de TechSur. Queremos cotizar 40 licencias con facturación anual",
+                  "sentAt": "2026-11-03 09:14"
+                }
+              },
+              "labels": {
+                "area": "ventas",
+                "areaWithCatchAll": "ventas",
+                "urgency4": "alta",
+                "urgency3": "alta",
+                "urgencyTime": "horas",
+                "business": "yes",
+                "needsHuman": "no"
+              }
+            },
+            {
+              "id": "quiero-una-persona",
+              "state": {
+                "chat": {
+                  "name": "Raúl",
+                  "kind": "Person"
+                },
+                "earlier": [],
+                "message": {
+                  "from": "Raúl",
+                  "text": "no entiendo nada de lo que me explicaron, quiero que me llame una persona",
+                  "sentAt": "2026-11-03 09:14"
+                }
+              },
+              "labels": {
+                "area": "soporte",
+                "areaWithCatchAll": "soporte",
+                "urgency4": "alta",
+                "urgency3": "alta",
+                "urgencyTime": "horas",
+                "business": "yes",
+                "needsHuman": "yes"
+              }
+            },
+            {
+              "id": "ticket-cena",
+              "state": {
+                "chat": {
+                  "name": "Leo",
+                  "kind": "Person"
+                },
+                "earlier": [],
+                "message": {
+                  "from": "Leo",
+                  "text": "Les mando la foto del ticket de la cena, es para rendir gastos",
+                  "sentAt": "2026-11-03 09:14"
+                }
+              },
+              "labels": {
+                "area": "contabilidad",
+                "areaWithCatchAll": "contabilidad",
+                "urgency4": "baja",
+                "urgency3": "baja",
+                "urgencyTime": "dias",
+                "business": "yes",
+                "needsHuman": "no"
+              }
+            }
+          ]
+        },
+        "rounds": [
+          [
+            {
+              "sample": "factura-mal",
+              "millis": 578.2000000178814,
+              "inputTokens": 464,
+              "stateTokens": 91,
+              "stateTruncated": false,
+              "probabilities": {
+                "area": [
+                  0.8752347357657666,
+                  0.05492667962031918,
+                  0.0698385846139142
+                ],
+                "areaWithCatchAll": [
+                  0.6493511580346596,
+                  0.04058354844673355,
+                  0.051600299344169376,
+                  0.2584649941744375
+                ],
+                "urgency4": [
+                  0.05926953271896372,
+                  0.506648238187574,
+                  0.25884316758017145,
+                  0.17523906151329074
+                ],
+                "urgency3": [
+                  0.08608101016460558,
+                  0.7368216751909793,
+                  0.1770973146444151
+                ],
+                "urgencyTime": [
+                  0.24441064034893745,
+                  0.19783750252808022,
+                  0.13654532000227643,
+                  0.4212065371207058
+                ],
+                "business": [
+                  0.19672538399053605,
+                  0.803274616009464
+                ],
+                "needsHuman": [
+                  0.8017062069056474,
+                  0.19829379309435247
+                ]
+              }
+            },
+            {
+              "sample": "error-login",
+              "millis": 553.9000000059605,
+              "inputTokens": 442,
+              "stateTokens": 69,
+              "stateTruncated": false,
+              "probabilities": {
+                "area": [
+                  0.013320756512614856,
+                  0.9268586960736727,
+                  0.05982054741371257
+                ],
+                "areaWithCatchAll": [
+                  0.008302182259507261,
+                  0.5707053677171257,
+                  0.037057347629433336,
+                  0.38393510239393375
+                ],
+                "urgency4": [
+                  0.18738573981159376,
+                  0.24483021126288768,
+                  0.4093437328065312,
+                  0.1584403161189873
+                ],
+                "urgency3": [
+                  0.33390910254873896,
+                  0.43652837778323955,
+                  0.2295625196680215
+                ],
+                "urgencyTime": [
+                  0.2735996156486318,
+                  0.20976823771129108,
+                  0.17272796878845528,
+                  0.343904177851622
+                ],
+                "business": [
+                  0.7886711035674929,
+                  0.2113288964325071
+                ],
+                "needsHuman": [
+                  0.714236498780992,
+                  0.2857635012190079
+                ]
+              }
+            },
+            {
+              "sample": "precio-plan",
+              "millis": 537.1999999880791,
+              "inputTokens": 437,
+              "stateTokens": 64,
+              "stateTruncated": false,
+              "probabilities": {
+                "area": [
+                  0.07710309170922329,
+                  0.10148203559558527,
+                  0.8214148726951913
+                ],
+                "areaWithCatchAll": [
+                  0.05232296696491899,
+                  0.06882569073519132,
+                  0.5535348377511876,
+                  0.325316504548702
+                ],
+                "urgency4": [
+                  0.31468049902559486,
+                  0.33887560226051616,
+                  0.2871290081906947,
+                  0.05931489052319425
+                ],
+                "urgency3": [
+                  0.44615026187909507,
+                  0.48066206097896386,
+                  0.07318767714194112
+                ],
+                "urgencyTime": [
+                  0.21227383991958002,
+                  0.2366323559614654,
+                  0.14906813744969546,
+                  0.4020256666692591
+                ],
+                "business": [
+                  0.20917534043596664,
+                  0.7908246595640334
+                ],
+                "needsHuman": [
+                  0.7548293215197558,
+                  0.2451706784802441
+                ]
+              }
+            },
+            {
+              "sample": "cumple",
+              "millis": 552.5999999940395,
+              "inputTokens": 440,
+              "stateTokens": 67,
+              "stateTruncated": false,
+              "probabilities": {
+                "area": [
+                  0.21759737490723619,
+                  0.27395179838935513,
+                  0.5084508267034087
+                ],
+                "areaWithCatchAll": [
+                  0.011930729054570365,
+                  0.015045058232570987,
+                  0.027933822683613174,
+                  0.9450903900292454
+                ],
+                "urgency4": [
+                  0.21596073727993556,
+                  0.4182183137158899,
+                  0.3291695584231833,
+                  0.03665139058099122
+                ],
+                "urgency3": [
+                  0.3261546419690318,
+                  0.6318629675274311,
+                  0.041982390503537116
+                ],
+                "urgencyTime": [
+                  0.17313114523797757,
+                  0.34187453937652584,
+                  0.18221192587737223,
+                  0.3027823895081243
+                ],
+                "business": [
+                  0.9697462193334522,
+                  0.030253780666547856
+                ],
+                "needsHuman": [
+                  0.8900803798536481,
+                  0.10991962014635184
+                ]
+              }
+            },
+            {
+              "sample": "reclamo-sin-respuesta",
+              "millis": 549.7000000178814,
+              "inputTokens": 442,
+              "stateTokens": 69,
+              "stateTruncated": false,
+              "probabilities": {
+                "area": [
+                  0.0813593908879223,
+                  0.49324142520732567,
+                  0.42539918390475195
+                ],
+                "areaWithCatchAll": [
+                  0.027649356233570156,
+                  0.16590183412312395,
+                  0.14362449453351533,
+                  0.6628243151097906
+                ],
+                "urgency4": [
+                  0.1276549517299078,
+                  0.2220504699653212,
+                  0.43032460571895853,
+                  0.21996997258581252
+                ],
+                "urgency3": [
+                  0.2578006213885193,
+                  0.448740905659174,
+                  0.2934584729523067
+                ],
+                "urgencyTime": [
+                  0.24655902306514021,
+                  0.11388972647777232,
+                  0.09777035447923074,
+                  0.5417808959778567
+                ],
+                "business": [
+                  0.8061235885414844,
+                  0.19387641145851572
+                ],
+                "needsHuman": [
+                  0.6988917065999848,
+                  0.3011082934000152
+                ]
+              }
+            },
+            {
+              "sample": "comprobante",
+              "millis": 559.9000000059605,
+              "inputTokens": 441,
+              "stateTokens": 68,
+              "stateTruncated": false,
+              "probabilities": {
+                "area": [
+                  0.8975560274488397,
+                  0.07784951302766122,
+                  0.02459445952349911
+                ],
+                "areaWithCatchAll": [
+                  0.6703104205022117,
+                  0.05802714044756451,
+                  0.018433320096397476,
+                  0.2532291189538262
+                ],
+                "urgency4": [
+                  0.22099334309336333,
+                  0.3022273484829979,
+                  0.3124101894931831,
+                  0.1643691189304557
+                ],
+                "urgency3": [
+                  0.3419288260585866,
+                  0.46780669329233454,
+                  0.19026448064907875
+                ],
+                "urgencyTime": [
+                  0.2966904645515882,
+                  0.24029958317521077,
+                  0.1536127843644575,
+                  0.3093971679087435
+                ],
+                "business": [
+                  0.507961964644458,
+                  0.492038035355542
+                ],
+                "needsHuman": [
+                  0.7895141799148654,
+                  0.21048582008513464
+                ]
+              }
+            },
+            {
+              "sample": "integracion-mercado-pago",
+              "millis": 527.6999999880791,
+              "inputTokens": 435,
+              "stateTokens": 62,
+              "stateTruncated": false,
+              "probabilities": {
+                "area": [
+                  0.4753485557552658,
+                  0.394430511132529,
+                  0.13022093311220523
+                ],
+                "areaWithCatchAll": [
+                  0.24367960807423078,
+                  0.20168136271193082,
+                  0.06683343548717065,
+                  0.4878055937266679
+                ],
+                "urgency4": [
+                  0.31425755932576055,
+                  0.4463353910639962,
+                  0.2111716207447505,
+                  0.028235428865492823
+                ],
+                "urgency3": [
+                  0.39843036638624996,
+                  0.5660591559782345,
+                  0.035510477635515465
+                ],
+                "urgencyTime": [
+                  0.2884594930292284,
+                  0.3163236049107579,
+                  0.19673333295860687,
+                  0.19848356910140677
+                ],
+                "business": [
+                  0.4048476951617278,
+                  0.5951523048382722
+                ],
+                "needsHuman": [
+                  0.9008322109832082,
+                  0.09916778901679177
+                ]
+              }
+            },
+            {
+              "sample": "reporte-no-carga",
+              "millis": 545.9000000059605,
+              "inputTokens": 444,
+              "stateTokens": 71,
+              "stateTruncated": false,
+              "probabilities": {
+                "area": [
+                  0.11054141669652884,
+                  0.5964491116128151,
+                  0.293009471690656
+                ],
+                "areaWithCatchAll": [
+                  0.0601367042458495,
+                  0.3234009757153731,
+                  0.15921452846268694,
+                  0.4572477915760904
+                ],
+                "urgency4": [
+                  0.3316185370051742,
+                  0.23955743523548054,
+                  0.2713715543925687,
+                  0.15745247336677654
+                ],
+                "urgency3": [
+                  0.4826907271430183,
+                  0.34878507907522005,
+                  0.1685241937817617
+                ],
+                "urgencyTime": [
+                  0.24889276572336003,
+                  0.22215392841630857,
+                  0.1668138081886174,
+                  0.36213949767171405
+                ],
+                "business": [
+                  0.588356882175925,
+                  0.411643117824075
+                ],
+                "needsHuman": [
+                  0.7773479308811493,
+                  0.22265206911885058
+                ]
+              }
+            },
+            {
+              "sample": "ok-dale",
+              "millis": 552.2000000178814,
+              "inputTokens": 468,
+              "stateTokens": 95,
+              "stateTruncated": false,
+              "probabilities": {
+                "area": [
+                  0.683571103566994,
+                  0.11164231457162896,
+                  0.204786581861377
+                ],
+                "areaWithCatchAll": [
+                  0.39859225628843503,
+                  0.06521827457757755,
+                  0.11984623832663788,
+                  0.41634323080734953
+                ],
+                "urgency4": [
+                  0.34938858766115666,
+                  0.21900044633778792,
+                  0.3013535164511666,
+                  0.1302574495498888
+                ],
+                "urgency3": [
+                  0.5195426078032824,
+                  0.3256435048849604,
+                  0.1548138873117572
+                ],
+                "urgencyTime": [
+                  0.27914194529096276,
+                  0.18234508814045777,
+                  0.2982616199608491,
+                  0.24025134660773034
+                ],
+                "business": [
+                  0.557329483861009,
+                  0.44267051613899105
+                ],
+                "needsHuman": [
+                  0.818177645421765,
+                  0.18182235457823503
+                ]
+              }
+            },
+            {
+              "sample": "reembolso-defensa-consumidor",
+              "millis": 554.4000000059605,
+              "inputTokens": 455,
+              "stateTokens": 82,
+              "stateTruncated": false,
+              "probabilities": {
+                "area": [
+                  0.5672573277930029,
+                  0.2551193428962021,
+                  0.17762332931079508
+                ],
+                "areaWithCatchAll": [
+                  0.3571310521226345,
+                  0.1607668845063248,
+                  0.11203403670504652,
+                  0.3700680266659942
+                ],
+                "urgency4": [
+                  0.3613329757495425,
+                  0.1854614637428249,
+                  0.17253297588265817,
+                  0.2806725846249746
+                ],
+                "urgency3": [
+                  0.4330725693064978,
+                  0.2222453020505811,
+                  0.34468212864292097
+                ],
+                "urgencyTime": [
+                  0.422368537969358,
+                  0.19320556098276123,
+                  0.11072404712195581,
+                  0.27370185392592505
+                ],
+                "business": [
+                  0.520796935250222,
+                  0.479203064749778
+                ],
+                "needsHuman": [
+                  0.6032466462657126,
+                  0.39675335373428744
+                ]
+              }
+            },
+            {
+              "sample": "papeles-afip",
+              "millis": 547.1999999880791,
+              "inputTokens": 448,
+              "stateTokens": 75,
+              "stateTruncated": false,
+              "probabilities": {
+                "area": [
+                  0.876928812982805,
+                  0.09678369369511058,
+                  0.026287493322084462
+                ],
+                "areaWithCatchAll": [
+                  0.5271531097344433,
+                  0.057786383660301074,
+                  0.015826462723377642,
+                  0.39923404388187794
+                ],
+                "urgency4": [
+                  0.1700551803257723,
+                  0.22386688866616009,
+                  0.31405651583066563,
+                  0.29202141517740204
+                ],
+                "urgency3": [
+                  0.2935527117448903,
+                  0.386776467146484,
+                  0.31967082110862566
+                ],
+                "urgencyTime": [
+                  0.22098710238776967,
+                  0.23024873841046467,
+                  0.22740132171729943,
+                  0.32136283748446626
+                ],
+                "business": [
+                  0.7714904737125574,
+                  0.22850952628744267
+                ],
+                "needsHuman": [
+                  0.8173214461315077,
+                  0.18267855386849233
+                ]
+              }
+            },
+            {
+              "sample": "tienda-caida",
+              "millis": 553.3000000119209,
+              "inputTokens": 444,
+              "stateTokens": 71,
+              "stateTruncated": false,
+              "probabilities": {
+                "area": [
+                  0.0453725447718424,
+                  0.36565286824807064,
+                  0.5889745869800869
+                ],
+                "areaWithCatchAll": [
+                  0.015075342035889942,
+                  0.12065668089057602,
+                  0.1943960924462458,
+                  0.6698718846272882
+                ],
+                "urgency4": [
+                  0.046740877921510576,
+                  0.16861195189396824,
+                  0.3560485432669854,
+                  0.42859862691753586
+                ],
+                "urgency3": [
+                  0.0816537874066828,
+                  0.2945588715950475,
+                  0.6237873409982696
+                ],
+                "urgencyTime": [
+                  0.12150781972697514,
+                  0.22248394287325088,
+                  0.1700211213530964,
+                  0.48598711604667744
+                ],
+                "business": [
+                  0.4883595451172497,
+                  0.5116404548827503
+                ],
+                "needsHuman": [
+                  0.6508266785879786,
+                  0.3491733214120214
+                ]
+              }
+            },
+            {
+              "sample": "agendar-demo",
+              "millis": 546.4000000059605,
+              "inputTokens": 444,
+              "stateTokens": 71,
+              "stateTruncated": false,
+              "probabilities": {
+                "area": [
+                  0.015347478498143836,
+                  0.25844092177623373,
+                  0.7262115997256224
+                ],
+                "areaWithCatchAll": [
+                  0.010332610369214432,
+                  0.17536491120502076,
+                  0.49330370306820875,
+                  0.3209987753575562
+                ],
+                "urgency4": [
+                  0.4469295950562919,
+                  0.2486086321572565,
+                  0.17466551490703866,
+                  0.12979625787941304
+                ],
+                "urgency3": [
+                  0.5607503346787851,
+                  0.3122843212764487,
+                  0.12696534404476617
+                ],
+                "urgencyTime": [
+                  0.45525580877175464,
+                  0.17379442873314985,
+                  0.11692708049647357,
+                  0.25402268199862205
+                ],
+                "business": [
+                  0.7597005018073936,
+                  0.24029949819260643
+                ],
+                "needsHuman": [
+                  0.8591062406959834,
+                  0.1408937593040166
+                ]
+              }
+            },
+            {
+              "sample": "nota-clarin",
+              "millis": 545,
+              "inputTokens": 443,
+              "stateTokens": 70,
+              "stateTruncated": false,
+              "probabilities": {
+                "area": [
+                  0.14366111049560432,
+                  0.30443106771706957,
+                  0.5519078217873262
+                ],
+                "areaWithCatchAll": [
+                  0.030708958952176017,
+                  0.06479622145745757,
+                  0.11723162909316244,
+                  0.7872631904972041
+                ],
+                "urgency4": [
+                  0.31368692264598347,
+                  0.3850149415658699,
+                  0.21372207797304113,
+                  0.0875760578151055
+                ],
+                "urgency3": [
+                  0.39617170714976396,
+                  0.4861356019305549,
+                  0.11769269091968122
+                ],
+                "urgencyTime": [
+                  0.19988287132205443,
+                  0.3350111765917523,
+                  0.1963964070772133,
+                  0.26870954500898
+                ],
+                "business": [
+                  0.7651255655354354,
+                  0.23487443446456446
+                ],
+                "needsHuman": [
+                  0.8503390415511828,
+                  0.1496609584488171
+                ]
+              }
+            },
+            {
+              "sample": "cambiar-contrasena",
+              "millis": 529.7999999821186,
+              "inputTokens": 435,
+              "stateTokens": 62,
+              "stateTruncated": false,
+              "probabilities": {
+                "area": [
+                  0.029429989524006866,
+                  0.8979718924616096,
+                  0.07259811801438362
+                ],
+                "areaWithCatchAll": [
+                  0.018489914517706388,
+                  0.5588987755480416,
+                  0.04558082435589139,
+                  0.37703048557836066
+                ],
+                "urgency4": [
+                  0.28857248888450954,
+                  0.3522496128312462,
+                  0.28208775809665454,
+                  0.07709014018758975
+                ],
+                "urgency3": [
+                  0.40704726345737796,
+                  0.49706657057936754,
+                  0.09588616596325454
+                ],
+                "urgencyTime": [
+                  0.20889338669982702,
+                  0.2649069853290791,
+                  0.1757858677197486,
+                  0.3504137602513453
+                ],
+                "business": [
+                  0.8904237975019812,
+                  0.10957620249801875
+                ],
+                "needsHuman": [
+                  0.7654248453778405,
+                  0.2345751546221595
+                ]
+              }
+            },
+            {
+              "sample": "carta-documento",
+              "millis": 550.3999999761581,
+              "inputTokens": 450,
+              "stateTokens": 77,
+              "stateTruncated": false,
+              "probabilities": {
+                "area": [
+                  0.8714266213142725,
+                  0.031051895378332663,
+                  0.09752148330739485
+                ],
+                "areaWithCatchAll": [
+                  0.5741918598495357,
+                  0.02048894709907339,
+                  0.0642895172585947,
+                  0.34102967579279614
+                ],
+                "urgency4": [
+                  0.1924282347862953,
+                  0.2636404310659931,
+                  0.20790486847371906,
+                  0.33602646567399264
+                ],
+                "urgency3": [
+                  0.2559209987295376,
+                  0.35066095538643066,
+                  0.3934180458840317
+                ],
+                "urgencyTime": [
+                  0.2741463594248574,
+                  0.2231126786061488,
+                  0.13307298508535467,
+                  0.3696679768836391
+                ],
+                "business": [
+                  0.2946383036942041,
+                  0.7053616963057959
+                ],
+                "needsHuman": [
+                  0.6465651301997821,
+                  0.35343486980021793
+                ]
+              }
+            },
+            {
+              "sample": "si-ese",
+              "millis": 607,
+              "inputTokens": 506,
+              "stateTokens": 133,
+              "stateTruncated": false,
+              "probabilities": {
+                "area": [
+                  0.04519243040879725,
+                  0.5677870674554361,
+                  0.38702050213576666
+                ],
+                "areaWithCatchAll": [
+                  0.030266946369255303,
+                  0.3795415258375256,
+                  0.2585702363793634,
+                  0.3316212914138557
+                ],
+                "urgency4": [
+                  0.22263208675348134,
+                  0.3406639206876564,
+                  0.2615061372775952,
+                  0.17519785528126702
+                ],
+                "urgency3": [
+                  0.3111290299149858,
+                  0.47595570533808035,
+                  0.2129152647469338
+                ],
+                "urgencyTime": [
+                  0.20023259657321962,
+                  0.296169442274159,
+                  0.14407367134019936,
+                  0.35952428981242207
+                ],
+                "business": [
+                  0.4646750601768774,
+                  0.5353249398231226
+                ],
+                "needsHuman": [
+                  0.7538285002257485,
+                  0.24617149977425148
+                ]
+              }
+            },
+            {
+              "sample": "cotizar-licencias",
+              "millis": 557.2000000178814,
+              "inputTokens": 456,
+              "stateTokens": 83,
+              "stateTruncated": false,
+              "probabilities": {
+                "area": [
+                  0.10214903525473254,
+                  0.04403382718543873,
+                  0.8538171375598287
+                ],
+                "areaWithCatchAll": [
+                  0.053852525115992846,
+                  0.023297901167502237,
+                  0.44895157991613116,
+                  0.47389799380037384
+                ],
+                "urgency4": [
+                  0.3327163727444915,
+                  0.35065494527455193,
+                  0.19750215931670836,
+                  0.11912652266424818
+                ],
+                "urgency3": [
+                  0.4235156398420633,
+                  0.44661293466403,
+                  0.12987142549390662
+                ],
+                "urgencyTime": [
+                  0.21052068500660573,
+                  0.3380476513210333,
+                  0.14932727086478959,
+                  0.30210439280757145
+                ],
+                "business": [
+                  0.5053611023392003,
+                  0.49463889766079977
+                ],
+                "needsHuman": [
+                  0.7739113707384793,
+                  0.22608862926152068
+                ]
+              }
+            },
+            {
+              "sample": "quiero-una-persona",
+              "millis": 545.5999999940395,
+              "inputTokens": 442,
+              "stateTokens": 69,
+              "stateTruncated": false,
+              "probabilities": {
+                "area": [
+                  0.06783414859283357,
+                  0.7292592140890346,
+                  0.20290663731813174
+                ],
+                "areaWithCatchAll": [
+                  0.022042456692025335,
+                  0.23358951726788124,
+                  0.06567616127075047,
+                  0.678691864769343
+                ],
+                "urgency4": [
+                  0.3315594647472568,
+                  0.28485591871964067,
+                  0.2390663236744278,
+                  0.1445182928586749
+                ],
+                "urgency3": [
+                  0.45333199281305575,
+                  0.3894378632426327,
+                  0.1572301439443116
+                ],
+                "urgencyTime": [
+                  0.24652105493623291,
+                  0.218257054633581,
+                  0.1441848614290495,
+                  0.39103702900113657
+                ],
+                "business": [
+                  0.8070884871046798,
+                  0.19291151289532024
+                ],
+                "needsHuman": [
+                  0.7183881731370393,
+                  0.28161182686296077
+                ]
+              }
+            },
+            {
+              "sample": "ticket-cena",
+              "millis": 553.0999999940395,
+              "inputTokens": 439,
+              "stateTokens": 66,
+              "stateTruncated": false,
+              "probabilities": {
+                "area": [
+                  0.8821860334518203,
+                  0.023310741271577083,
+                  0.09450322527660278
+                ],
+                "areaWithCatchAll": [
+                  0.6406141842997602,
+                  0.01698635958390189,
+                  0.06881503327884686,
+                  0.27358442283749096
+                ],
+                "urgency4": [
+                  0.2829776247896944,
+                  0.3002010297037941,
+                  0.26549241764524995,
+                  0.1513289278612615
+                ],
+                "urgency3": [
+                  0.40362252011839583,
+                  0.42836143021706735,
+                  0.16801604966453673
+                ],
+                "urgencyTime": [
+                  0.22240800870386107,
+                  0.2882513301099921,
+                  0.1840447517601703,
+                  0.3052959094259766
+                ],
+                "business": [
+                  0.47670970283419967,
+                  0.5232902971658003
+                ],
+                "needsHuman": [
+                  0.7406767038596627,
+                  0.2593232961403374
+                ]
+              }
+            }
+          ],
+          [
+            {
+              "sample": "factura-mal",
+              "millis": 566.4000000059605,
+              "inputTokens": 464,
+              "stateTokens": 91,
+              "stateTruncated": false,
+              "probabilities": {
+                "area": [
+                  0.8752347357657666,
+                  0.05492667962031918,
+                  0.0698385846139142
+                ],
+                "areaWithCatchAll": [
+                  0.6493511580346596,
+                  0.04058354844673355,
+                  0.051600299344169376,
+                  0.2584649941744375
+                ],
+                "urgency4": [
+                  0.05926953271896372,
+                  0.506648238187574,
+                  0.25884316758017145,
+                  0.17523906151329074
+                ],
+                "urgency3": [
+                  0.08608101016460558,
+                  0.7368216751909793,
+                  0.1770973146444151
+                ],
+                "urgencyTime": [
+                  0.24441064034893745,
+                  0.19783750252808022,
+                  0.13654532000227643,
+                  0.4212065371207058
+                ],
+                "business": [
+                  0.19672538399053605,
+                  0.803274616009464
+                ],
+                "needsHuman": [
+                  0.8017062069056474,
+                  0.19829379309435247
+                ]
+              }
+            },
+            {
+              "sample": "error-login",
+              "millis": 545.4000000059605,
+              "inputTokens": 442,
+              "stateTokens": 69,
+              "stateTruncated": false,
+              "probabilities": {
+                "area": [
+                  0.013320756512614856,
+                  0.9268586960736727,
+                  0.05982054741371257
+                ],
+                "areaWithCatchAll": [
+                  0.008302182259507261,
+                  0.5707053677171257,
+                  0.037057347629433336,
+                  0.38393510239393375
+                ],
+                "urgency4": [
+                  0.18738573981159376,
+                  0.24483021126288768,
+                  0.4093437328065312,
+                  0.1584403161189873
+                ],
+                "urgency3": [
+                  0.33390910254873896,
+                  0.43652837778323955,
+                  0.2295625196680215
+                ],
+                "urgencyTime": [
+                  0.2735996156486318,
+                  0.20976823771129108,
+                  0.17272796878845528,
+                  0.343904177851622
+                ],
+                "business": [
+                  0.7886711035674929,
+                  0.2113288964325071
+                ],
+                "needsHuman": [
+                  0.714236498780992,
+                  0.2857635012190079
+                ]
+              }
+            },
+            {
+              "sample": "precio-plan",
+              "millis": 528.5999999940395,
+              "inputTokens": 437,
+              "stateTokens": 64,
+              "stateTruncated": false,
+              "probabilities": {
+                "area": [
+                  0.07710309170922329,
+                  0.10148203559558527,
+                  0.8214148726951913
+                ],
+                "areaWithCatchAll": [
+                  0.05232296696491899,
+                  0.06882569073519132,
+                  0.5535348377511876,
+                  0.325316504548702
+                ],
+                "urgency4": [
+                  0.31468049902559486,
+                  0.33887560226051616,
+                  0.2871290081906947,
+                  0.05931489052319425
+                ],
+                "urgency3": [
+                  0.44615026187909507,
+                  0.48066206097896386,
+                  0.07318767714194112
+                ],
+                "urgencyTime": [
+                  0.21227383991958002,
+                  0.2366323559614654,
+                  0.14906813744969546,
+                  0.4020256666692591
+                ],
+                "business": [
+                  0.20917534043596664,
+                  0.7908246595640334
+                ],
+                "needsHuman": [
+                  0.7548293215197558,
+                  0.2451706784802441
+                ]
+              }
+            },
+            {
+              "sample": "cumple",
+              "millis": 544.7000000178814,
+              "inputTokens": 440,
+              "stateTokens": 67,
+              "stateTruncated": false,
+              "probabilities": {
+                "area": [
+                  0.21759737490723619,
+                  0.27395179838935513,
+                  0.5084508267034087
+                ],
+                "areaWithCatchAll": [
+                  0.011930729054570365,
+                  0.015045058232570987,
+                  0.027933822683613174,
+                  0.9450903900292454
+                ],
+                "urgency4": [
+                  0.21596073727993556,
+                  0.4182183137158899,
+                  0.3291695584231833,
+                  0.03665139058099122
+                ],
+                "urgency3": [
+                  0.3261546419690318,
+                  0.6318629675274311,
+                  0.041982390503537116
+                ],
+                "urgencyTime": [
+                  0.17313114523797757,
+                  0.34187453937652584,
+                  0.18221192587737223,
+                  0.3027823895081243
+                ],
+                "business": [
+                  0.9697462193334522,
+                  0.030253780666547856
+                ],
+                "needsHuman": [
+                  0.8900803798536481,
+                  0.10991962014635184
+                ]
+              }
+            },
+            {
+              "sample": "reclamo-sin-respuesta",
+              "millis": 568.8999999761581,
+              "inputTokens": 442,
+              "stateTokens": 69,
+              "stateTruncated": false,
+              "probabilities": {
+                "area": [
+                  0.0813593908879223,
+                  0.49324142520732567,
+                  0.42539918390475195
+                ],
+                "areaWithCatchAll": [
+                  0.027649356233570156,
+                  0.16590183412312395,
+                  0.14362449453351533,
+                  0.6628243151097906
+                ],
+                "urgency4": [
+                  0.1276549517299078,
+                  0.2220504699653212,
+                  0.43032460571895853,
+                  0.21996997258581252
+                ],
+                "urgency3": [
+                  0.2578006213885193,
+                  0.448740905659174,
+                  0.2934584729523067
+                ],
+                "urgencyTime": [
+                  0.24655902306514021,
+                  0.11388972647777232,
+                  0.09777035447923074,
+                  0.5417808959778567
+                ],
+                "business": [
+                  0.8061235885414844,
+                  0.19387641145851572
+                ],
+                "needsHuman": [
+                  0.6988917065999848,
+                  0.3011082934000152
+                ]
+              }
+            },
+            {
+              "sample": "comprobante",
+              "millis": 543.7999999821186,
+              "inputTokens": 441,
+              "stateTokens": 68,
+              "stateTruncated": false,
+              "probabilities": {
+                "area": [
+                  0.8975560274488397,
+                  0.07784951302766122,
+                  0.02459445952349911
+                ],
+                "areaWithCatchAll": [
+                  0.6703104205022117,
+                  0.05802714044756451,
+                  0.018433320096397476,
+                  0.2532291189538262
+                ],
+                "urgency4": [
+                  0.22099334309336333,
+                  0.3022273484829979,
+                  0.3124101894931831,
+                  0.1643691189304557
+                ],
+                "urgency3": [
+                  0.3419288260585866,
+                  0.46780669329233454,
+                  0.19026448064907875
+                ],
+                "urgencyTime": [
+                  0.2966904645515882,
+                  0.24029958317521077,
+                  0.1536127843644575,
+                  0.3093971679087435
+                ],
+                "business": [
+                  0.507961964644458,
+                  0.492038035355542
+                ],
+                "needsHuman": [
+                  0.7895141799148654,
+                  0.21048582008513464
+                ]
+              }
+            },
+            {
+              "sample": "integracion-mercado-pago",
+              "millis": 527.9000000059605,
+              "inputTokens": 435,
+              "stateTokens": 62,
+              "stateTruncated": false,
+              "probabilities": {
+                "area": [
+                  0.4753485557552658,
+                  0.394430511132529,
+                  0.13022093311220523
+                ],
+                "areaWithCatchAll": [
+                  0.24367960807423078,
+                  0.20168136271193082,
+                  0.06683343548717065,
+                  0.4878055937266679
+                ],
+                "urgency4": [
+                  0.31425755932576055,
+                  0.4463353910639962,
+                  0.2111716207447505,
+                  0.028235428865492823
+                ],
+                "urgency3": [
+                  0.39843036638624996,
+                  0.5660591559782345,
+                  0.035510477635515465
+                ],
+                "urgencyTime": [
+                  0.2884594930292284,
+                  0.3163236049107579,
+                  0.19673333295860687,
+                  0.19848356910140677
+                ],
+                "business": [
+                  0.4048476951617278,
+                  0.5951523048382722
+                ],
+                "needsHuman": [
+                  0.9008322109832082,
+                  0.09916778901679177
+                ]
+              }
+            },
+            {
+              "sample": "reporte-no-carga",
+              "millis": 548.5999999940395,
+              "inputTokens": 444,
+              "stateTokens": 71,
+              "stateTruncated": false,
+              "probabilities": {
+                "area": [
+                  0.11054141669652884,
+                  0.5964491116128151,
+                  0.293009471690656
+                ],
+                "areaWithCatchAll": [
+                  0.0601367042458495,
+                  0.3234009757153731,
+                  0.15921452846268694,
+                  0.4572477915760904
+                ],
+                "urgency4": [
+                  0.3316185370051742,
+                  0.23955743523548054,
+                  0.2713715543925687,
+                  0.15745247336677654
+                ],
+                "urgency3": [
+                  0.4826907271430183,
+                  0.34878507907522005,
+                  0.1685241937817617
+                ],
+                "urgencyTime": [
+                  0.24889276572336003,
+                  0.22215392841630857,
+                  0.1668138081886174,
+                  0.36213949767171405
+                ],
+                "business": [
+                  0.588356882175925,
+                  0.411643117824075
+                ],
+                "needsHuman": [
+                  0.7773479308811493,
+                  0.22265206911885058
+                ]
+              }
+            },
+            {
+              "sample": "ok-dale",
+              "millis": 555.8999999761581,
+              "inputTokens": 468,
+              "stateTokens": 95,
+              "stateTruncated": false,
+              "probabilities": {
+                "area": [
+                  0.683571103566994,
+                  0.11164231457162896,
+                  0.204786581861377
+                ],
+                "areaWithCatchAll": [
+                  0.39859225628843503,
+                  0.06521827457757755,
+                  0.11984623832663788,
+                  0.41634323080734953
+                ],
+                "urgency4": [
+                  0.34938858766115666,
+                  0.21900044633778792,
+                  0.3013535164511666,
+                  0.1302574495498888
+                ],
+                "urgency3": [
+                  0.5195426078032824,
+                  0.3256435048849604,
+                  0.1548138873117572
+                ],
+                "urgencyTime": [
+                  0.27914194529096276,
+                  0.18234508814045777,
+                  0.2982616199608491,
+                  0.24025134660773034
+                ],
+                "business": [
+                  0.557329483861009,
+                  0.44267051613899105
+                ],
+                "needsHuman": [
+                  0.818177645421765,
+                  0.18182235457823503
+                ]
+              }
+            },
+            {
+              "sample": "reembolso-defensa-consumidor",
+              "millis": 555.2000000178814,
+              "inputTokens": 455,
+              "stateTokens": 82,
+              "stateTruncated": false,
+              "probabilities": {
+                "area": [
+                  0.5672573277930029,
+                  0.2551193428962021,
+                  0.17762332931079508
+                ],
+                "areaWithCatchAll": [
+                  0.3571310521226345,
+                  0.1607668845063248,
+                  0.11203403670504652,
+                  0.3700680266659942
+                ],
+                "urgency4": [
+                  0.3613329757495425,
+                  0.1854614637428249,
+                  0.17253297588265817,
+                  0.2806725846249746
+                ],
+                "urgency3": [
+                  0.4330725693064978,
+                  0.2222453020505811,
+                  0.34468212864292097
+                ],
+                "urgencyTime": [
+                  0.422368537969358,
+                  0.19320556098276123,
+                  0.11072404712195581,
+                  0.27370185392592505
+                ],
+                "business": [
+                  0.520796935250222,
+                  0.479203064749778
+                ],
+                "needsHuman": [
+                  0.6032466462657126,
+                  0.39675335373428744
+                ]
+              }
+            },
+            {
+              "sample": "papeles-afip",
+              "millis": 549.5999999940395,
+              "inputTokens": 448,
+              "stateTokens": 75,
+              "stateTruncated": false,
+              "probabilities": {
+                "area": [
+                  0.876928812982805,
+                  0.09678369369511058,
+                  0.026287493322084462
+                ],
+                "areaWithCatchAll": [
+                  0.5271531097344433,
+                  0.057786383660301074,
+                  0.015826462723377642,
+                  0.39923404388187794
+                ],
+                "urgency4": [
+                  0.1700551803257723,
+                  0.22386688866616009,
+                  0.31405651583066563,
+                  0.29202141517740204
+                ],
+                "urgency3": [
+                  0.2935527117448903,
+                  0.386776467146484,
+                  0.31967082110862566
+                ],
+                "urgencyTime": [
+                  0.22098710238776967,
+                  0.23024873841046467,
+                  0.22740132171729943,
+                  0.32136283748446626
+                ],
+                "business": [
+                  0.7714904737125574,
+                  0.22850952628744267
+                ],
+                "needsHuman": [
+                  0.8173214461315077,
+                  0.18267855386849233
+                ]
+              }
+            },
+            {
+              "sample": "tienda-caida",
+              "millis": 547.4000000059605,
+              "inputTokens": 444,
+              "stateTokens": 71,
+              "stateTruncated": false,
+              "probabilities": {
+                "area": [
+                  0.0453725447718424,
+                  0.36565286824807064,
+                  0.5889745869800869
+                ],
+                "areaWithCatchAll": [
+                  0.015075342035889942,
+                  0.12065668089057602,
+                  0.1943960924462458,
+                  0.6698718846272882
+                ],
+                "urgency4": [
+                  0.046740877921510576,
+                  0.16861195189396824,
+                  0.3560485432669854,
+                  0.42859862691753586
+                ],
+                "urgency3": [
+                  0.0816537874066828,
+                  0.2945588715950475,
+                  0.6237873409982696
+                ],
+                "urgencyTime": [
+                  0.12150781972697514,
+                  0.22248394287325088,
+                  0.1700211213530964,
+                  0.48598711604667744
+                ],
+                "business": [
+                  0.4883595451172497,
+                  0.5116404548827503
+                ],
+                "needsHuman": [
+                  0.6508266785879786,
+                  0.3491733214120214
+                ]
+              }
+            },
+            {
+              "sample": "agendar-demo",
+              "millis": 553.2999999821186,
+              "inputTokens": 444,
+              "stateTokens": 71,
+              "stateTruncated": false,
+              "probabilities": {
+                "area": [
+                  0.015347478498143836,
+                  0.25844092177623373,
+                  0.7262115997256224
+                ],
+                "areaWithCatchAll": [
+                  0.010332610369214432,
+                  0.17536491120502076,
+                  0.49330370306820875,
+                  0.3209987753575562
+                ],
+                "urgency4": [
+                  0.4469295950562919,
+                  0.2486086321572565,
+                  0.17466551490703866,
+                  0.12979625787941304
+                ],
+                "urgency3": [
+                  0.5607503346787851,
+                  0.3122843212764487,
+                  0.12696534404476617
+                ],
+                "urgencyTime": [
+                  0.45525580877175464,
+                  0.17379442873314985,
+                  0.11692708049647357,
+                  0.25402268199862205
+                ],
+                "business": [
+                  0.7597005018073936,
+                  0.24029949819260643
+                ],
+                "needsHuman": [
+                  0.8591062406959834,
+                  0.1408937593040166
+                ]
+              }
+            },
+            {
+              "sample": "nota-clarin",
+              "millis": 553.6000000238419,
+              "inputTokens": 443,
+              "stateTokens": 70,
+              "stateTruncated": false,
+              "probabilities": {
+                "area": [
+                  0.14366111049560432,
+                  0.30443106771706957,
+                  0.5519078217873262
+                ],
+                "areaWithCatchAll": [
+                  0.030708958952176017,
+                  0.06479622145745757,
+                  0.11723162909316244,
+                  0.7872631904972041
+                ],
+                "urgency4": [
+                  0.31368692264598347,
+                  0.3850149415658699,
+                  0.21372207797304113,
+                  0.0875760578151055
+                ],
+                "urgency3": [
+                  0.39617170714976396,
+                  0.4861356019305549,
+                  0.11769269091968122
+                ],
+                "urgencyTime": [
+                  0.19988287132205443,
+                  0.3350111765917523,
+                  0.1963964070772133,
+                  0.26870954500898
+                ],
+                "business": [
+                  0.7651255655354354,
+                  0.23487443446456446
+                ],
+                "needsHuman": [
+                  0.8503390415511828,
+                  0.1496609584488171
+                ]
+              }
+            },
+            {
+              "sample": "cambiar-contrasena",
+              "millis": 534.2999999821186,
+              "inputTokens": 435,
+              "stateTokens": 62,
+              "stateTruncated": false,
+              "probabilities": {
+                "area": [
+                  0.029429989524006866,
+                  0.8979718924616096,
+                  0.07259811801438362
+                ],
+                "areaWithCatchAll": [
+                  0.018489914517706388,
+                  0.5588987755480416,
+                  0.04558082435589139,
+                  0.37703048557836066
+                ],
+                "urgency4": [
+                  0.28857248888450954,
+                  0.3522496128312462,
+                  0.28208775809665454,
+                  0.07709014018758975
+                ],
+                "urgency3": [
+                  0.40704726345737796,
+                  0.49706657057936754,
+                  0.09588616596325454
+                ],
+                "urgencyTime": [
+                  0.20889338669982702,
+                  0.2649069853290791,
+                  0.1757858677197486,
+                  0.3504137602513453
+                ],
+                "business": [
+                  0.8904237975019812,
+                  0.10957620249801875
+                ],
+                "needsHuman": [
+                  0.7654248453778405,
+                  0.2345751546221595
+                ]
+              }
+            },
+            {
+              "sample": "carta-documento",
+              "millis": 542.2000000178814,
+              "inputTokens": 450,
+              "stateTokens": 77,
+              "stateTruncated": false,
+              "probabilities": {
+                "area": [
+                  0.8714266213142725,
+                  0.031051895378332663,
+                  0.09752148330739485
+                ],
+                "areaWithCatchAll": [
+                  0.5741918598495357,
+                  0.02048894709907339,
+                  0.0642895172585947,
+                  0.34102967579279614
+                ],
+                "urgency4": [
+                  0.1924282347862953,
+                  0.2636404310659931,
+                  0.20790486847371906,
+                  0.33602646567399264
+                ],
+                "urgency3": [
+                  0.2559209987295376,
+                  0.35066095538643066,
+                  0.3934180458840317
+                ],
+                "urgencyTime": [
+                  0.2741463594248574,
+                  0.2231126786061488,
+                  0.13307298508535467,
+                  0.3696679768836391
+                ],
+                "business": [
+                  0.2946383036942041,
+                  0.7053616963057959
+                ],
+                "needsHuman": [
+                  0.6465651301997821,
+                  0.35343486980021793
+                ]
+              }
+            },
+            {
+              "sample": "si-ese",
+              "millis": 599.4000000059605,
+              "inputTokens": 506,
+              "stateTokens": 133,
+              "stateTruncated": false,
+              "probabilities": {
+                "area": [
+                  0.04519243040879725,
+                  0.5677870674554361,
+                  0.38702050213576666
+                ],
+                "areaWithCatchAll": [
+                  0.030266946369255303,
+                  0.3795415258375256,
+                  0.2585702363793634,
+                  0.3316212914138557
+                ],
+                "urgency4": [
+                  0.22263208675348134,
+                  0.3406639206876564,
+                  0.2615061372775952,
+                  0.17519785528126702
+                ],
+                "urgency3": [
+                  0.3111290299149858,
+                  0.47595570533808035,
+                  0.2129152647469338
+                ],
+                "urgencyTime": [
+                  0.20023259657321962,
+                  0.296169442274159,
+                  0.14407367134019936,
+                  0.35952428981242207
+                ],
+                "business": [
+                  0.4646750601768774,
+                  0.5353249398231226
+                ],
+                "needsHuman": [
+                  0.7538285002257485,
+                  0.24617149977425148
+                ]
+              }
+            },
+            {
+              "sample": "cotizar-licencias",
+              "millis": 557.5,
+              "inputTokens": 456,
+              "stateTokens": 83,
+              "stateTruncated": false,
+              "probabilities": {
+                "area": [
+                  0.10214903525473254,
+                  0.04403382718543873,
+                  0.8538171375598287
+                ],
+                "areaWithCatchAll": [
+                  0.053852525115992846,
+                  0.023297901167502237,
+                  0.44895157991613116,
+                  0.47389799380037384
+                ],
+                "urgency4": [
+                  0.3327163727444915,
+                  0.35065494527455193,
+                  0.19750215931670836,
+                  0.11912652266424818
+                ],
+                "urgency3": [
+                  0.4235156398420633,
+                  0.44661293466403,
+                  0.12987142549390662
+                ],
+                "urgencyTime": [
+                  0.21052068500660573,
+                  0.3380476513210333,
+                  0.14932727086478959,
+                  0.30210439280757145
+                ],
+                "business": [
+                  0.5053611023392003,
+                  0.49463889766079977
+                ],
+                "needsHuman": [
+                  0.7739113707384793,
+                  0.22608862926152068
+                ]
+              }
+            },
+            {
+              "sample": "quiero-una-persona",
+              "millis": 552.4000000059605,
+              "inputTokens": 442,
+              "stateTokens": 69,
+              "stateTruncated": false,
+              "probabilities": {
+                "area": [
+                  0.06783414859283357,
+                  0.7292592140890346,
+                  0.20290663731813174
+                ],
+                "areaWithCatchAll": [
+                  0.022042456692025335,
+                  0.23358951726788124,
+                  0.06567616127075047,
+                  0.678691864769343
+                ],
+                "urgency4": [
+                  0.3315594647472568,
+                  0.28485591871964067,
+                  0.2390663236744278,
+                  0.1445182928586749
+                ],
+                "urgency3": [
+                  0.45333199281305575,
+                  0.3894378632426327,
+                  0.1572301439443116
+                ],
+                "urgencyTime": [
+                  0.24652105493623291,
+                  0.218257054633581,
+                  0.1441848614290495,
+                  0.39103702900113657
+                ],
+                "business": [
+                  0.8070884871046798,
+                  0.19291151289532024
+                ],
+                "needsHuman": [
+                  0.7183881731370393,
+                  0.28161182686296077
+                ]
+              }
+            },
+            {
+              "sample": "ticket-cena",
+              "millis": 546,
+              "inputTokens": 439,
+              "stateTokens": 66,
+              "stateTruncated": false,
+              "probabilities": {
+                "area": [
+                  0.8821860334518203,
+                  0.023310741271577083,
+                  0.09450322527660278
+                ],
+                "areaWithCatchAll": [
+                  0.6406141842997602,
+                  0.01698635958390189,
+                  0.06881503327884686,
+                  0.27358442283749096
+                ],
+                "urgency4": [
+                  0.2829776247896944,
+                  0.3002010297037941,
+                  0.26549241764524995,
+                  0.1513289278612615
+                ],
+                "urgency3": [
+                  0.40362252011839583,
+                  0.42836143021706735,
+                  0.16801604966453673
+                ],
+                "urgencyTime": [
+                  0.22240800870386107,
+                  0.2882513301099921,
+                  0.1840447517601703,
+                  0.3052959094259766
+                ],
+                "business": [
+                  0.47670970283419967,
+                  0.5232902971658003
+                ],
+                "needsHuman": [
+                  0.7406767038596627,
+                  0.2593232961403374
+                ]
+              }
+            }
+          ]
+        ],
+        "stateSweep": [
+          {
+            "lines": 1,
+            "stateTokens": 140,
+            "inputTokens": 513,
+            "stateTruncated": false,
+            "millis": [
+              628.4000000059605,
+              608,
+              605.4000000059605,
+              606.4000000059605,
+              605,
+              606,
+              605,
+              606.1999999880791,
+              609.5,
+              610.1000000238419
+            ]
+          },
+          {
+            "lines": 8,
+            "stateTokens": 320,
+            "inputTokens": 693,
+            "stateTruncated": false,
+            "millis": [
+              761.7999999821186,
+              756,
+              754,
+              754.0999999940395,
+              754.7999999821186,
+              750.2000000178814,
+              753.0999999940395,
+              782.3000000119209,
+              761.1999999880791,
+              755.6999999880791
+            ]
+          },
+          {
+            "lines": 32,
+            "stateTokens": 1000,
+            "inputTokens": 1373,
+            "stateTruncated": false,
+            "millis": [
+              1373.8999999761581,
+              1380.9000000059605,
+              1376,
+              1385.5999999940395,
+              1378.9000000059605,
+              1376.5,
+              1381.300000011921,
+              1383,
+              1385.0999999940395,
+              1371.9000000059605
+            ]
+          },
+          {
+            "lines": 64,
+            "stateTokens": 1903,
+            "inputTokens": 2276,
+            "stateTruncated": false,
+            "millis": [
+              2259.800000011921,
+              2257.5,
+              2265,
+              2294.7999999821186,
+              2287.5,
+              2281.2000000178814,
+              2266,
+              2289.300000011921,
+              2282.7999999821186,
+              2288.5999999940395
+            ]
+          },
+          {
+            "lines": 128,
+            "stateTokens": 3698,
+            "inputTokens": 4071,
+            "stateTruncated": false,
+            "millis": [
+              4272.399999976158,
+              4271.5999999940395,
+              4289.4000000059605,
+              4287.4000000059605,
+              4317,
+              4318,
+              4333,
+              4294.5,
+              4299.199999988079,
+              4277.200000017881
+            ]
+          },
+          {
+            "lines": 256,
+            "stateTokens": 7305,
+            "inputTokens": 7678,
+            "stateTruncated": false,
+            "millis": [
+              9101.700000017881,
+              9173.59999999404,
+              9105.59999999404,
+              9179,
+              9169.800000011921,
+              9155.800000011921,
+              9119.300000011921,
+              9142.399999976158,
+              9139.100000023842,
+              9339.199999988079
+            ]
+          }
+        ],
+        "questionSweep": [
+          {
+            "questions": 1,
+            "inputTokens": 153,
+            "millis": [
+              157.09999999403954,
+              157.19999998807907,
+              156.60000002384186,
+              156.7999999821186,
+              158.2000000178814,
+              158.39999997615814,
+              157.60000002384186,
+              157.89999997615814,
+              157,
+              155.5
+            ]
+          },
+          {
+            "questions": 2,
+            "inputTokens": 243,
+            "millis": [
+              245.90000000596046,
+              248.09999999403954,
+              251.40000000596046,
+              253.09999999403954,
+              252.30000001192093,
+              250.5,
+              248.19999998807907,
+              250.40000000596046,
+              252.40000000596046,
+              252
+            ]
+          },
+          {
+            "questions": 4,
+            "inputTokens": 332,
+            "millis": [
+              384.59999999403954,
+              388.90000000596046,
+              388.2000000178814,
+              391.39999997615814,
+              397.10000002384186,
+              389,
+              391.09999999403954,
+              380.09999999403954,
+              378.80000001192093,
+              381.69999998807907
+            ]
+          },
+          {
+            "questions": 7,
+            "inputTokens": 464,
+            "millis": [
+              572.5,
+              571.9000000059605,
+              566,
+              568.4000000059605,
+              569.4000000059605,
+              568.6999999880791,
+              568.3000000119209,
+              581.5,
+              577.5999999940395,
+              595.5
+            ]
+          }
+        ]
+      }
+    ],
+    "reference": [
+      {
+        "name": "billing",
+        "expected": [
+          0.9578903913497925,
+          0.017673522233963013,
+          0.024436105042696
+        ],
+        "actual": [
+          0.9484197633268919,
+          0.019920835212547876,
+          0.03165940146056016
+        ]
+      },
+      {
+        "name": "technical",
+        "expected": [
+          0.007196684833616018,
+          0.9860249161720276,
+          0.0067783622071146965
+        ],
+        "actual": [
+          0.009391495942920406,
+          0.981512816342619,
+          0.009095687714460505
+        ]
+      },
+      {
+        "name": "score-low",
+        "expected": [
+          0.9200676083564758,
+          0.042872533202171326,
+          0.03705981746315956
+        ],
+        "actual": [
+          0.8896980417407391,
+          0.06491738775256815,
+          0.04538457050669294
+        ]
+      },
+      {
+        "name": "score-high",
+        "expected": [
+          0.010528875514864922,
+          0.011660789139568806,
+          0.977810263633728
+        ],
+        "actual": [
+          0.011162908100230677,
+          0.01527258537773935,
+          0.97356450652203
+        ]
+      },
+      {
+        "name": "assess-yes",
+        "expected": [
+          0.28401920199394226,
+          0.7159808278083801
+        ],
+        "actual": [
+          0.244544429538951,
+          0.755455570461049
+        ]
+      },
+      {
+        "name": "assess-no",
+        "expected": [
+          0.6834662556648254,
+          0.3165336847305298
+        ],
+        "actual": [
+          0.6885285291040183,
+          0.3114714708959817
+        ]
+      }
+    ]
+  }
+}

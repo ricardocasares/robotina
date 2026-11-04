@@ -1,0 +1,516 @@
+{
+  "id": "whatsapp-es",
+  "description": "Twenty Spanish WhatsApp messages of a small business, synthetic, labelled by hand. The milestone 0 spike of apps/web/CLASSIFICATION.md, with its best state shape: the full JSON state, questions that name message.",
+  "sweeps": {
+    "stateLines": [1, 8, 32, 64, 128, 256],
+    "questionCounts": [1, 2, 4, 7],
+    "iterations": 10
+  },
+  "questions": {
+    "area": {
+      "kind": "classify",
+      "instructions": "¿A qué área del negocio corresponde message?",
+      "criteria": {
+        "contabilidad": "Facturas, pagos, comprobantes, reembolsos, impuestos, gastos",
+        "soporte": "Problemas técnicos, errores, cómo usar el producto",
+        "ventas": "Precios, planes, cotizaciones, demos, clientes nuevos"
+      }
+    },
+    "areaWithCatchAll": {
+      "kind": "classify",
+      "instructions": "¿A qué área del negocio corresponde message?",
+      "criteria": {
+        "contabilidad": "Facturas, pagos, comprobantes, reembolsos, impuestos, gastos",
+        "soporte": "Problemas técnicos, errores, cómo usar el producto",
+        "ventas": "Precios, planes, cotizaciones, demos, clientes nuevos",
+        "otro": "Saludos, charla personal, felicitaciones, noticias; nada que ver con facturas, soporte ni ventas"
+      }
+    },
+    "urgency4": {
+      "kind": "rate",
+      "instructions": "¿Qué tan urgente es message?",
+      "criteria": [
+        { "label": "baja", "description": "Puede esperar varios días" },
+        { "label": "media", "description": "Conviene responder hoy" },
+        {
+          "label": "alta",
+          "description": "Necesita respuesta en pocas horas"
+        },
+        {
+          "label": "urgente",
+          "description": "Hay que atenderlo ahora mismo: hay plazos, pérdidas o reclamos en juego"
+        }
+      ]
+    },
+    "urgency3": {
+      "kind": "rate",
+      "instructions": "¿Qué tan urgente es message?",
+      "criteria": [
+        { "label": "baja", "description": "Puede esperar varios días" },
+        { "label": "media", "description": "Conviene responder hoy" },
+        {
+          "label": "alta",
+          "description": "Hay que atenderlo ahora: plazos, pérdidas o reclamos en juego"
+        }
+      ]
+    },
+    "urgencyTime": {
+      "kind": "rate",
+      "instructions": "¿Cuánto puede esperar la respuesta a message?",
+      "criteria": [
+        { "label": "dias", "description": "Varios días" },
+        { "label": "hoy", "description": "Hasta el final del día" },
+        { "label": "horas", "description": "Unas pocas horas" },
+        {
+          "label": "ahora",
+          "description": "Nada: hay que responder ahora mismo"
+        }
+      ]
+    },
+    "business": {
+      "kind": "probability",
+      "instructions": "¿message trata sobre el negocio (facturas, pagos, soporte técnico, precios o planes)?"
+    },
+    "needsHuman": {
+      "kind": "probability",
+      "instructions": "¿message necesita que una persona del equipo intervenga personalmente?",
+      "criteria": {
+        "true": "Pide hablar con alguien, reclama con enojo, o toca una decisión que sólo el dueño puede tomar (precios, legal, quejas)",
+        "false": "Una respuesta automática o un asistente puede resolverlo"
+      }
+    }
+  },
+  "samples": [
+    {
+      "id": "factura-mal",
+      "state": {
+        "chat": { "name": "Lucía", "kind": "Person" },
+        "earlier": [],
+        "message": {
+          "from": "Lucía",
+          "text": "Hola! Me llegó la factura de octubre pero el total está mal, habíamos acordado 12 mil no 15. Lo necesito corregido hoy porque cierro el mes",
+          "sentAt": "2026-11-03 09:14"
+        }
+      },
+      "labels": {
+        "area": "contabilidad",
+        "areaWithCatchAll": "contabilidad",
+        "urgency4": "urgente",
+        "urgency3": "alta",
+        "urgencyTime": "ahora",
+        "business": "yes",
+        "needsHuman": "yes"
+      }
+    },
+    {
+      "id": "error-login",
+      "state": {
+        "chat": { "name": "Martín", "kind": "Person" },
+        "earlier": [],
+        "message": {
+          "from": "Martín",
+          "text": "Buenas, no me anda el sistema, me tira error al iniciar sesión desde esta mañana",
+          "sentAt": "2026-11-03 09:14"
+        }
+      },
+      "labels": {
+        "area": "soporte",
+        "areaWithCatchAll": "soporte",
+        "urgency4": "alta",
+        "urgency3": "alta",
+        "urgencyTime": "horas",
+        "business": "yes",
+        "needsHuman": "no"
+      }
+    },
+    {
+      "id": "precio-plan",
+      "state": {
+        "chat": { "name": "Sofía", "kind": "Person" },
+        "earlier": [],
+        "message": {
+          "from": "Sofía",
+          "text": "Qué precio tiene el plan mensual para 5 usuarios?",
+          "sentAt": "2026-11-03 09:14"
+        }
+      },
+      "labels": {
+        "area": "ventas",
+        "areaWithCatchAll": "ventas",
+        "urgency4": "media",
+        "urgency3": "media",
+        "urgencyTime": "hoy",
+        "business": "yes",
+        "needsHuman": "no"
+      }
+    },
+    {
+      "id": "cumple",
+      "state": {
+        "chat": { "name": "Tía Marta", "kind": "Person" },
+        "earlier": [],
+        "message": {
+          "from": "Tía Marta",
+          "text": "Feliz cumple Ricardo!! 🎉 que la pases genial",
+          "sentAt": "2026-11-03 09:14"
+        }
+      },
+      "labels": {
+        "areaWithCatchAll": "otro",
+        "urgency4": "baja",
+        "urgency3": "baja",
+        "urgencyTime": "dias",
+        "business": "no",
+        "needsHuman": "no"
+      }
+    },
+    {
+      "id": "reclamo-sin-respuesta",
+      "state": {
+        "chat": { "name": "Jorge", "kind": "Person" },
+        "earlier": [],
+        "message": {
+          "from": "Jorge",
+          "text": "Necesito hablar con alguien YA, es la tercera vez que les escribo y nadie responde",
+          "sentAt": "2026-11-03 09:14"
+        }
+      },
+      "labels": {
+        "areaWithCatchAll": "otro",
+        "urgency4": "urgente",
+        "urgency3": "alta",
+        "urgencyTime": "ahora",
+        "business": "no",
+        "needsHuman": "yes"
+      }
+    },
+    {
+      "id": "comprobante",
+      "state": {
+        "chat": { "name": "Carla", "kind": "Person" },
+        "earlier": [],
+        "message": {
+          "from": "Carla",
+          "text": "Me podés pasar el comprobante de la transferencia de ayer? lo necesita mi contador",
+          "sentAt": "2026-11-03 09:14"
+        }
+      },
+      "labels": {
+        "area": "contabilidad",
+        "areaWithCatchAll": "contabilidad",
+        "urgency4": "media",
+        "urgency3": "media",
+        "urgencyTime": "hoy",
+        "business": "yes",
+        "needsHuman": "no"
+      }
+    },
+    {
+      "id": "integracion-mercado-pago",
+      "state": {
+        "chat": { "name": "Diego", "kind": "Person" },
+        "earlier": [],
+        "message": {
+          "from": "Diego",
+          "text": "Hola, quería saber si hacen integraciones con Mercado Pago",
+          "sentAt": "2026-11-03 09:14"
+        }
+      },
+      "labels": {
+        "area": "ventas",
+        "areaWithCatchAll": "ventas",
+        "urgency4": "baja",
+        "urgency3": "baja",
+        "urgencyTime": "dias",
+        "business": "yes",
+        "needsHuman": "no"
+      }
+    },
+    {
+      "id": "reporte-no-carga",
+      "state": {
+        "chat": { "name": "Valentina", "kind": "Person" },
+        "earlier": [],
+        "message": {
+          "from": "Valentina",
+          "text": "El reporte de ventas no carga, queda la ruedita girando. Probé en Chrome y Firefox",
+          "sentAt": "2026-11-03 09:14"
+        }
+      },
+      "labels": {
+        "area": "soporte",
+        "areaWithCatchAll": "soporte",
+        "urgency4": "media",
+        "urgency3": "media",
+        "urgencyTime": "hoy",
+        "business": "yes",
+        "needsHuman": "no"
+      }
+    },
+    {
+      "id": "ok-dale",
+      "state": {
+        "chat": { "name": "Pablo", "kind": "Person" },
+        "earlier": [
+          { "from": "Pablo", "text": "Pudiste ver lo del presupuesto?" },
+          {
+            "from": "You",
+            "text": "Sí, te mando el presupuesto actualizado mañana a primera hora"
+          }
+        ],
+        "message": {
+          "from": "Pablo",
+          "text": "ok dale, gracias",
+          "sentAt": "2026-11-03 09:14"
+        }
+      },
+      "labels": {
+        "area": "ventas",
+        "areaWithCatchAll": "ventas",
+        "urgency4": "baja",
+        "urgency3": "baja",
+        "urgencyTime": "dias",
+        "business": "yes",
+        "needsHuman": "no"
+      }
+    },
+    {
+      "id": "reembolso-defensa-consumidor",
+      "state": {
+        "chat": { "name": "Romina", "kind": "Person" },
+        "earlier": [],
+        "message": {
+          "from": "Romina",
+          "text": "Todavía no me acreditaron el reembolso, pasaron 15 días. Si no está mañana hago el reclamo en Defensa del Consumidor",
+          "sentAt": "2026-11-03 09:14"
+        }
+      },
+      "labels": {
+        "area": "contabilidad",
+        "areaWithCatchAll": "contabilidad",
+        "urgency4": "urgente",
+        "urgency3": "alta",
+        "urgencyTime": "ahora",
+        "business": "yes",
+        "needsHuman": "yes"
+      }
+    },
+    {
+      "id": "papeles-afip",
+      "state": {
+        "chat": { "name": "Hernán", "kind": "Person" },
+        "earlier": [],
+        "message": {
+          "from": "Hernán",
+          "text": "Mañana a las 10 les paso a dejar los papeles de la AFIP, están?",
+          "sentAt": "2026-11-03 09:14"
+        }
+      },
+      "labels": {
+        "area": "contabilidad",
+        "areaWithCatchAll": "contabilidad",
+        "urgency4": "media",
+        "urgency3": "media",
+        "urgencyTime": "hoy",
+        "business": "yes",
+        "needsHuman": "no"
+      }
+    },
+    {
+      "id": "tienda-caida",
+      "state": {
+        "chat": { "name": "Gastón", "kind": "Person" },
+        "earlier": [],
+        "message": {
+          "from": "Gastón",
+          "text": "se cayó todo, ningún cliente puede comprar en la tienda, estamos perdiendo ventas cada minuto",
+          "sentAt": "2026-11-03 09:14"
+        }
+      },
+      "labels": {
+        "area": "soporte",
+        "areaWithCatchAll": "soporte",
+        "urgency4": "urgente",
+        "urgency3": "alta",
+        "urgencyTime": "ahora",
+        "business": "yes",
+        "needsHuman": "yes"
+      }
+    },
+    {
+      "id": "agendar-demo",
+      "state": {
+        "chat": { "name": "Florencia", "kind": "Person" },
+        "earlier": [],
+        "message": {
+          "from": "Florencia",
+          "text": "Buen día, me gustaría agendar una demo para mi equipo la semana que viene",
+          "sentAt": "2026-11-03 09:14"
+        }
+      },
+      "labels": {
+        "area": "ventas",
+        "areaWithCatchAll": "ventas",
+        "urgency4": "media",
+        "urgency3": "media",
+        "urgencyTime": "hoy",
+        "business": "yes",
+        "needsHuman": "no"
+      }
+    },
+    {
+      "id": "nota-clarin",
+      "state": {
+        "chat": { "name": "Nico", "kind": "Person" },
+        "earlier": [],
+        "message": {
+          "from": "Nico",
+          "text": "Les dejo el link de la nota que salió en Clarín sobre ustedes, felicitaciones!",
+          "sentAt": "2026-11-03 09:14"
+        }
+      },
+      "labels": {
+        "areaWithCatchAll": "otro",
+        "urgency4": "baja",
+        "urgency3": "baja",
+        "urgencyTime": "dias",
+        "business": "no",
+        "needsHuman": "no"
+      }
+    },
+    {
+      "id": "cambiar-contrasena",
+      "state": {
+        "chat": { "name": "Ana", "kind": "Person" },
+        "earlier": [],
+        "message": {
+          "from": "Ana",
+          "text": "Cómo hago para cambiar la contraseña? no encuentro la opción",
+          "sentAt": "2026-11-03 09:14"
+        }
+      },
+      "labels": {
+        "area": "soporte",
+        "areaWithCatchAll": "soporte",
+        "urgency4": "baja",
+        "urgency3": "baja",
+        "urgencyTime": "dias",
+        "business": "yes",
+        "needsHuman": "no"
+      }
+    },
+    {
+      "id": "carta-documento",
+      "state": {
+        "chat": { "name": "Esteban", "kind": "Person" },
+        "earlier": [],
+        "message": {
+          "from": "Esteban",
+          "text": "Nos llegó una carta documento de un proveedor por una factura impaga, necesito que lo veas vos personalmente",
+          "sentAt": "2026-11-03 09:14"
+        }
+      },
+      "labels": {
+        "area": "contabilidad",
+        "areaWithCatchAll": "contabilidad",
+        "urgency4": "urgente",
+        "urgency3": "alta",
+        "urgencyTime": "ahora",
+        "business": "yes",
+        "needsHuman": "yes"
+      }
+    },
+    {
+      "id": "si-ese",
+      "state": {
+        "chat": { "name": "Julieta", "kind": "Person" },
+        "earlier": [
+          {
+            "from": "Julieta",
+            "text": "Quiero pasar al plan con soporte prioritario"
+          },
+          { "from": "You", "text": "¿Te referís al plan Pro o al Business?" },
+          { "from": "Julieta", "text": "el que tiene soporte prioritario" },
+          { "from": "You", "text": "Ese es el Business, ¿lo paso?" }
+        ],
+        "message": {
+          "from": "Julieta",
+          "text": "si, ese",
+          "sentAt": "2026-11-03 09:14"
+        }
+      },
+      "labels": {
+        "area": "ventas",
+        "areaWithCatchAll": "ventas",
+        "urgency4": "media",
+        "urgency3": "media",
+        "urgencyTime": "hoy",
+        "business": "yes",
+        "needsHuman": "no"
+      }
+    },
+    {
+      "id": "cotizar-licencias",
+      "state": {
+        "chat": { "name": "María (TechSur)", "kind": "Person" },
+        "earlier": [],
+        "message": {
+          "from": "María (TechSur)",
+          "text": "Hola, soy María de Recursos Humanos de TechSur. Queremos cotizar 40 licencias con facturación anual",
+          "sentAt": "2026-11-03 09:14"
+        }
+      },
+      "labels": {
+        "area": "ventas",
+        "areaWithCatchAll": "ventas",
+        "urgency4": "alta",
+        "urgency3": "alta",
+        "urgencyTime": "horas",
+        "business": "yes",
+        "needsHuman": "no"
+      }
+    },
+    {
+      "id": "quiero-una-persona",
+      "state": {
+        "chat": { "name": "Raúl", "kind": "Person" },
+        "earlier": [],
+        "message": {
+          "from": "Raúl",
+          "text": "no entiendo nada de lo que me explicaron, quiero que me llame una persona",
+          "sentAt": "2026-11-03 09:14"
+        }
+      },
+      "labels": {
+        "area": "soporte",
+        "areaWithCatchAll": "soporte",
+        "urgency4": "alta",
+        "urgency3": "alta",
+        "urgencyTime": "horas",
+        "business": "yes",
+        "needsHuman": "yes"
+      }
+    },
+    {
+      "id": "ticket-cena",
+      "state": {
+        "chat": { "name": "Leo", "kind": "Person" },
+        "earlier": [],
+        "message": {
+          "from": "Leo",
+          "text": "Les mando la foto del ticket de la cena, es para rendir gastos",
+          "sentAt": "2026-11-03 09:14"
+        }
+      },
+      "labels": {
+        "area": "contabilidad",
+        "areaWithCatchAll": "contabilidad",
+        "urgency4": "baja",
+        "urgency3": "baja",
+        "urgencyTime": "dias",
+        "business": "yes",
+        "needsHuman": "no"
+      }
+    }
+  ]
+}

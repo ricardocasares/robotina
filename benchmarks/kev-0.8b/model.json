@@ -1,0 +1,8 @@
+{
+  "id": "kev-0.8b",
+  "name": "kev 0.8B",
+  "kind": "decision",
+  "runtime": "kev-rows",
+  "repo": "midudev/kev-0.8b-ONNX",
+  "revision": "bcf43117b80476cfaf6785bfe3bd2b89ea32518e"
+}

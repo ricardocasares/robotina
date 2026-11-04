@@ -5,7 +5,8 @@
   "packageManager": "bun@1.4.4",
   "workspaces": [
     "apps/*",
-    "packages/*"
+    "packages/*",
+    "benchmarks/*"
   ],
   "scripts": {
     "dev": "turbo run dev",
@@ -14,6 +15,10 @@
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
     "lint": "turbo run lint",
+    "bench": "turbo run bench:decision bench:language --concurrency=1 --ui=stream",
+    "bench:rerun": "ROBOTINA_BENCH_FORCE=1 turbo run bench:decision bench:language --force --concurrency=1 --ui=stream",
+    "bench:report": "bun packages/benchmarks/src/cli.ts report",
+    "bench:add": "bun packages/benchmarks/src/cli.ts add",
     "lint:patch": "bun run --cwd apps/web effect-tsgo patch --no-typescript --oxlint",
     "format": "oxfmt --disable-nested-config",
     "format:check": "oxfmt --check --disable-nested-config"

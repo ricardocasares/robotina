@@ -1,0 +1,63 @@
+{
+  "source": "Probabilities of the original fp32 PyTorch checkpoint, jaredpalmer/kev-0.8b at bf75a6a8848ea6960ff2ed108d9ed44c2941174f, from reference_cases.json in elbruno/kev-0.8b-onnx (Apache-2.0).",
+  "cases": [
+    {
+      "name": "billing",
+      "state": "I need help with a billing problem.",
+      "instructions": "Which team should handle this support ticket?",
+      "options": [
+        "Billing / Refunds: Payment, invoice and refund problems",
+        "TECH.support: Software bugs, outages and API errors",
+        "sales: Pricing, upgrades and new purchases"
+      ],
+      "probabilities": [
+        0.9578903913497925, 0.017673522233963013, 0.024436105042696
+      ]
+    },
+    {
+      "name": "technical",
+      "state": "I need help with a technical problem.",
+      "instructions": "Which team should handle this support ticket?",
+      "options": [
+        "Billing / Refunds: Payment, invoice and refund problems",
+        "TECH.support: Software bugs, outages and API errors",
+        "sales: Pricing, upgrades and new purchases"
+      ],
+      "probabilities": [
+        0.007196684833616018, 0.9860249161720276, 0.0067783622071146965
+      ]
+    },
+    {
+      "name": "score-low",
+      "state": "The product arrived undamaged.",
+      "instructions": "How damaged is the product?",
+      "options": ["Undamaged", "Minor damage", "Destroyed"],
+      "probabilities": [
+        0.9200676083564758, 0.042872533202171326, 0.03705981746315956
+      ]
+    },
+    {
+      "name": "score-high",
+      "state": "The product arrived destroyed.",
+      "instructions": "How damaged is the product?",
+      "options": ["Undamaged", "Minor damage", "Destroyed"],
+      "probabilities": [
+        0.010528875514864922, 0.011660789139568806, 0.977810263633728
+      ]
+    },
+    {
+      "name": "assess-yes",
+      "state": "The product arrived destroyed.",
+      "instructions": "The product is damaged.",
+      "options": ["no", "yes"],
+      "probabilities": [0.28401920199394226, 0.7159808278083801]
+    },
+    {
+      "name": "assess-no",
+      "state": "The product arrived undamaged.",
+      "instructions": "The product is damaged.",
+      "options": ["no", "yes"],
+      "probabilities": [0.6834662556648254, 0.3165336847305298]
+    }
+  ]
+}
