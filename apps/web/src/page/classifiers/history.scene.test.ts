@@ -289,7 +289,7 @@ describe('the range', () => {
       expect(role('option', { name: 'Last week' })).toExist(),
       expect(role('option', { name: 'Last month' })).toExist(),
       expect(role('option', { name: 'Everything' })).toExist(),
-      expect(rangeSelect).toHaveValue('days:7'),
+      expect(rangeSelect).toHaveValue('hours:1'),
     )
   })
 
@@ -734,7 +734,7 @@ describe('a run in progress', () => {
       expect(stopButton).not.toExist(),
       expect(
         text(
-          `Last run: last week, 128 messages, stopped ${longDate(NOW + 120)} ${clock(NOW + 120)}`,
+          `Last run: last hour, 128 messages, stopped ${longDate(NOW + 120)} ${clock(NOW + 120)}`,
         ),
       ).toExist(),
       expect(text('Counting…')).toExist(),
@@ -782,7 +782,7 @@ describe('after a run', () => {
       given(afterRun()),
       expect(
         text(
-          `Last run: last week, 128 messages, finished ${longDate(finishedAt)} ${clock(finishedAt)}`,
+          `Last run: last hour, 128 messages, finished ${longDate(finishedAt)} ${clock(finishedAt)}`,
         ),
       ).toExist(),
       expect(stopButton).not.toExist(),

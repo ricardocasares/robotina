@@ -2010,7 +2010,7 @@ corrected. What it adds:
   export const RunId = Schema.String
   export const Range = defineTaggedUnion({ Hours: { hours }, Days: { days }, All: {} })
   export const RANGES // 1 hour, 6 hours, 1 day, 7 days, 30 days, everything
-  export const DEFAULT_RANGE // 7 days
+  export const DEFAULT_RANGE // 1 hour
   export const rangeKey, findRange, rangeLabel // 'hours:6' / 'days:7' / 'all'; 'Last 6 hours', 'Last week', 'Everything'
   export const sinceOf: (range, nowSeconds) => number // 0 for All
   export const Status = defineTaggedUnion({ Running: {}, Done: { finishedAt }, Stopped: { stoppedAt } })

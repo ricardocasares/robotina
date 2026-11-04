@@ -31,7 +31,7 @@ export const RANGES: ReadonlyArray<Range> = [
   Range.All(),
 ]
 
-export const DEFAULT_RANGE: Range = Range.Days({ days: 7 })
+export const DEFAULT_RANGE: Range = Range.Hours({ hours: 1 })
 
 const SECONDS_PER_HOUR = 3_600
 

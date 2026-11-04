@@ -30,7 +30,7 @@ const urgent = Option.getOrThrow(Array.get(FIXTURE_CLASSIFIERS, 1))
 const NOW = 1_700_000_000
 
 describe('ranges', () => {
-  test('offers from an hour up to everything, the week by default', () => {
+  test('offers from an hour up to everything, the hour by default', () => {
     expect(RANGES.map(rangeLabel)).toEqual([
       'Last hour',
       'Last 6 hours',
@@ -39,7 +39,7 @@ describe('ranges', () => {
       'Last month',
       'Everything',
     ])
-    expect(DEFAULT_RANGE).toEqual(Range.Days({ days: 7 }))
+    expect(DEFAULT_RANGE).toEqual(Range.Hours({ hours: 1 }))
   })
 
   test('a span not offered still reads in days', () => {
