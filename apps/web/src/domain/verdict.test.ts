@@ -10,6 +10,7 @@ import {
   maybeConfidence,
   maybeRating,
   strengthOf,
+  topLabelOf,
 } from './verdict'
 
 const choice = Kind.Choice({ options: [] })
@@ -107,6 +108,55 @@ describe('the chip of an answer', () => {
 const option = (label: string) => ({
   label,
   maybeDescription: Option.none<string>(),
+})
+
+describe('topLabelOf', () => {
+  it('is the most probable option, whichever label the provider picked', () => {
+    expect(
+      topLabelOf(
+        Answer.Choice({
+          label: 'soporte',
+          probabilities: { soporte: 0.3, ventas: 0.7 },
+          confidence: 0.4,
+        }),
+      ),
+    ).toBe('ventas')
+  })
+
+  it('keeps the label on a tie, and without probabilities', () => {
+    expect(
+      topLabelOf(
+        Answer.Choice({
+          label: 'ventas',
+          probabilities: { soporte: 0.5, ventas: 0.5 },
+          confidence: 0,
+        }),
+      ),
+    ).toBe('ventas')
+    expect(
+      topLabelOf(
+        Answer.Choice({ label: 'ventas', probabilities: {}, confidence: 0 }),
+      ),
+    ).toBe('ventas')
+  })
+
+  it('is the most probable level of a scale', () => {
+    expect(
+      topLabelOf(
+        Answer.Score({
+          rating: 1.2,
+          label: 'media',
+          probabilities: { baja: 0.2, media: 0.5, alta: 0.3 },
+          confidence: 0.4,
+        }),
+      ),
+    ).toBe('media')
+  })
+
+  it('is yes from one half up, no below', () => {
+    expect(topLabelOf(Answer.YesNo({ probability: 0.5 }))).toBe('yes')
+    expect(topLabelOf(Answer.YesNo({ probability: 0.49 }))).toBe('no')
+  })
 })
 
 describe('distribution', () => {

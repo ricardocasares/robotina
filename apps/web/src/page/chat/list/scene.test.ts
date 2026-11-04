@@ -4,7 +4,6 @@ import {
   type Locator,
   Mount,
   all,
-  change,
   click,
   expect,
   expectAll,
@@ -23,8 +22,14 @@ import {
 import { modifyFields } from 'foldkit/struct'
 import { describe, expect as expectValue, test } from 'vitest'
 
-import { AnchorPopover, PortalPopoverBackdrop } from '@foldkit/ui/popover'
-import { Animation, Popover } from '@robotina/ui'
+import {
+  AnchorMenu,
+  DetectMovementOrAnimationEnd,
+  FocusButton,
+  FocusItems,
+  PortalMenuBackdrop,
+} from '@foldkit/ui/menu'
+import { Animation, Menu } from '@robotina/ui'
 
 import { FIXTURE_CLASSIFIERS } from '../../../classification/fixture'
 import * as Chat from '../../../domain/chat'
@@ -37,10 +42,10 @@ import {
 import {
   type Classifier,
   type ClassifierId,
+  Kind,
   findById,
 } from '../../../domain/classifier'
 import { answerHue } from '../../../domain/classifierColor'
-import * as ClassifierFilter from '../../../domain/classifierFilter'
 import * as Contact from '../../../domain/contact'
 import * as Directory from '../../../domain/directory'
 import { listLabel } from '../../../domain/messageTime'
@@ -960,25 +965,26 @@ const classifierView = sceneView({
   latestByChat,
 })
 
-const filterButton = role('button', { name: 'Filter' })
+const classifierBar = role('group', { name: 'Filter by classifier' })
 
-const classifierSelect = role('combobox', { name: 'Classifier' })
+const areaMenuButton = role('button', { name: 'Área' })
 
-const targetSelect = role('combobox', { name: 'Show' })
+const urgentToggle = role('button', { name: 'Urgente' })
 
-const clearFilterButton = role('button', { name: 'Clear the verdict filter' })
+const menuItem = (name: string) => role('menuitem', { name })
 
 const acknowledgeAnchor = Mount.resolve(
-  AnchorPopover,
-  Popover.Message.CompletedAnchorPopover(),
+  AnchorMenu,
+  Menu.Message.CompletedAnchorMenu(),
 )
 
 const acknowledgeBackdrop = Mount.resolve(
-  PortalPopoverBackdrop,
-  Popover.Message.CompletedPortalPopoverBackdrop(),
+  PortalMenuBackdrop,
+  Menu.Message.CompletedPortalMenuBackdrop(),
 )
 
 const settledOpening = Command.resolveAll(
+  [FocusItems, Menu.Message.CompletedFocusItems()],
   [
     Animation.WaitForPaint,
     Animation.Message.CompletedWaitForPaint({ generation: 1 }),
@@ -989,194 +995,327 @@ const settledOpening = Command.resolveAll(
   ],
 )
 
+const settledClosing = Command.resolveAll(
+  [FocusButton, Menu.Message.CompletedFocusButton()],
+  [
+    Animation.WaitForPaint,
+    Animation.Message.CompletedWaitForPaint({ generation: 2 }),
+  ],
+  [
+    DetectMovementOrAnimationEnd,
+    Menu.Message.GotAnimationMessage({
+      message: Animation.Message.EndedAnimation({ generation: 2 }),
+    }),
+  ],
+)
+
+const openedMenu = [
+  settledOpening,
+  acknowledgeAnchor,
+  acknowledgeBackdrop,
+] as const
+
+// NOTE: `Mount.expectEnded` consumes its matchers, so each scene needs its own step.
+const closedMenu = () =>
+  [settledClosing, Mount.expectEnded(AnchorMenu, PortalMenuBackdrop)] as const
+
 const classifierOf = (id: ClassifierId): Classifier =>
   Option.getOrThrow(findById(FIXTURE_CLASSIFIERS, id))
 
-const filtered = (id: ClassifierId, label: string) => {
-  const classifier = classifierOf(id)
-
-  return modifyFields(init(), {
-    maybeClassifierFilter: () =>
-      Option.some(
-        ClassifierFilter.withTarget(
-          ClassifierFilter.fresh(classifier),
-          ClassifierFilter.Target.Label({ label }),
-        ),
-      ),
+const filtered = (id: ClassifierId, answer: string) =>
+  modifyFields(init(), {
+    classifierFilters: () => [{ classifierId: id, answer }],
   })
-}
 
-describe('the verdict filter', () => {
-  test('has a Filter button that is disabled while there are no classifiers', () => {
+const area = classifierOf('area')
+
+const answerHueOf = (label: string): number => answerHue(area, label)
+
+describe('the classifier bar', () => {
+  test('is absent while there are no classifiers', () => {
     scene(
       { update, view: sceneView() },
       given(init()),
-      expect(filterButton).toBeDisabled(),
+      expect(classifierBar).toBeAbsent(),
     )
+  })
 
+  test('has a button for each classifier, by name, and every chat while nothing is on', () => {
     scene(
       { update, view: classifierView },
       given(init()),
-      expect(filterButton).toBeEnabled(),
-      expect(filterButton).not.toHaveAttr('data-active'),
-      expect(text('Filter by verdict')).toBeAbsent(),
+      expect(classifierBar).toExist(),
+      expectAll(all.role('button', { name: 'Área' })).toHaveCount(1),
+      expect(role('button', { name: 'Necesita persona' })).toExist(),
+      expect(urgentToggle).toExist(),
+      expect(within(classifierBar, role('button'))).toHaveText('Área'),
       expectAll(rows).toHaveCount(4),
+      expect(text('Verdict')).toBeAbsent(),
     )
   })
 
-  test('opens a popover with the classifier select alone while no filter is set', () => {
+  test('shares one row with the filter chips, which scrolls sideways instead of wrapping', () => {
+    const row = first(
+      filter(all.selector('.overflow-x-auto'), {
+        has: role('group', { name: 'Filter chats' }),
+      }),
+    )
+
     scene(
       { update, view: classifierView },
       given(init()),
-      click(filterButton),
-      settledOpening,
-      acknowledgeAnchor,
-      acknowledgeBackdrop,
-      expect(text('Filter by verdict')).toExist(),
-      expect(classifierSelect).toHaveValue(''),
-      expect(targetSelect).toBeAbsent(),
-      expect(role('slider')).toBeAbsent(),
+      expect(within(row, classifierBar)).toExist(),
+      expect(row).toHaveClass('flex'),
+      expect(row).not.toHaveClass('flex-wrap'),
     )
   })
 
-  test('selecting a classifier shows its first target, then Show and the slider', () => {
-    scene(
-      { update, view: classifierView },
-      given(init()),
-      click(filterButton),
-      settledOpening,
-      acknowledgeAnchor,
-      acknowledgeBackdrop,
-      change(classifierSelect, 'area'),
-      expect(filterButton).toHaveAttr('data-active', ''),
-      expect(classifierSelect).toHaveValue('area'),
-      expect(targetSelect).toHaveValue('label:contabilidad'),
-      expect(role('slider', { name: 'At least' })).toHaveAttr(
-        'aria-valuenow',
-        '60',
-      ),
-      expect(text('Área: contabilidad ≥ 60%')).toExist(),
-      expectAll(rows).toHaveCount(0),
-      expect(text('No chats match')).toExist(),
-      change(targetSelect, 'label:ventas'),
-      expect(text('Área: ventas ≥ 60%')).toExist(),
-      expectAll(rows).toHaveCount(1),
-      expect(titleAt(0)).toHaveText('Ana Souza'),
+  test('spaces its buttons like the chips and draws them alike, off and on', () => {
+    const row = first(
+      filter(all.selector('.overflow-x-auto'), {
+        has: role('group', { name: 'Filter chats' }),
+      }),
     )
-  })
+    const chip = role('button', { name: 'Archived' })
+    const ventasButton = role('button', { name: 'Área: ventas' })
 
-  test('keeps the chats whose latest verdict matches and shows it on the row', () => {
     scene(
       { update, view: classifierView },
       given(filtered('area', 'ventas')),
-      expect(text('Área: ventas ≥ 60%')).toExist(),
-      expectAll(rows).toHaveCount(1),
-      expect(titleAt(0)).toHaveText('Ana Souza'),
-      expect(inRow('Ana Souza', text('Área: ventas 80%'))).toExist(),
-      expect(inRow('Ana Souza', text('Verdict'))).toExist(),
+      expect(row).toHaveClass('gap-1'),
+      expect(classifierBar).toHaveClass('gap-1'),
+      expect(role('group', { name: 'Filter chats' })).toHaveClass('gap-1'),
+      expect(chip).toHaveClass('border-input'),
+      expect(chip).toHaveClass('bg-transparent'),
+      expect(chip).toHaveClass('text-[0.625rem]'),
+      expect(chip).toHaveClass('rounded-[min(var(--radius-md),8px)]'),
+      expect(urgentToggle).toHaveClass('border-input'),
+      expect(urgentToggle).toHaveClass('bg-transparent'),
+      expect(urgentToggle).toHaveClass('dark:bg-transparent'),
+      expect(urgentToggle).toHaveClass('text-[0.625rem]'),
+      expect(urgentToggle).toHaveClass('rounded-[min(var(--radius-md),8px)]'),
+      expect(ventasButton).toHaveClass('text-[0.625rem]'),
+      expect(ventasButton).toHaveClass('rounded-[min(var(--radius-md),8px)]'),
+      expect(ventasButton).toHaveClass('bg-tint-soft'),
     )
+  })
+})
+
+describe('the menu of a list or a scale', () => {
+  test('opens from a button named after the classifier, with its answers', () => {
+    scene(
+      { update, view: classifierView },
+      given(init()),
+      expect(areaMenuButton).toHaveAttr('aria-haspopup', 'menu'),
+      expect(areaMenuButton).toHaveClass('border-input'),
+      click(areaMenuButton),
+      ...openedMenu,
+      expect(menuItem('contabilidad')).toExist(),
+      expect(menuItem('soporte')).toExist(),
+      expect(menuItem('ventas')).toExist(),
+      expect(menuItem('Clear')).toBeAbsent(),
+    )
+  })
+
+  test('shows each answer with its colour', () => {
+    scene(
+      { update, view: classifierView },
+      given(init()),
+      click(areaMenuButton),
+      ...openedMenu,
+      expect(
+        within(menuItem('ventas'), selector('[data-slot="tint-dot"]')),
+      ).toHaveStyle('--tint-hue', `${answerHueOf('ventas')}`),
+      expect(
+        within(menuItem('soporte'), selector('[data-slot="tint-dot"]')),
+      ).toHaveStyle('--tint-hue', `${answerHueOf('soporte')}`),
+    )
+
+    expectValue(answerHueOf('soporte')).not.toBe(answerHueOf('ventas'))
+  })
+
+  test('lists the levels of a scale, each on its own', () => {
+    const priority: Classifier = {
+      ...area,
+      id: 'priority',
+      name: 'Prioridad',
+      kind: Kind.Score({
+        levels: [
+          { label: 'baja', maybeDescription: Option.none() },
+          { label: 'media', maybeDescription: Option.none() },
+          { label: 'alta', maybeDescription: Option.none() },
+        ],
+      }),
+    }
+
+    scene(
+      { update, view: sceneView({ classifiers: [priority], latestByChat }) },
+      given(init()),
+      click(role('button', { name: 'Prioridad' })),
+      ...openedMenu,
+      expect(menuItem('baja')).toExist(),
+      expect(menuItem('media')).toExist(),
+      expect(menuItem('alta')).toExist(),
+    )
+  })
+
+  test('selecting an answer turns the button into it, in its colour, and keeps the chats where it has the highest probability', () => {
+    const ventasButton = role('button', { name: 'Área: ventas' })
 
     scene(
       { update, view: classifierView },
-      given(filtered('area', 'soporte')),
+      given(init()),
+      click(areaMenuButton),
+      ...openedMenu,
+      click(menuItem('ventas')),
+      ...closedMenu(),
+      expect(ventasButton).toHaveText('ventas'),
+      expect(ventasButton).toHaveClass('bg-tint-soft'),
+      expect(ventasButton).toHaveClass('text-tint-text'),
+      expect(ventasButton).not.toHaveClass('border-input'),
+      expect(
+        first(filter(all.selector('[data-tint]'), { has: ventasButton })),
+      ).toHaveStyle('--tint-hue', `${answerHueOf('ventas')}`),
+      expectAll(rows).toHaveCount(2),
+      expect(inRow('Ana Souza', text('Área: ventas 80%'))).toExist(),
+      expect(inRow('Carla Gomez', text('Área: ventas 50%'))).toExist(),
+    )
+  })
+
+  test('marks the answer selected and offers Clear, which brings the button and the chats back', () => {
+    const ventasButton = role('button', { name: 'Área: ventas' })
+
+    scene(
+      { update, view: classifierView },
+      given(filtered('area', 'ventas')),
+      expectAll(rows).toHaveCount(2),
+      click(ventasButton),
+      ...openedMenu,
+      expect(within(menuItem('ventas'), selector('svg'))).toExist(),
+      expect(within(menuItem('soporte'), selector('svg'))).toBeAbsent(),
+      click(menuItem('Clear')),
+      ...closedMenu(),
+      expect(areaMenuButton).toHaveText('Área'),
+      expect(areaMenuButton).toHaveClass('border-input'),
+      expectAll(rows).toHaveCount(4),
+      expect(text('Verdict')).toBeAbsent(),
+    )
+  })
+
+  test('moves from one answer to another', () => {
+    scene(
+      { update, view: classifierView },
+      given(filtered('area', 'ventas')),
+      click(role('button', { name: 'Área: ventas' })),
+      ...openedMenu,
+      click(menuItem('soporte')),
+      ...closedMenu(),
+      expect(role('button', { name: 'Área: soporte' })).toExist(),
       expectAll(rows).toHaveCount(1),
       expect(titleAt(0)).toHaveText('Ben Turner'),
       expect(inRow('Ben Turner', text('Área: soporte 90%'))).toExist(),
     )
   })
 
-  const area = classifierOf('area')
+  test('leaves out a chat whose answer has the highest probability elsewhere', () => {
+    scene(
+      { update, view: classifierView },
+      given(filtered('area', 'contabilidad')),
+      expectAll(rows).toHaveCount(0),
+      expect(text('No chats match')).toExist(),
+    )
+  })
+})
 
-  const answerHueOf = (label: string): number => answerHue(area, label)
+describe('the toggle of a yes/no', () => {
+  test('starts off, named after the classifier', () => {
+    scene(
+      { update, view: classifierView },
+      given(init()),
+      expect(urgentToggle).toHaveAttr('aria-pressed', 'false'),
+      expect(urgentToggle).toHaveClass('border-input'),
+      expect(urgentToggle).not.toHaveAttr('aria-haspopup'),
+    )
+  })
 
-  test('colours the verdict of a row with the hue of its answer and the chip of the filter with the hue of their classifier', () => {
+  test('turns on in the colour of yes, keeping the chats where yes is likelier, and off again', () => {
+    scene(
+      { update, view: classifierView },
+      given(init()),
+      click(urgentToggle),
+      expect(urgentToggle).toHaveAttr('aria-pressed', 'true'),
+      expect(urgentToggle).toHaveText('Urgente'),
+      expect(urgentToggle).toHaveClass('bg-tint-soft'),
+      expect(
+        first(filter(all.selector('[data-tint]'), { has: urgentToggle })),
+      ).toHaveStyle(
+        '--tint-hue',
+        `${answerHue(classifierOf('urgent'), 'yes')}`,
+      ),
+      expectAll(rows).toHaveCount(1),
+      expect(titleAt(0)).toHaveText('Carla Gomez'),
+      expect(inRow('Carla Gomez', text('Urgente: yes 90%'))).toExist(),
+      click(urgentToggle),
+      expect(urgentToggle).toHaveAttr('aria-pressed', 'false'),
+      expect(urgentToggle).toHaveClass('border-input'),
+      expectAll(rows).toHaveCount(4),
+    )
+  })
+
+  test('says so when the address asked for no, and turns off like yes', () => {
+    const noToggle = role('button', { name: 'Urgente: no' })
+
+    scene(
+      { update, view: classifierView },
+      given(filtered('urgent', 'no')),
+      expect(noToggle).toHaveAttr('aria-pressed', 'true'),
+      click(noToggle),
+      expect(urgentToggle).toHaveAttr('aria-pressed', 'false'),
+    )
+  })
+})
+
+describe('the classifier filters together', () => {
+  test('require every classifier that has a filter, and show a verdict for each', () => {
+    scene(
+      { update, view: classifierView },
+      given(filtered('area', 'ventas')),
+      expectAll(rows).toHaveCount(2),
+      click(urgentToggle),
+      expectAll(rows).toHaveCount(1),
+      expect(titleAt(0)).toHaveText('Carla Gomez'),
+      expect(inRow('Carla Gomez', text('Área: ventas 50%'))).toExist(),
+      expect(inRow('Carla Gomez', text('Urgente: yes 90%'))).toExist(),
+    )
+  })
+
+  test('colour the verdict of a row with the hue of its answer, after a dot of its classifier', () => {
     const verdictBadge = inRow('Ana Souza', selector('[data-slot="badge"]'))
-    const filterChip = filter(all.selector('[data-slot="badge"]'), {
-      hasText: 'Área: ventas ≥ 60%',
-    })
 
     scene(
       { update, view: classifierView },
       given(filtered('area', 'ventas')),
       expect(verdictBadge).toHaveAttr('data-variant', 'tint'),
-      expect(verdictBadge).toHaveAttr('data-tint', ''),
       expect(verdictBadge).toHaveStyle(
         '--tint-hue',
         `${answerHueOf('ventas')}`,
       ),
-      expect(first(filterChip)).toHaveAttr('data-variant', 'tint'),
-      expect(first(filterChip)).toHaveAttr('data-tint', ''),
-      expect(first(filterChip)).toHaveStyle('--tint-hue', `${area.hue}`),
-    )
-  })
-
-  test('starts the verdict of a row with a dot of its classifier', () => {
-    scene(
-      { update, view: classifierView },
-      given(filtered('area', 'ventas')),
       expect(
         inRow('Ana Souza', selector('[data-slot="tint-dot"]')),
       ).toHaveStyle('--tint-hue', `${area.hue}`),
     )
   })
 
-  test('colours two answers of the same classifier differently', () => {
-    scene(
-      { update, view: classifierView },
-      given(filtered('area', 'soporte')),
-      expect(inRow('Ben Turner', selector('[data-slot="badge"]'))).toHaveStyle(
-        '--tint-hue',
-        `${answerHueOf('soporte')}`,
-      ),
-      expect(
-        inRow('Ben Turner', selector('[data-slot="tint-dot"]')),
-      ).toHaveStyle('--tint-hue', `${area.hue}`),
-    )
-
-    expectValue(answerHueOf('soporte')).not.toBe(answerHueOf('ventas'))
-  })
-
-  test('finds a verdict filed under the LID of a chat', () => {
+  test('find a verdict filed under the LID of a chat', () => {
     scene(
       { update, view: classifierView },
       given(filtered('urgent', 'yes')),
-      expect(text('Urgente: yes ≥ 60%')).toExist(),
       expectAll(rows).toHaveCount(1),
       expect(titleAt(0)).toHaveText('Carla Gomez'),
-      expect(inRow('Carla Gomez', text('Urgente: yes 90%'))).toExist(),
     )
   })
 
-  test('shows no verdict on the rows while no filter is set', () => {
-    scene(
-      { update, view: classifierView },
-      given(init()),
-      expect(text('Área: ventas 80%')).toBeAbsent(),
-      expect(text('Verdict')).toBeAbsent(),
-      expect(clearFilterButton).toBeAbsent(),
-    )
-  })
-
-  test('is cleared by the chip button, bringing every chat back', () => {
-    scene(
-      { update, view: classifierView },
-      given(filtered('area', 'ventas')),
-      expect(clearFilterButton).toExist(),
-      click(clearFilterButton),
-      expect(clearFilterButton).toBeAbsent(),
-      expect(text('Área: ventas ≥ 60%')).toBeAbsent(),
-      expectAll(rows).toHaveCount(4),
-      expect(filterButton).not.toHaveAttr('data-active'),
-    )
-  })
-
-  test('is ignored when its classifier is no longer among the classifiers', () => {
-    scene(
-      { update, view: classifierView },
-      given(filtered('area', 'ventas')),
-      expectAll(rows).toHaveCount(1),
-    )
-
+  test('are ignored when their classifier is gone', () => {
     scene(
       {
         update,
@@ -1187,8 +1326,16 @@ describe('the verdict filter', () => {
       },
       given(filtered('area', 'ventas')),
       expectAll(rows).toHaveCount(4),
-      expect(clearFilterButton).toBeAbsent(),
       expect(text('Verdict')).toBeAbsent(),
+    )
+  })
+
+  test('are ignored when their classifier no longer lists the answer', () => {
+    scene(
+      { update, view: classifierView },
+      given(filtered('area', 'otro')),
+      expectAll(rows).toHaveCount(4),
+      expect(areaMenuButton).toHaveText('Área'),
     )
   })
 })

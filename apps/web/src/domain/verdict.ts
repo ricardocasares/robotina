@@ -7,8 +7,8 @@ import { type Classifier, ClassifierId, Kind } from './classifier'
 
 /**
  * What a decision model answered for one message and one classifier: the
- * whole distribution, so a filter can ask for any option at any
- * probability, plus which classifier version and model produced it.
+ * whole distribution, so a chip or a test can read any option's probability,
+ * plus which classifier version and model produced it.
  */
 
 export const Probabilities = Schema.Record(Schema.String, Schema.Number)
@@ -69,6 +69,24 @@ export const strengthOf = (answer: Answer): number =>
 
 const probabilityOf = (probabilities: Probabilities, label: string): number =>
   Option.getOrElse(Record.get(probabilities, label), () => 0)
+
+const mostLikelyFrom = (label: string, probabilities: Probabilities): string =>
+  Array.reduce(
+    Record.toEntries(probabilities),
+    label,
+    (mostLikely, [candidate, probability]) =>
+      probability > probabilityOf(probabilities, mostLikely)
+        ? candidate
+        : mostLikely,
+  )
+
+/** The answer with the highest probability. A provider may pick a choice's `label` by other means, so the probabilities decide and `label` keeps a tie. */
+export const topLabelOf = (answer: Answer): string =>
+  Answer.match(answer, {
+    Choice: ({ label, probabilities }) => mostLikelyFrom(label, probabilities),
+    Score: ({ label, probabilities }) => mostLikelyFrom(label, probabilities),
+    YesNo: () => labelOf(answer),
+  })
 
 export const isStale = (verdict: Verdict, classifier: Classifier): boolean =>
   verdict.version < classifier.version

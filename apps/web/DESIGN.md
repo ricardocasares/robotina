@@ -1821,19 +1821,34 @@ row, and a `Next match` control in the open thread. What it added:
   })
   export const ClassifierFilter = Schema.Struct({
     classifierId: ClassifierId,
-    target: Target,
-    minProbability: Schema.Number, // 0 to 1
+    answer: Schema.String, // the option, the level, or 'yes' / 'no'
   })
-  export const DEFAULT_MIN_PROBABILITY = 0.6
+  export const YES: string
   export const targetsOf: (classifier) => ReadonlyArray<Target> // what the classifier offers, in its order: every option as Label; every level as AtLeast, the highest as Label; yes then no as Label
-  export const targetKey: (target) => string // 'label:ventas', 'atLeast:alta'; a <select> value
+  export const targetAnswer: (target) => string // the label, or the level an AtLeast starts at
+  export const targetKey: (target) => string // 'label:ventas', 'atLeast:alta'; a <select> or an address carries it
   export const findTarget: (classifier, key) => Option<Target> // the target of `targetsOf` with that key
-  export const fresh: (classifier) => ClassifierFilter // the first target at DEFAULT_MIN_PROBABILITY
-  export const withTarget, withMinProbability
-  export const matches: (filter, verdict, kind) => boolean // false when the verdict is another classifier's. Label: p(label) ≥ min, for a YesNo p(yes) or 1 − p(yes); AtLeast: the mass of the levels from `level` up ≥ min (false unless the kind is a Score that lists the level)
   export const targetLabel: (target) => string // 'ventas', 'alta or above'
-  export const describe: (filter, classifier) => string // 'Área: ventas ≥ 60%', 'Prioridad: alta or above ≥ 60%'
+  export const answersOf: (classifier) => ReadonlyArray<string> // the answers it can give, in its order
+  export const maybeAnswerOf: (filters, classifierId) => Option<string>
+  export const withAnswer: (
+    filters,
+    classifierId,
+    answer,
+  ) => ReadonlyArray<ClassifierFilter> // at most one per classifier: replaces what it asked before
+  export const without: (
+    filters,
+    classifierId,
+  ) => ReadonlyArray<ClassifierFilter>
+  export const applicableOf: (
+    filters,
+    classifiers,
+  ) => ReadonlyArray<ClassifierFilter> // drops a filter whose classifier is gone or no longer lists its answer
+  export const matches: (filter, verdict) => boolean // false when the verdict is another classifier's; otherwise `Verdict.topLabelOf` the answer is the filter's answer
   ```
+
+  `Target` stays for what names an answer from outside the list: a test's
+  expected answer and the key in the address.
 
 - **The store** gains `latestByChat: SubscriptionRef<Record<ChatJid,
 Record<ClassifierId, Verdict>>>`: the latest verdict (by the message's
@@ -1846,8 +1861,7 @@ DESC` in SQL; the memory backend folds its verdicts) and then kept in step:
 - **The chat area** keeps `latestByChat` (its `latestVerdicts` subscription,
   `ChangedLatestVerdicts { latestByChat }`, gated like `verdicts`) and hands
   the list `classifiers` and `latestByChat`, and the thread
-  `maybeFilter: model.list.maybeClassifierFilter`. It lifts the list's
-  `subscriptions` (the slider's drag) beside the link page's.
+  `filters: model.list.classifierFilters`.
   `informAccountForgotten` empties `latestByChat` with the rest.
 - **The chat list** (`src/page/chat/list/page.ts`):
 
@@ -1855,19 +1869,14 @@ DESC` in SQL; the memory backend folds its verdicts) and then kept in step:
   export const Model = Schema.Struct({
     query,
     filter: ChatFilter,
-    maybeClassifierFilter: Schema.Option(ClassifierFilter),
-    filterPopover: Popover.Model, // id 'chat-list-filter'
-    probabilitySlider: Slider.Model, // id 'chat-list-min-probability', 0 to 100 by 5
+    classifierFilters: Schema.Array(ClassifierFilter), // at most one per classifier
+    answerMenus: Schema.Record(ClassifierId, Menu.Model), // made on first use, id 'chat-list-answer-menu-<classifier id>'
   })
   export const Message = defineMessageUnion({
     …,
-    GotFilterPopoverMessage: { message: Popover.Message },
-    GotProbabilitySliderMessage: { message: Slider.Message },
-    SelectedClassifier: { maybeId: Schema.Option(ClassifierId) }, // None: no classifier filter
-    SelectedTarget: { target: Target },
-    ClickedClearClassifierFilter: {},
+    GotAnswerMenuMessage: { classifierId, message: Menu.Message },
+    ToggledYesNoFilter: { classifierId, isPressed: Schema.Boolean },
   })
-  export const subscriptions // the slider's dragPointer and dragEscape, lifted
   export type ViewInputs = Readonly<{
     …,
     classifiers: ReadonlyArray<Classifier>
@@ -1875,38 +1884,51 @@ DESC` in SQL; the memory backend folds its verdicts) and then kept in step:
   }>
   ```
 
-  `SelectedClassifier` with an id sets `ClassifierFilter.fresh` of that
-  classifier (the slider's `ChangedValue` and `SelectedTarget` then change
-  it in place; a value of 60 is a `minProbability` of 0.6); `None` and
-  `ClickedClearClassifierFilter` clear it. The filter bar gains a `Filter`
-  button (`Icon.filter`, `data-active` while a filter is set, disabled while
-  there are no classifiers) that opens a `Popover` ("Filter by verdict"): a
-  `Select` "Classifier" (an empty "None" option, then the classifiers by
-  `byName`), a `Select` "Show" over `targetsOf` the chosen one (keyed by
-  `targetKey`, labelled by `targetLabel`), and the `Slider` "At least" with
-  the percentage as its value label; the last two show only while a
-  classifier is chosen. An active filter shows under the chips as a
-  `Badge` with `describe` and an `x` button ("Clear the verdict filter").
-  A chat is kept when its latest verdict for the filter's classifier, under
-  its jid or any of `Directory.aliasesOf` (the latest of those by
-  timestamp), `matches`; a chat without one, or whose classifier is gone, is
-  left out. A row that is kept shows the verdict as a `Badge` (outline,
-  `Área: ventas 86%`) under the preview, named "Verdict" for the list.
+  Beside the filter chips, in the same row, sits a group with one control per
+  classifier, by `byName` (`role="group"`, "Filter by classifier"; absent
+  while there are no classifiers). The row does not wrap: `overflow-x-auto`
+  scrolls the chips and the controls sideways together when they do not fit,
+  and a menu's panel is portaled, so the row does not clip it. The chips and
+  the controls share one spacing, and a control that is off takes
+  `Toggle.className` (`outline`, `sm`), so the row reads as one set.
+
+  - A **choice or a scale** is a `Menu` whose button says the classifier's
+    name with `Icon.chevronDown`. The items are `answersOf` it, each with a
+    `Tint.dot` of `ClassifierColor.answerHue`, a check on the selected one,
+    and `Clear` after a separator while one is selected. An item's value is
+    `answer:<answer>` or `clear`, so no option's label can read as Clear.
+    With an answer selected the button says the answer and is the `tint`
+    `Button` variant, under a `Tint` of that answer's hue; a screen reader
+    hears `Área: ventas`.
+  - A **yes/no** is a `Button` with `aria-pressed`. Off it is `outline`; on
+    it looks for `yes`, in the `tint` variant under the hue of `yes`, and
+    keeps the classifier's name. An address can ask for `no`: the button is
+    then on, in the hue of `no`, and says `Urgente: no`. A click turns it off.
+
+  A chat is kept when it matches every `applicableOf` the filters: its latest
+  verdict for the filter's classifier, under the chat's jid or any of
+  `Directory.aliasesOf` (the latest of those by timestamp), `matches`. A chat
+  without one is left out, and a filter whose classifier is gone or no longer
+  lists the answer asks nothing. A row that is kept shows the verdict of every
+  filtered classifier as a `Badge` (tint, `Área: ventas 86%`) under the
+  preview, named "Verdict" for the list. The address's
+  `?classifier=<id>&target=<key>` replaces every filter with the one it names,
+  taking the level an `atLeast:` key starts at.
 
 - **The thread** (`src/page/chat/thread/page.ts`) gains
   `maybeMatchId: Schema.Option(Schema.String)` (the message `Next match`
   last went to) and `chipTips: Schema.Record(Schema.String, Tooltip.Model)`
   (the tooltips of the chips hovered so far, keyed `${messageId}/${classifierId}`,
   made on first use with `Tooltip.init({ id })`); `Message` gains
-  `ClickedNextMatch { filter: ClassifierFilter, classifier: Classifier }`
+  `ClickedNextMatch { filters: Array<ClassifierFilter> }`
   and `GotChipTipMessage { chipId, message: Tooltip.Message }` (the chip's key); `ViewInputs`
-  gains `maybeFilter: Option<ClassifierFilter>`. The matches of a filter
-  are the loaded messages whose verdict for its classifier `matches`,
-  newest first; `ClickedNextMatch` moves `maybeMatchId` to the match after
+  gains `filters: ReadonlyArray<ClassifierFilter>`. The matches of the
+  filters are the loaded incoming messages with a verdict that `matches`
+  each one, newest first; `ClickedNextMatch` moves `maybeMatchId` to the match after
   the current one (the newest when none is set or the current one no longer
   matches, the newest again after the oldest) and scrolls the list to it
   (`VirtualList.scrollToKey`, `Center`); with no match it changes nothing.
-  With a filter whose classifier is among `classifiers`, the header shows
+  With a filter that is `applicableOf` the `classifiers`, the header shows
   `Next match` (outline, `sm`, `Icon.arrowUp`, disabled without matches)
   with a count beside it ("2 of 5", "5 matches", "No matches") and the
   current match's bubble carries `data-current-match` and a ring. A chip is

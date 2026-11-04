@@ -280,8 +280,7 @@ export const Message = defineMessageUnion({
   CompletedResumeNote: {},
   CompletedSeekNote: {},
   ClickedNextMatch: {
-    filter: ClassifierFilter.ClassifierFilter,
-    classifier: Classifier,
+    filters: Schema.Array(ClassifierFilter.ClassifierFilter),
   },
   GotChipTipMessage: { chipId: Schema.String, message: Tooltip.Message },
   ClickedUseAsTest: {
@@ -1068,18 +1067,20 @@ const settleTestSave = (
 const verdictsOf = (model: Model, messageId: string): ReadonlyArray<Verdict> =>
   Option.getOrElse(Record.get(model.verdicts, messageId), () => [])
 
+/** The incoming messages with a verdict that matches every filter, newest first. */
 const matchIdsOf = (
   model: Model,
-  filter: ClassifierFilter.ClassifierFilter,
-  kind: Classifier['kind'],
+  filters: ReadonlyArray<ClassifierFilter.ClassifierFilter>,
 ): ReadonlyArray<string> =>
   pipe(
     model.thread.messages,
     Array.filter(message => !message.isFromMe),
     Array.map(message => idOf(message.key)),
     Array.filter(messageId =>
-      Array.some(verdictsOf(model, messageId), verdict =>
-        ClassifierFilter.matches(filter, verdict, kind),
+      Array.every(filters, filter =>
+        Array.some(verdictsOf(model, messageId), verdict =>
+          ClassifierFilter.matches(filter, verdict),
+        ),
       ),
     ),
     Array.reverse,
@@ -1100,24 +1101,17 @@ const nextMatchIdOf = (
 
 const goToNextMatch = (
   model: Model,
-  filter: ClassifierFilter.ClassifierFilter,
-  classifier: Classifier,
+  filters: ReadonlyArray<ClassifierFilter.ClassifierFilter>,
 ): UpdateReturn =>
-  Option.match(
-    nextMatchIdOf(
-      matchIdsOf(model, filter, classifier.kind),
-      model.maybeMatchId,
-    ),
-    {
-      onNone: () => ({ model }),
-      onSome: nextId =>
-        Update.foldChildStep({
-          update: (list: VirtualList.Model) =>
-            VirtualList.scrollToKey(list, nextId, { alignment: 'Center' }),
-          ...listFold,
-        })(modifyFields(model, { maybeMatchId: () => Option.some(nextId) })),
-    },
-  )
+  Option.match(nextMatchIdOf(matchIdsOf(model, filters), model.maybeMatchId), {
+    onNone: () => ({ model }),
+    onSome: nextId =>
+      Update.foldChildStep({
+        update: (list: VirtualList.Model) =>
+          VirtualList.scrollToKey(list, nextId, { alignment: 'Center' }),
+        ...listFold,
+      })(modifyFields(model, { maybeMatchId: () => Option.some(nextId) })),
+  })
 
 const rowKeysOf = (thread: Thread.Thread): ReadonlyArray<string> =>
   Array.map(
@@ -1668,8 +1662,7 @@ export const update = (model: Model, message: Message) =>
 
     CompletedSeekNote: () => ({ model }),
 
-    ClickedNextMatch: ({ filter, classifier }) =>
-      goToNextMatch(model, filter, classifier),
+    ClickedNextMatch: ({ filters }) => goToNextMatch(model, filters),
 
     GotChipTipMessage: ({ chipId, message: chipTipMessage }) =>
       foldChipTip(model, chipId, chipTipMessage),
@@ -1820,7 +1813,7 @@ export type ViewInputs = Readonly<{
   session: SessionState
   nowSeconds: number
   classifiers: ReadonlyArray<Classifier>
-  maybeFilter: Option.Option<ClassifierFilter.ClassifierFilter>
+  filters: ReadonlyArray<ClassifierFilter.ClassifierFilter>
 }>
 
 /** The chips a message's verdicts make, for the classifiers that show in the chat, in the classifiers' order. */
@@ -2012,11 +2005,10 @@ const matchCountLabel = (
 
 const nextMatchControl = (
   model: Model,
-  filter: ClassifierFilter.ClassifierFilter,
-  classifier: Classifier,
+  filters: ReadonlyArray<ClassifierFilter.ClassifierFilter>,
   h: HtmlBuilder<Message>,
 ): Html => {
-  const matchIds = matchIdsOf(model, filter, classifier.kind)
+  const matchIds = matchIdsOf(model, filters)
 
   return h.div(
     [h.Class('flex items-center gap-1.5')],
@@ -2025,7 +2017,7 @@ const nextMatchControl = (
         {
           variant: 'outline',
           size: 'sm',
-          onClick: Message.ClickedNextMatch({ filter, classifier }),
+          onClick: Message.ClickedNextMatch({ filters }),
           isDisabled: !Array.isReadonlyArrayNonEmpty(matchIds),
           children: [Icon.arrowUp(''), 'Next match'],
         },
@@ -2041,15 +2033,14 @@ const nextMatchControl = (
 
 const header = (
   model: Model,
-  { chat, directory, classifiers, maybeFilter }: ViewInputs,
+  { chat, directory, classifiers, filters }: ViewInputs,
   h: HtmlBuilder<Message>,
 ): Html => {
   const name = Directory.chatName(directory, chat)
-  const maybeControl = Option.flatMap(maybeFilter, filter =>
-    Option.map(findById(classifiers, filter.classifierId), classifier =>
-      nextMatchControl(model, filter, classifier, h),
-    ),
-  )
+  const applicable = ClassifierFilter.applicableOf(filters, classifiers)
+  const maybeControl = Array.isReadonlyArrayNonEmpty(applicable)
+    ? Option.some(nextMatchControl(model, applicable, h))
+    : Option.none()
 
   return h.header(
     [h.Class('flex items-center gap-2 border-b border-border px-3 py-2')],

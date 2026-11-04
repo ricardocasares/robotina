@@ -2316,15 +2316,9 @@ describe('next match', () => {
     Array.findFirst(FIXTURE_CLASSIFIERS, ({ id }) => id === 'area'),
   )
 
-  const ventas = ClassifierFilter.withTarget(
-    ClassifierFilter.fresh(area),
-    ClassifierFilter.Target.Label({ label: 'ventas' }),
-  )
+  const ventas = { classifierId: area.id, answer: 'ventas' }
 
-  const nothing = ClassifierFilter.withTarget(
-    ClassifierFilter.fresh(area),
-    ClassifierFilter.Target.Label({ label: 'soporte' }),
-  )
+  const nothing = { classifierId: area.id, answer: 'soporte' }
 
   const verdictFor = (message: ChatMessage, probability: number): Verdict => ({
     chatJid: CHAT,
@@ -2362,9 +2356,7 @@ describe('next match', () => {
     },
   )
 
-  const clickNext = message(
-    Message.ClickedNextMatch({ filter: ventas, classifier: area }),
-  )
+  const clickNext = message(Message.ClickedNextMatch({ filters: [ventas] }))
 
   const wentTo = (id: string) =>
     model((current: Model) => {
@@ -2405,7 +2397,7 @@ describe('next match', () => {
     story(
       update,
       given(withVerdicts),
-      message(Message.ClickedNextMatch({ filter: nothing, classifier: area })),
+      message(Message.ClickedNextMatch({ filters: [nothing] })),
       Command.expectNone(),
       model(current => {
         expect(current.maybeMatchId).toEqual(Option.none())

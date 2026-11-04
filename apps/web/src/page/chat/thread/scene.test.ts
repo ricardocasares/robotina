@@ -149,7 +149,7 @@ const sceneView = withViewInputs(view, {
   session: CONNECTED,
   nowSeconds: BASE_SECONDS,
   classifiers: [],
-  maybeFilter: Option.none(),
+  filters: [],
 })
 
 const theirsIn = (
@@ -1147,10 +1147,7 @@ describe('the verdict filter', () => {
     Array.findFirst(FIXTURE_CLASSIFIERS, ({ id }) => id === 'area'),
   )
 
-  const ventas = ClassifierFilter.withTarget(
-    ClassifierFilter.fresh(area),
-    ClassifierFilter.Target.Label({ label: 'ventas' }),
-  )
+  const ventas = { classifierId: area.id, answer: 'ventas' }
 
   const verdictFor = (message: ChatMessage, probability: number): Verdict => ({
     chatJid: ANA,
@@ -1185,7 +1182,7 @@ describe('the verdict filter', () => {
 
   const filtered = {
     classifiers: FIXTURE_CLASSIFIERS,
-    maybeFilter: Option.some(ventas),
+    filters: [ventas],
   }
 
   const nextMatch = role('button', { name: 'Next match' })
@@ -1247,7 +1244,7 @@ describe('the verdict filter', () => {
 
   test('has no Next match when the classifier of the filter is gone', () => {
     scene(
-      { update, view: sceneView({ maybeFilter: Option.some(ventas) }) },
+      { update, view: sceneView({ filters: [ventas] }) },
       given(withVerdicts),
       measured(),
       scrolledOnce,

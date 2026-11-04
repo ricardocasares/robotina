@@ -715,19 +715,9 @@ const linkSubscriptions = Subscription.lift(LinkPage.subscriptions)<
   toParentMessage: message => Message.GotLinkMessage({ message }),
 })
 
-/** The list's slider drag, which gates itself on the slider's own state. */
-const listSubscriptions = Subscription.lift(ListPage.subscriptions)<
-  Model,
-  Message
->({
-  read: model => Option.some(model.list),
-  toParentMessage: message => Message.GotListMessage({ message }),
-})
-
 export const subscriptions = Subscription.aggregate(
   ownSubscriptions,
   linkSubscriptions,
-  listSubscriptions,
 )
 
 // VIEW
@@ -987,7 +977,7 @@ const thread = (
             session: inputs.session,
             nowSeconds: model.nowSeconds,
             classifiers: model.classifiers,
-            maybeFilter: model.list.maybeClassifierFilter,
+            filters: model.list.classifierFilters,
           },
           toParentMessage: message => Message.GotThreadMessage({ message }),
         }),

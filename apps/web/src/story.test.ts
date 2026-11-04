@@ -12,7 +12,6 @@ import { EngineState } from './ai/engine'
 import { FIXTURE_CLASSIFIERS } from './classification/fixture'
 import { decode as decodeJid } from './domain/chatJid'
 import { ClassificationState } from './domain/classificationState'
-import { DEFAULT_MIN_PROBABILITY, Target } from './domain/classifierFilter'
 import { Ownership } from './domain/ownership'
 import { ConnectionSnapshot, Link, SessionState } from './domain/session'
 import * as Shell from './layout/shell'
@@ -1528,13 +1527,9 @@ describe('the chat list filter in the address', () => {
       }),
     )
 
-    expect(entered.model.chat.list.maybeClassifierFilter).toStrictEqual(
-      Option.some({
-        classifierId: 'area',
-        target: Target.Label({ label: 'ventas' }),
-        minProbability: DEFAULT_MIN_PROBABILITY,
-      }),
-    )
+    expect(entered.model.chat.list.classifierFilters).toStrictEqual([
+      { classifierId: 'area', answer: 'ventas' },
+    ])
   })
 
   test('an unknown classifier or target leaves the list as it is', () => {
@@ -1553,11 +1548,7 @@ describe('the chat list filter in the address', () => {
       }),
     )
 
-    expect(unknownClassifier.model.chat.list.maybeClassifierFilter).toEqual(
-      Option.none(),
-    )
-    expect(unknownTarget.model.chat.list.maybeClassifierFilter).toEqual(
-      Option.none(),
-    )
+    expect(unknownClassifier.model.chat.list.classifierFilters).toEqual([])
+    expect(unknownTarget.model.chat.list.classifierFilters).toEqual([])
   })
 })

@@ -5,17 +5,17 @@ import { FIXTURE_CLASSIFIERS } from '../classification/fixture'
 import { type ChatJid, decode } from './chatJid'
 import { type Classifier, Kind } from './classifier'
 import {
-  DEFAULT_MIN_PROBABILITY,
   Target,
-  describe as describeFilter,
+  answersOf,
+  applicableOf,
   findTarget,
-  fresh,
   matches,
+  maybeAnswerOf,
   targetKey,
   targetLabel,
   targetsOf,
-  withMinProbability,
-  withTarget,
+  withAnswer,
+  without,
 } from './classifierFilter'
 import { Answer, type Verdict } from './verdict'
 
@@ -116,116 +116,139 @@ describe('targetKey and findTarget', () => {
   })
 })
 
-describe('fresh', () => {
-  test('is the first target at the default minimum', () => {
-    expect(fresh(area)).toEqual({
-      classifierId: area.id,
-      target: Target.Label({ label: 'contabilidad' }),
-      minProbability: DEFAULT_MIN_PROBABILITY,
-    })
-    expect(fresh(priority).target).toEqual(Target.AtLeast({ level: 'baja' }))
+describe('targetLabel', () => {
+  test('says or above for a level that is not the top one', () => {
+    expect(targetLabel(Target.AtLeast({ level: 'baja' }))).toBe('baja or above')
+    expect(targetLabel(Target.Label({ label: 'alta' }))).toBe('alta')
+  })
+})
+
+describe('answersOf', () => {
+  test('lists the options, the levels and yes then no, in the order of the classifier', () => {
+    expect(answersOf(area)).toEqual(['contabilidad', 'soporte', 'ventas'])
+    expect(answersOf(priority)).toEqual(['baja', 'media', 'alta'])
+    expect(answersOf(urgent)).toEqual(['yes', 'no'])
+  })
+})
+
+describe('maybeAnswerOf, withAnswer and without', () => {
+  test('find no answer for a classifier without a filter', () => {
+    expect(maybeAnswerOf([], area.id)).toEqual(Option.none())
+    expect(maybeAnswerOf(withAnswer([], urgent.id, 'yes'), area.id)).toEqual(
+      Option.none(),
+    )
   })
 
-  test('changes its target and its minimum in place', () => {
-    const filter = fresh(area)
+  test('hold one answer per classifier, the latest', () => {
+    const filters = withAnswer(
+      withAnswer(withAnswer([], area.id, 'ventas'), urgent.id, 'yes'),
+      area.id,
+      'soporte',
+    )
 
+    expect(filters).toHaveLength(2)
+    expect(maybeAnswerOf(filters, area.id)).toEqual(Option.some('soporte'))
+    expect(maybeAnswerOf(filters, urgent.id)).toEqual(Option.some('yes'))
+  })
+
+  test('remove a classifier and leave the others', () => {
+    const filters = withAnswer(
+      withAnswer([], area.id, 'ventas'),
+      urgent.id,
+      'yes',
+    )
+
+    expect(without(filters, area.id)).toEqual([
+      { classifierId: urgent.id, answer: 'yes' },
+    ])
+    expect(without(filters, 'gone')).toEqual(filters)
+  })
+})
+
+describe('applicableOf', () => {
+  const ventas = { classifierId: area.id, answer: 'ventas' }
+
+  test('keeps a filter whose classifier can give its answer', () => {
+    expect(applicableOf([ventas], [area, urgent])).toEqual([ventas])
+  })
+
+  test('drops a filter whose classifier is gone', () => {
+    expect(applicableOf([ventas], [urgent])).toEqual([])
+  })
+
+  test('drops a filter whose answer the classifier no longer lists', () => {
     expect(
-      withTarget(filter, Target.Label({ label: 'ventas' })).target,
-    ).toEqual(Target.Label({ label: 'ventas' }))
-    expect(withMinProbability(filter, 0.8).minProbability).toBe(0.8)
-    expect(filter.minProbability).toBe(DEFAULT_MIN_PROBABILITY)
+      applicableOf([{ classifierId: area.id, answer: 'otro' }], [area]),
+    ).toEqual([])
   })
 })
 
 describe('matches', () => {
-  test('a choice option at or above the minimum', () => {
-    const ventas = withTarget(fresh(area), Target.Label({ label: 'ventas' }))
-
-    expect(matches(ventas, sales, area.kind)).toBe(true)
-    expect(matches(withMinProbability(ventas, 0.7), sales, area.kind)).toBe(
+  test('a choice whose highest probability is the option', () => {
+    expect(matches({ classifierId: area.id, answer: 'ventas' }, sales)).toBe(
       true,
     )
-    expect(matches(withMinProbability(ventas, 0.71), sales, area.kind)).toBe(
+    expect(matches({ classifierId: area.id, answer: 'soporte' }, sales)).toBe(
       false,
     )
-    expect(matches(fresh(area), sales, area.kind)).toBe(false)
   })
 
-  test('yes with p(yes), no with 1 − p(yes)', () => {
-    const yes = fresh(urgent)
-    const no = withTarget(yes, Target.Label({ label: 'no' }))
+  test('the highest probability, whichever label the provider picked', () => {
+    const pickedAgainstTheOdds = verdictOf(
+      area.id,
+      Answer.Choice({
+        label: 'soporte',
+        probabilities: { contabilidad: 0.1, soporte: 0.2, ventas: 0.7 },
+        confidence: 0.5,
+      }),
+    )
 
-    expect(matches(yes, likelyYes, urgent.kind)).toBe(true)
-    expect(matches(no, likelyYes, urgent.kind)).toBe(false)
-    expect(matches(withMinProbability(no, 0.25), likelyYes, urgent.kind)).toBe(
+    expect(
+      matches(
+        { classifierId: area.id, answer: 'ventas' },
+        pickedAgainstTheOdds,
+      ),
+    ).toBe(true)
+    expect(
+      matches(
+        { classifierId: area.id, answer: 'soporte' },
+        pickedAgainstTheOdds,
+      ),
+    ).toBe(false)
+  })
+
+  test('a scale whose highest probability is that one level, not the ones above it', () => {
+    expect(
+      matches({ classifierId: priority.id, answer: 'media' }, middling),
+    ).toBe(true)
+    expect(
+      matches({ classifierId: priority.id, answer: 'baja' }, middling),
+    ).toBe(false)
+    expect(
+      matches({ classifierId: priority.id, answer: 'alta' }, middling),
+    ).toBe(false)
+  })
+
+  test('yes above one half, no below it', () => {
+    const likelyNo = verdictOf(urgent.id, Answer.YesNo({ probability: 0.25 }))
+
+    expect(matches({ classifierId: urgent.id, answer: 'yes' }, likelyYes)).toBe(
+      true,
+    )
+    expect(matches({ classifierId: urgent.id, answer: 'no' }, likelyYes)).toBe(
+      false,
+    )
+    expect(matches({ classifierId: urgent.id, answer: 'yes' }, likelyNo)).toBe(
+      false,
+    )
+    expect(matches({ classifierId: urgent.id, answer: 'no' }, likelyNo)).toBe(
       true,
     )
   })
 
-  test('a level or above with the probability mass from that level up', () => {
-    const atLeastMedia = withTarget(
-      fresh(priority),
-      Target.AtLeast({ level: 'media' }),
+  test('never a verdict of another classifier', () => {
+    expect(matches({ classifierId: urgent.id, answer: 'ventas' }, sales)).toBe(
+      false,
     )
-
-    expect(matches(atLeastMedia, middling, priority.kind)).toBe(true)
-    expect(
-      matches(withMinProbability(atLeastMedia, 0.81), middling, priority.kind),
-    ).toBe(false)
-    expect(matches(fresh(priority), middling, priority.kind)).toBe(true)
-    expect(
-      matches(
-        withTarget(fresh(priority), Target.Label({ label: 'alta' })),
-        middling,
-        priority.kind,
-      ),
-    ).toBe(false)
-  })
-
-  test('a level or above never matches a kind that has no levels, nor an unknown level', () => {
-    expect(
-      matches(
-        withTarget(fresh(area), Target.AtLeast({ level: 'ventas' })),
-        sales,
-        area.kind,
-      ),
-    ).toBe(false)
-    expect(
-      matches(
-        withTarget(fresh(priority), Target.AtLeast({ level: 'urgente' })),
-        middling,
-        priority.kind,
-      ),
-    ).toBe(false)
-  })
-
-  test('never matches a verdict of another classifier', () => {
-    expect(matches(fresh(urgent), sales, urgent.kind)).toBe(false)
-  })
-})
-
-describe('describe', () => {
-  test('names the classifier, the target and the minimum as a percentage', () => {
-    expect(
-      describeFilter(
-        withTarget(fresh(area), Target.Label({ label: 'ventas' })),
-        area,
-      ),
-    ).toBe('Área: ventas ≥ 60%')
-    expect(
-      describeFilter(
-        withMinProbability(
-          withTarget(fresh(priority), Target.AtLeast({ level: 'media' })),
-          0.75,
-        ),
-        priority,
-      ),
-    ).toBe('Prioridad: media or above ≥ 75%')
-    expect(describeFilter(fresh(urgent), urgent)).toBe('Urgente: yes ≥ 60%')
-  })
-
-  test('targetLabel says or above for a level that is not the top one', () => {
-    expect(targetLabel(Target.AtLeast({ level: 'baja' }))).toBe('baja or above')
-    expect(targetLabel(Target.Label({ label: 'alta' }))).toBe('alta')
   })
 })

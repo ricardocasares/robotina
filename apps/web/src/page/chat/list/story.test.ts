@@ -1,15 +1,22 @@
-import { Array, Option } from 'effect'
+import { Array, Option, Record } from 'effect'
 import { Command, given, message, model, story } from 'foldkit/story'
 import { modifyFields } from 'foldkit/struct'
 import { describe, expect, test } from 'vitest'
 
-import { Popover, Slider } from '@robotina/ui'
+import { Menu } from '@robotina/ui'
 
 import { FIXTURE_CLASSIFIERS } from '../../../classification/fixture'
 import { CHAT_FILTERS } from '../../../domain/chatFilter'
 import type { Classifier } from '../../../domain/classifier'
 import * as ClassifierFilter from '../../../domain/classifierFilter'
-import { FocusSearch, Message, focusSearch, init, update } from './page'
+import {
+  FocusSearch,
+  Message,
+  applyClassifierFilter,
+  focusSearch,
+  init,
+  update,
+} from './page'
 
 describe('init', () => {
   test('starts with no query, the All filter and no verdict filter', () => {
@@ -17,18 +24,7 @@ describe('init', () => {
 
     expect(start.query).toBe('')
     expect(start.filter).toBe('All')
-    expect(start.maybeClassifierFilter).toEqual(Option.none())
-    expect(start.filterPopover).toEqual(
-      Popover.init({ id: 'chat-list-filter', isAnimated: true }),
-    )
-    expect(start.probabilitySlider).toEqual(
-      Slider.init({
-        id: 'chat-list-min-probability',
-        min: 0,
-        max: 100,
-        step: 5,
-      }),
-    )
+    expect(start.classifierFilters).toEqual([])
   })
 })
 
@@ -145,150 +141,146 @@ const AREA = classifierOf('area')
 
 const URGENT = classifierOf('urgent')
 
-const AREA_FILTER = ClassifierFilter.fresh(AREA)
+const VENTAS = { classifierId: AREA.id, answer: 'ventas' }
 
-const withAreaFilter = modifyFields(init(), {
+const YES = { classifierId: URGENT.id, answer: 'yes' }
+
+const withVentasFilter = modifyFields(init(), {
   query: () => 'ana',
   filter: () => 'Unread',
-  maybeClassifierFilter: () => Option.some(AREA_FILTER),
+  classifierFilters: () => [VENTAS],
 })
 
-describe('the verdict filter', () => {
-  test('starts from the first target of the classifier selected, at the default minimum', () => {
+const selectedItem = (classifier: Classifier, index: number, item: string) =>
+  Message.GotAnswerMenuMessage({
+    classifierId: classifier.id,
+    message: Menu.Message.SelectedItem({ index, item }),
+  })
+
+describe('the classifier filters', () => {
+  test('take the answer selected in the menu of the classifier', () => {
     story(
       update,
       given(init()),
-      message(
-        Message.SelectedClassifier({ maybeClassifier: Option.some(AREA) }),
-      ),
+      message(selectedItem(AREA, 2, 'answer:ventas')),
       model(current => {
-        expect(current.maybeClassifierFilter).toEqual(Option.some(AREA_FILTER))
-      }),
-      Command.expectNone(),
-    )
-  })
-
-  test('starts over when another classifier is selected', () => {
-    story(
-      update,
-      given(withAreaFilter),
-      message(
-        Message.SelectedClassifier({ maybeClassifier: Option.some(URGENT) }),
-      ),
-      model(current => {
-        expect(current.maybeClassifierFilter).toEqual(
-          Option.some(ClassifierFilter.fresh(URGENT)),
-        )
+        expect(current.classifierFilters).toEqual([VENTAS])
       }),
     )
   })
 
-  test('is cleared by selecting no classifier', () => {
+  test('replace the answer of a classifier and keep the others', () => {
     story(
       update,
-      given(withAreaFilter),
-      message(Message.SelectedClassifier({ maybeClassifier: Option.none() })),
+      given(
+        modifyFields(withVentasFilter, {
+          classifierFilters: () => [VENTAS, YES],
+        }),
+      ),
+      message(selectedItem(AREA, 1, 'answer:soporte')),
       model(current => {
-        expect(current.maybeClassifierFilter).toEqual(Option.none())
+        expect(current.classifierFilters).toEqual([
+          YES,
+          { classifierId: AREA.id, answer: 'soporte' },
+        ])
         expect(current.query).toBe('ana')
         expect(current.filter).toBe('Unread')
       }),
     )
   })
 
-  test('changes its target', () => {
-    const ventas = ClassifierFilter.Target.Label({ label: 'ventas' })
-
+  test('keep an answer whose label reads like the Clear item', () => {
     story(
       update,
-      given(withAreaFilter),
-      message(Message.SelectedTarget({ target: ventas })),
+      given(init()),
+      message(selectedItem(AREA, 0, 'answer:clear')),
       model(current => {
-        expect(current.maybeClassifierFilter).toEqual(
-          Option.some(ClassifierFilter.withTarget(AREA_FILTER, ventas)),
-        )
+        expect(current.classifierFilters).toEqual([
+          { classifierId: AREA.id, answer: 'clear' },
+        ])
+      }),
+    )
+  })
+
+  test('lose the classifier to Clear and keep the others', () => {
+    story(
+      update,
+      given(
+        modifyFields(withVentasFilter, {
+          classifierFilters: () => [VENTAS, YES],
+        }),
+      ),
+      message(selectedItem(AREA, 3, 'clear')),
+      model(current => {
+        expect(current.classifierFilters).toEqual([YES])
+      }),
+    )
+  })
+
+  test('turn a yes/no on and off', () => {
+    story(
+      update,
+      given(init()),
+      message(
+        Message.ToggledYesNoFilter({
+          classifierId: URGENT.id,
+          isPressed: true,
+        }),
+      ),
+      model(current => {
+        expect(current.classifierFilters).toEqual([YES])
+      }),
+      Command.expectNone(),
+      message(
+        Message.ToggledYesNoFilter({
+          classifierId: URGENT.id,
+          isPressed: false,
+        }),
+      ),
+      model(current => {
+        expect(current.classifierFilters).toEqual([])
       }),
       Command.expectNone(),
     )
   })
 
-  test('takes the slider value as a percentage', () => {
+  test('give each classifier a menu of its own, made on first use', () => {
     story(
       update,
-      given(withAreaFilter),
+      given(init()),
       message(
-        Message.GotProbabilitySliderMessage({
-          message: Slider.Message.PressedKeyboardNavigation({
-            direction: 'StepIncrement',
-            value: 60,
-          }),
+        Message.GotAnswerMenuMessage({
+          classifierId: AREA.id,
+          message: Menu.Message.BlurredItems(),
         }),
       ),
       model(current => {
-        expect(current.maybeClassifierFilter).toEqual(
-          Option.some(ClassifierFilter.withMinProbability(AREA_FILTER, 0.65)),
-        )
-      }),
-      Command.expectNone(),
-      message(
-        Message.GotProbabilitySliderMessage({
-          message: Slider.Message.PressedKeyboardNavigation({
-            direction: 'Max',
-            value: 65,
-          }),
-        }),
-      ),
-      model(current => {
+        expect(Object.keys(current.answerMenus)).toEqual([AREA.id])
         expect(
-          Option.map(
-            current.maybeClassifierFilter,
-            filter => filter.minProbability,
-          ),
-        ).toEqual(Option.some(1))
+          Option.map(Record.get(current.answerMenus, AREA.id), menu => menu.id),
+        ).toEqual(Option.some('chat-list-answer-menu-area'))
       }),
     )
   })
 
-  test('is cleared by the clear button, which leaves the query and the chip filter alone', () => {
-    story(
-      update,
-      given(withAreaFilter),
-      message(Message.ClickedClearClassifierFilter()),
-      model(current => {
-        expect(current.maybeClassifierFilter).toEqual(Option.none())
-        expect(current.query).toBe('ana')
-        expect(current.filter).toBe('Unread')
+  test('are replaced by the one an address names, its level when it says or above', () => {
+    const applied = applyClassifierFilter(
+      modifyFields(withVentasFilter, {
+        classifierFilters: () => [VENTAS, YES],
       }),
+      AREA,
+      ClassifierFilter.Target.Label({ label: 'soporte' }),
     )
-  })
 
-  test('ignores a target, a slider value and a clear when no filter is set', () => {
-    story(
-      update,
-      given(init()),
-      message(
-        Message.SelectedTarget({
-          target: ClassifierFilter.Target.Label({ label: 'ventas' }),
-        }),
-      ),
-      model(current => {
-        expect(current.maybeClassifierFilter).toEqual(Option.none())
-      }),
-      message(
-        Message.GotProbabilitySliderMessage({
-          message: Slider.Message.PressedKeyboardNavigation({
-            direction: 'StepIncrement',
-            value: 60,
-          }),
-        }),
-      ),
-      model(current => {
-        expect(current.maybeClassifierFilter).toEqual(Option.none())
-      }),
-      message(Message.ClickedClearClassifierFilter()),
-      model(current => {
-        expect(current.maybeClassifierFilter).toEqual(Option.none())
-      }),
-    )
+    expect(applied.classifierFilters).toEqual([
+      { classifierId: AREA.id, answer: 'soporte' },
+    ])
+    expect(
+      applyClassifierFilter(
+        init(),
+        AREA,
+        ClassifierFilter.Target.AtLeast({ level: 'media' }),
+      ).classifierFilters,
+    ).toEqual([{ classifierId: AREA.id, answer: 'media' }])
   })
 })

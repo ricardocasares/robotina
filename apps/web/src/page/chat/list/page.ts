@@ -9,8 +9,8 @@ import {
   String,
   pipe,
 } from 'effect'
-import { Command, Dom, Submodel, Subscription, Update } from 'foldkit'
-import type { Html, HtmlBuilder } from 'foldkit/html'
+import { Command, Dom, Submodel, Update } from 'foldkit'
+import { type Html, type HtmlBuilder, inertHtml as ih } from 'foldkit/html'
 import { defineMessageUnion } from 'foldkit/message'
 import { modifyFields } from 'foldkit/struct'
 
@@ -22,10 +22,8 @@ import {
   Icon,
   InputGroup,
   Item,
-  Popover,
+  Menu,
   Progress,
-  Select,
-  Slider,
   Tint,
   Toggle,
   VirtualList,
@@ -39,8 +37,8 @@ import * as ChatMessage from '../../../domain/chatMessage'
 import {
   Classifier,
   ClassifierId,
+  Kind,
   byName,
-  findById,
 } from '../../../domain/classifier'
 import * as ClassifierColor from '../../../domain/classifierColor'
 import * as ClassifierFilter from '../../../domain/classifierFilter'
@@ -52,9 +50,9 @@ import { chatThreadRouter } from '../../../route'
 
 /**
  * The chat list: the column WhatsApp Web shows on the left. A search field,
- * the filter chips, and one row per chat, newest activity first with the
- * pinned ones on top. A row is a link to the chat's address, so which chat
- * is open lives in the URL.
+ * the filter chips, a bar with a filter for each classifier, and one row per
+ * chat, newest activity first with the pinned ones on top. A row is a link to
+ * the chat's address, so which chat is open lives in the URL.
  */
 
 // MODEL
@@ -62,31 +60,16 @@ import { chatThreadRouter } from '../../../route'
 export const Model = Schema.Struct({
   query: Schema.String,
   filter: ChatFilter.ChatFilter,
-  maybeClassifierFilter: Schema.Option(ClassifierFilter.ClassifierFilter),
-  filterPopover: Popover.Model,
-  probabilitySlider: Slider.Model,
+  classifierFilters: Schema.Array(ClassifierFilter.ClassifierFilter),
+  answerMenus: Schema.Record(ClassifierId, Menu.Model), // made on first use
 })
 export type Model = typeof Model.Type
-
-const FILTER_POPOVER_ID = 'chat-list-filter'
-
-const PROBABILITY_SLIDER_ID = 'chat-list-min-probability'
-
-const CLASSIFIER_SELECT_ID = 'chat-list-filter-classifier'
-
-const TARGET_SELECT_ID = 'chat-list-filter-target'
 
 export const init = (): Model => ({
   query: '',
   filter: 'All',
-  maybeClassifierFilter: Option.none(),
-  filterPopover: Popover.init({ id: FILTER_POPOVER_ID, isAnimated: true }),
-  probabilitySlider: Slider.init({
-    id: PROBABILITY_SLIDER_ID,
-    min: 0,
-    max: 100,
-    step: 5,
-  }),
+  classifierFilters: [],
+  answerMenus: {},
 })
 
 // MESSAGE
@@ -95,11 +78,8 @@ export const Message = defineMessageUnion({
   UpdatedQuery: { value: Schema.String },
   ClickedClearQuery: {},
   SelectedFilter: { filter: ChatFilter.ChatFilter },
-  GotFilterPopoverMessage: { message: Popover.Message },
-  GotProbabilitySliderMessage: { message: Slider.Message },
-  SelectedClassifier: { maybeClassifier: Schema.Option(Classifier) },
-  SelectedTarget: { target: ClassifierFilter.Target },
-  ClickedClearClassifierFilter: {},
+  GotAnswerMenuMessage: { classifierId: ClassifierId, message: Menu.Message },
+  ToggledYesNoFilter: { classifierId: ClassifierId, isPressed: Schema.Boolean },
   CompletedFocusSearch: {},
 })
 export type Message = typeof Message.Type
@@ -120,58 +100,62 @@ export const FocusSearch = Command.define('FocusSearch', {
 
 // UPDATE
 
-const readFilterPopover = (model: Model) => Option.some(model.filterPopover)
+/** A classifier's menu of answers: the items are the answers, then Clear while one is selected. */
+const AnswerMenu = Menu.create<string>()
 
-const writeFilterPopover = (model: Model, nextFilterPopover: Popover.Model) =>
-  modifyFields(model, { filterPopover: () => nextFilterPopover })
+const ANSWER_ITEM_PREFIX = 'answer:'
 
-const toGotFilterPopoverMessage = (message: Popover.Message): Message =>
-  Message.GotFilterPopoverMessage({ message })
+const CLEAR_ITEM = 'clear'
 
-const ignorePopoverOutMessage = Popover.OutMessage.match<
-  Update.Step<Model, Message>
->({
-  Opened: () => stepModel => ({ model: stepModel }),
-  Closed: () => stepModel => ({ model: stepModel }),
-})
+const CLEAR_LABEL = 'Clear'
 
-const foldFilterPopover = Update.foldChild({
-  update: Popover.update,
-  read: readFilterPopover,
-  write: writeFilterPopover,
-  toParentMessage: toGotFilterPopoverMessage,
-  foldOutMessage: ignorePopoverOutMessage,
-})
+const answerItem = (answer: string): string => `${ANSWER_ITEM_PREFIX}${answer}`
 
-const foldFilterPopoverClose = Update.foldChildStep({
-  update: Popover.close,
-  read: readFilterPopover,
-  write: writeFilterPopover,
-  toParentMessage: toGotFilterPopoverMessage,
-  foldOutMessage: ignorePopoverOutMessage,
-})
+/** The answer a menu item names; `None` for Clear. */
+const maybeAnswerOfItem = (item: string): Option.Option<string> =>
+  String.startsWith(ANSWER_ITEM_PREFIX)(item)
+    ? Option.some(String.slice(ANSWER_ITEM_PREFIX.length)(item))
+    : Option.none()
 
-const PERCENT = 100
+const answerMenuOf = (model: Model, classifierId: ClassifierId): Menu.Model =>
+  Option.getOrElse(Record.get(model.answerMenus, classifierId), () =>
+    Menu.init({
+      id: `chat-list-answer-menu-${classifierId}`,
+      isAnimated: true,
+    }),
+  )
 
-const foldProbabilitySlider = Update.foldChild({
-  update: Slider.update,
-  read: (model: Model) => Option.some(model.probabilitySlider),
-  write: (model, nextProbabilitySlider) =>
-    modifyFields(model, { probabilitySlider: () => nextProbabilitySlider }),
-  toParentMessage: (message): Message =>
-    Message.GotProbabilitySliderMessage({ message }),
-  foldOutMessage: Slider.OutMessage.match<Update.Step<Model, Message>>({
-    ChangedValue:
+const foldAnswerMenuOutMessage = (classifierId: ClassifierId) =>
+  Menu.OutMessage.match<Update.Step<Model, Message>>({
+    Selected:
       ({ value }) =>
       stepModel => ({
         model: modifyFields(stepModel, {
-          maybeClassifierFilter: Option.map(filter =>
-            ClassifierFilter.withMinProbability(filter, value / PERCENT),
-          ),
+          classifierFilters: filters =>
+            Option.match(maybeAnswerOfItem(value), {
+              onNone: () => ClassifierFilter.without(filters, classifierId),
+              onSome: answer =>
+                ClassifierFilter.withAnswer(filters, classifierId, answer),
+            }),
         }),
       }),
-  }),
+  })
+
+const foldAnswerMenu = Update.foldChildAt({
+  update: AnswerMenu.update,
+  readAt: (model: Model, classifierId: ClassifierId) =>
+    Option.some(answerMenuOf(model, classifierId)),
+  writeAt: (model, classifierId, nextAnswerMenu) =>
+    modifyFields(model, {
+      answerMenus: answerMenus =>
+        Record.set(answerMenus, classifierId, nextAnswerMenu),
+    }),
+  toParentMessage: (classifierId, message): Message =>
+    Message.GotAnswerMenuMessage({ classifierId, message }),
+  foldOutMessage: foldAnswerMenuOutMessage,
 })
+
+const PERCENT = 100
 
 export const update = (model: Model, message: Message) =>
   Message.match<Update.Return<Model, Message>>(message, {
@@ -188,36 +172,21 @@ export const update = (model: Model, message: Message) =>
       model: modifyFields(model, { filter: () => filter }),
     }),
 
-    GotFilterPopoverMessage: ({ message: popoverMessage }) =>
-      foldFilterPopover(model, popoverMessage),
+    GotAnswerMenuMessage: ({ classifierId, message: answerMenuMessage }) =>
+      foldAnswerMenu(model, classifierId, answerMenuMessage),
 
-    GotProbabilitySliderMessage: ({ message: sliderMessage }) =>
-      foldProbabilitySlider(model, sliderMessage),
-
-    SelectedClassifier: ({ maybeClassifier }) => ({
+    ToggledYesNoFilter: ({ classifierId, isPressed }) => ({
       model: modifyFields(model, {
-        maybeClassifierFilter: () =>
-          Option.map(maybeClassifier, ClassifierFilter.fresh),
+        classifierFilters: filters =>
+          isPressed
+            ? ClassifierFilter.withAnswer(
+                filters,
+                classifierId,
+                ClassifierFilter.YES,
+              )
+            : ClassifierFilter.without(filters, classifierId),
       }),
     }),
-
-    SelectedTarget: ({ target }) => ({
-      model: modifyFields(model, {
-        maybeClassifierFilter: Option.map(filter =>
-          ClassifierFilter.withTarget(filter, target),
-        ),
-      }),
-    }),
-
-    ClickedClearClassifierFilter: () =>
-      Update.combine(model, [
-        stepModel => ({
-          model: modifyFields(stepModel, {
-            maybeClassifierFilter: () => Option.none(),
-          }),
-        }),
-        foldFilterPopoverClose,
-      ]),
 
     CompletedFocusSearch: () => ({ model }),
   })
@@ -228,29 +197,20 @@ export const focusSearch = (model: Model): Update.Return<Model, Message> => ({
   commands: [FocusSearch()],
 })
 
-/** Filters the list to a classifier's answer at the default minimum: the chat area applies the one the address names. */
+/** Filters the list to a classifier's answer, in place of any other filter: the chat area applies the one the address names. */
 export const applyClassifierFilter = (
   model: Model,
   classifier: Classifier,
   target: ClassifierFilter.Target,
 ): Model =>
   modifyFields(model, {
-    maybeClassifierFilter: () =>
-      Option.some(
-        ClassifierFilter.withTarget(ClassifierFilter.fresh(classifier), target),
+    classifierFilters: () =>
+      ClassifierFilter.withAnswer(
+        [],
+        classifier.id,
+        ClassifierFilter.targetAnswer(target),
       ),
   })
-
-// SUBSCRIPTION
-
-/** The probability slider's drag, which gates itself on the slider's own state. */
-export const subscriptions = Subscription.lift({
-  pointer: Slider.subscriptions.dragPointer,
-  escape: Slider.subscriptions.dragEscape,
-})<Model, Message>({
-  read: model => Option.some(model.probabilitySlider),
-  toParentMessage: message => Message.GotProbabilitySliderMessage({ message }),
-})
 
 // VIEW
 
@@ -266,26 +226,6 @@ export type ViewInputs = Readonly<{
   classifiers: ReadonlyArray<Classifier>
   latestByChat: LatestByChat
 }>
-
-type ActiveFilter = Readonly<{
-  filter: ClassifierFilter.ClassifierFilter
-  classifier: Classifier
-}>
-
-/** The filter that is set, with its classifier; `None` when no filter is set or the classifier is gone. */
-const maybeActiveFilterOf = (
-  model: Model,
-  inputs: ViewInputs,
-): Option.Option<ActiveFilter> =>
-  Option.flatMap(model.maybeClassifierFilter, filter =>
-    Option.map(
-      findById(inputs.classifiers, filter.classifierId),
-      classifier => ({
-        filter,
-        classifier,
-      }),
-    ),
-  )
 
 const byVerdictTimestamp = Order.mapInput(
   Order.Number,
@@ -311,13 +251,14 @@ const maybeLatestVerdictOf = (
     Array.last,
   )
 
-const matchesActiveFilter = (
+const matchesFilter = (
   inputs: ViewInputs,
   chat: Chat.Chat,
-  { filter, classifier }: ActiveFilter,
+  filter: ClassifierFilter.ClassifierFilter,
 ): boolean =>
-  Option.exists(maybeLatestVerdictOf(inputs, chat, classifier.id), verdict =>
-    ClassifierFilter.matches(filter, verdict, classifier.kind),
+  Option.exists(
+    maybeLatestVerdictOf(inputs, chat, filter.classifierId),
+    verdict => ClassifierFilter.matches(filter, verdict),
   )
 
 const WHITESPACE = /\s+/
@@ -332,7 +273,7 @@ const maybePreviewOf = (chat: Chat.Chat): Option.Option<string> =>
 const visibleChats = (
   model: Model,
   inputs: ViewInputs,
-  maybeActiveFilter: Option.Option<ActiveFilter>,
+  filters: ReadonlyArray<ClassifierFilter.ClassifierFilter>,
 ): ReadonlyArray<Chat.Chat> =>
   pipe(
     Directory.sortedChats(inputs.directory),
@@ -344,11 +285,7 @@ const visibleChats = (
           Directory.chatName(inputs.directory, chat),
           maybePreviewOf(chat),
         ) &&
-        Option.match(maybeActiveFilter, {
-          onNone: () => true,
-          onSome: activeFilter =>
-            matchesActiveFilter(inputs, chat, activeFilter),
-        }),
+        Array.every(filters, filter => matchesFilter(inputs, chat, filter)),
     ),
   )
 
@@ -531,7 +468,7 @@ const indicatorLine = (
 const verdictBadge = (
   inputs: ViewInputs,
   chat: Chat.Chat,
-  { classifier }: ActiveFilter,
+  classifier: Classifier,
   h: HtmlBuilder<Message>,
 ): Html =>
   Option.match(maybeLatestVerdictOf(inputs, chat, classifier.id), {
@@ -540,7 +477,7 @@ const verdictBadge = (
       Badge.view(
         {
           variant: 'tint',
-          className: 'mt-0.5 w-fit',
+          className: 'w-fit',
           attributes: Tint.attributes(
             ClassifierColor.answerHue(
               classifier,
@@ -563,10 +500,27 @@ const verdictBadge = (
       ),
   })
 
+const verdictBadges = (
+  inputs: ViewInputs,
+  chat: Chat.Chat,
+  filtered: ReadonlyArray<Classifier>,
+  h: HtmlBuilder<Message>,
+): Html =>
+  Array.match(filtered, {
+    onEmpty: () => h.empty,
+    onNonEmpty: classifiers =>
+      h.div(
+        [h.Class('mt-0.5 flex flex-wrap gap-1')],
+        Array.map(classifiers, classifier =>
+          verdictBadge(inputs, chat, classifier, h),
+        ),
+      ),
+  })
+
 const chatRow = (
   chat: Chat.Chat,
   inputs: ViewInputs,
-  maybeActiveFilter: Option.Option<ActiveFilter>,
+  filtered: ReadonlyArray<Classifier>,
   h: HtmlBuilder<Message>,
 ): Html => {
   const name = Directory.chatName(inputs.directory, chat)
@@ -611,11 +565,7 @@ const chatRow = (
                     },
                     h,
                   ),
-                  Option.match(maybeActiveFilter, {
-                    onNone: () => h.empty,
-                    onSome: activeFilter =>
-                      verdictBadge(inputs, chat, activeFilter, h),
-                  }),
+                  verdictBadges(inputs, chat, filtered, h),
                 ],
               },
               h,
@@ -641,7 +591,7 @@ const chatRow = (
 const chatRows = (
   chats: ReadonlyArray<Chat.Chat>,
   inputs: ViewInputs,
-  maybeActiveFilter: Option.Option<ActiveFilter>,
+  filtered: ReadonlyArray<Classifier>,
   h: HtmlBuilder<Message>,
 ): Html =>
   h.div(
@@ -655,7 +605,7 @@ const chatRows = (
         }),
       ),
     ],
-    Array.map(chats, chat => chatRow(chat, inputs, maybeActiveFilter, h)),
+    Array.map(chats, chat => chatRow(chat, inputs, filtered, h)),
   )
 
 const noMatchesState = (model: Model, h: HtmlBuilder<Message>): Html =>
@@ -699,12 +649,12 @@ const chatBody = (
   model: Model,
   chats: ReadonlyArray<Chat.Chat>,
   inputs: ViewInputs,
-  maybeActiveFilter: Option.Option<ActiveFilter>,
+  filtered: ReadonlyArray<Classifier>,
   h: HtmlBuilder<Message>,
 ): Html =>
   Array.match(chats, {
     onEmpty: () => emptyState(model, inputs.directory, h),
-    onNonEmpty: rows => chatRows(rows, inputs, maybeActiveFilter, h),
+    onNonEmpty: rows => chatRows(rows, inputs, filtered, h),
   })
 
 const header = (chatCount: number, h: HtmlBuilder<Message>): Html =>
@@ -760,7 +710,7 @@ const filterChips = (model: Model, h: HtmlBuilder<Message>): Html =>
       spacing: 1,
       variant: 'outline',
       size: 'sm',
-      className: 'flex-wrap',
+      className: 'shrink-0',
       children: Array.map(ChatFilter.CHAT_FILTERS, filter =>
         Toggle.view(
           {
@@ -777,194 +727,176 @@ const filterChips = (model: Model, h: HtmlBuilder<Message>): Html =>
     h,
   )
 
-const NO_CLASSIFIER = ''
+/** The look of the filter chips beside them, so the row reads as one set. `Button`'s outline fills itself in the dark, which a chip does not. */
+const OFF_BUTTON_CLASS_NAME = Toggle.className({
+  variant: 'outline',
+  size: 'sm',
+  className: 'dark:bg-transparent',
+})
 
-const classifierSelect = (
-  model: Model,
-  classifiers: ReadonlyArray<Classifier>,
-  h: HtmlBuilder<Message>,
+const ON_BUTTON_CLASS_NAME =
+  'rounded-[min(var(--radius-md),8px)] border-tint/30 text-[0.625rem]'
+
+const classifierButtonClassName = (isOn: boolean): string =>
+  isOn ? ON_BUTTON_CLASS_NAME : OFF_BUTTON_CLASS_NAME
+
+const answerRow = (
+  classifier: Classifier,
+  answer: string,
+  isSelected: boolean,
 ): Html =>
-  Select.view(
-    {
-      id: CLASSIFIER_SELECT_ID,
-      label: ['Classifier'],
-      size: 'sm',
-      value: Option.match(model.maybeClassifierFilter, {
-        onNone: () => NO_CLASSIFIER,
-        onSome: filter => filter.classifierId,
-      }),
-      onChange: value =>
-        Message.SelectedClassifier({
-          maybeClassifier: findById(classifiers, value),
-        }),
-      children: [
-        Select.option({ value: NO_CLASSIFIER, children: ['None'] }, h),
-        ...pipe(
-          classifiers,
-          Array.sort(byName),
-          Array.map(classifier =>
-            Select.option(
-              { value: classifier.id, children: [classifier.name] },
-              h,
-            ),
-          ),
-        ),
-      ],
-    },
-    h,
-  )
-
-const targetSelect = (
-  { filter, classifier }: ActiveFilter,
-  h: HtmlBuilder<Message>,
-): Html =>
-  Select.view(
-    {
-      id: TARGET_SELECT_ID,
-      label: ['Show'],
-      size: 'sm',
-      value: ClassifierFilter.targetKey(filter.target),
-      onChange: value =>
-        Message.SelectedTarget({
-          target: Option.getOrElse(
-            ClassifierFilter.findTarget(classifier, value),
-            () => filter.target,
-          ),
-        }),
-      children: Array.map(ClassifierFilter.targetsOf(classifier), target =>
-        Select.option(
-          {
-            value: ClassifierFilter.targetKey(target),
-            children: [ClassifierFilter.targetLabel(target)],
-          },
-          h,
-        ),
-      ),
-    },
-    h,
-  )
-
-const percentLabel = (value: number): string => `${value}%`
-
-const probabilitySlider = (
-  model: Model,
-  { filter }: ActiveFilter,
-  h: HtmlBuilder<Message>,
-): Html => {
-  const value = Math.round(filter.minProbability * PERCENT)
-
-  return h.submodel({
-    slotId: PROBABILITY_SLIDER_ID,
-    model: model.probabilitySlider,
-    view: Slider.view,
-    viewInputs: {
-      value,
-      label: ['At least'],
-      valueLabel: [percentLabel(value)],
-      formatValue: percentLabel,
-    },
-    toParentMessage: message =>
-      Message.GotProbabilitySliderMessage({ message }),
-  })
-}
-
-const filterPopoverContent = (
-  model: Model,
-  inputs: ViewInputs,
-  maybeActiveFilter: Option.Option<ActiveFilter>,
-  h: HtmlBuilder<Message>,
-): ReadonlyArray<Html> => [
-  Popover.header(
-    { children: [Popover.title({ children: ['Filter by verdict'] }, h)] },
-    h,
-  ),
-  classifierSelect(model, inputs.classifiers, h),
-  ...Option.match(maybeActiveFilter, {
-    onNone: () => [],
-    onSome: activeFilter => [
-      targetSelect(activeFilter, h),
-      probabilitySlider(model, activeFilter, h),
+  ih.span(
+    [ih.Class('flex w-full items-center gap-2')],
+    [
+      Tint.dot(ClassifierColor.answerHue(classifier, answer), ih),
+      ih.span([ih.Class('flex-1')], [answer]),
+      isSelected ? Icon.check('') : ih.empty,
     ],
-  }),
-]
+  )
 
-const filterPopover = (
+const clearRow = (): Html =>
+  ih.span([ih.Class('flex items-center gap-2')], [Icon.x(''), CLEAR_LABEL])
+
+const answerMenu = (
   model: Model,
-  inputs: ViewInputs,
-  maybeActiveFilter: Option.Option<ActiveFilter>,
+  classifier: Classifier,
+  maybeAnswer: Option.Option<string>,
   h: HtmlBuilder<Message>,
 ): Html =>
   h.submodel({
-    slotId: FILTER_POPOVER_ID,
-    model: model.filterPopover,
-    view: Popover.view,
+    slotId: `answer-menu-${classifier.id}`,
+    model: answerMenuOf(model, classifier.id),
+    view: AnswerMenu.view,
     viewInputs: {
-      isDisabled: Array.isReadonlyArrayEmpty(inputs.classifiers),
-      buttonVariant: 'outline',
+      items: [
+        ...Array.map(ClassifierFilter.answersOf(classifier), answerItem),
+        ...(Option.isSome(maybeAnswer) ? [CLEAR_ITEM] : []),
+      ],
+      itemToContent: item =>
+        Option.match(maybeAnswerOfItem(item), {
+          onNone: clearRow,
+          onSome: answer =>
+            answerRow(classifier, answer, Option.contains(maybeAnswer, answer)),
+        }),
+      itemToSearchText: item =>
+        Option.getOrElse(maybeAnswerOfItem(item), () => CLEAR_LABEL),
+      itemGroupKey: item =>
+        Option.isSome(maybeAnswerOfItem(item)) ? 'answers' : 'clear',
+      buttonContent: ih.span(
+        [ih.Class('flex items-center gap-1')],
+        [
+          Option.getOrElse(maybeAnswer, () => classifier.name),
+          Icon.chevronDown('size-3'),
+        ],
+      ),
+      buttonVariant: Option.isSome(maybeAnswer) ? 'tint' : 'outline',
       buttonSize: 'sm',
-      toTrigger: ({ attributes, className }) =>
-        h.button(
-          [
-            ...attributes,
-            h.Class(className),
-            ...(Option.isSome(model.maybeClassifierFilter)
-              ? [h.DataAttribute('active', '')]
-              : []),
-          ],
-          [Icon.filter(''), 'Filter'],
-        ),
-      toContent: () =>
-        filterPopoverContent(model, inputs, maybeActiveFilter, h),
+      buttonClassName: classifierButtonClassName(Option.isSome(maybeAnswer)),
+      ariaLabel: Option.match(maybeAnswer, {
+        onNone: () => classifier.name,
+        onSome: answer => `${classifier.name}: ${answer}`,
+      }),
+      anchor: { placement: 'bottom-start', gap: 4, padding: 8 },
+      className: 'flex',
     },
-    toParentMessage: toGotFilterPopoverMessage,
+    toParentMessage: message =>
+      Message.GotAnswerMenuMessage({ classifierId: classifier.id, message }),
   })
 
-const activeFilterChip = (
-  { filter, classifier }: ActiveFilter,
+const yesNoToggle = (
+  classifier: Classifier,
+  maybeAnswer: Option.Option<string>,
   h: HtmlBuilder<Message>,
-): Html =>
-  Badge.view(
+): Html => {
+  const isPressed = Option.isSome(maybeAnswer)
+
+  return Button.view(
     {
-      variant: 'tint',
-      className: 'w-fit',
-      attributes: Tint.attributes(classifier.hue, h),
+      variant: isPressed ? 'tint' : 'outline',
+      size: 'sm',
+      className: classifierButtonClassName(isPressed),
+      onClick: Message.ToggledYesNoFilter({
+        classifierId: classifier.id,
+        isPressed: !isPressed,
+      }),
+      attributes: [h.AriaPressed(isPressed ? 'true' : 'false')],
       children: [
-        ClassifierFilter.describe(filter, classifier),
-        Button.view(
+        Option.match(
+          Option.filter(maybeAnswer, answer => answer !== ClassifierFilter.YES),
           {
-            variant: 'ghost',
-            size: 'icon-xs',
-            onClick: Message.ClickedClearClassifierFilter(),
-            attributes: [h.AriaLabel('Clear the verdict filter')],
-            children: [Icon.x('size-3')],
+            onNone: () => classifier.name,
+            onSome: answer => `${classifier.name}: ${answer}`,
           },
-          h,
         ),
       ],
     },
     h,
   )
+}
 
-const filterBar = (
+const classifierFilterControl = (
+  model: Model,
+  classifier: Classifier,
+  filters: ReadonlyArray<ClassifierFilter.ClassifierFilter>,
+  h: HtmlBuilder<Message>,
+): Html => {
+  const maybeAnswer = ClassifierFilter.maybeAnswerOf(filters, classifier.id)
+
+  return h.keyed('div')(
+    classifier.id,
+    [
+      h.Class('flex shrink-0'),
+      ...Option.match(maybeAnswer, {
+        onNone: () => [],
+        onSome: answer =>
+          Tint.attributes(ClassifierColor.answerHue(classifier, answer), h),
+      }),
+    ],
+    [
+      Kind.match<Html>(classifier.kind, {
+        Choice: () => answerMenu(model, classifier, maybeAnswer, h),
+        Score: () => answerMenu(model, classifier, maybeAnswer, h),
+        YesNo: () => yesNoToggle(classifier, maybeAnswer, h),
+      }),
+    ],
+  )
+}
+
+const classifierBar = (
+  model: Model,
+  classifiers: ReadonlyArray<Classifier>,
+  filters: ReadonlyArray<ClassifierFilter.ClassifierFilter>,
+  h: HtmlBuilder<Message>,
+): Html =>
+  Array.match(Array.sort(classifiers, byName), {
+    onEmpty: () => h.empty,
+    onNonEmpty: sorted =>
+      h.div(
+        [
+          h.Role('group'),
+          h.AriaLabel('Filter by classifier'),
+          h.Class('flex shrink-0 items-center gap-1'),
+        ],
+        Array.map(sorted, classifier =>
+          classifierFilterControl(model, classifier, filters, h),
+        ),
+      ),
+  })
+
+const FILTER_ROW_CLASS_NAME =
+  '-mx-3 -my-1 flex items-center gap-1 overflow-x-auto px-3 py-1 [scrollbar-width:thin] [scrollbar-color:var(--border)_transparent]'
+
+const filterRow = (
   model: Model,
   inputs: ViewInputs,
-  maybeActiveFilter: Option.Option<ActiveFilter>,
+  filters: ReadonlyArray<ClassifierFilter.ClassifierFilter>,
   h: HtmlBuilder<Message>,
 ): Html =>
   h.div(
-    [h.Class('flex flex-col gap-2')],
+    [h.Class(FILTER_ROW_CLASS_NAME)],
     [
-      h.div(
-        [h.Class('flex flex-wrap items-center gap-2')],
-        [
-          filterChips(model, h),
-          filterPopover(model, inputs, maybeActiveFilter, h),
-        ],
-      ),
-      Option.match(maybeActiveFilter, {
-        onNone: () => h.empty,
-        onSome: activeFilter => activeFilterChip(activeFilter, h),
-      }),
+      filterChips(model, h),
+      classifierBar(model, inputs.classifiers, filters, h),
     ],
   )
 
@@ -989,8 +921,18 @@ const syncProgress = (
 
 export const view = Submodel.defineView<Model, Message, ViewInputs>(
   (model, inputs, h) => {
-    const maybeActiveFilter = maybeActiveFilterOf(model, inputs)
-    const chats = visibleChats(model, inputs, maybeActiveFilter)
+    const filters = ClassifierFilter.applicableOf(
+      model.classifierFilters,
+      inputs.classifiers,
+    )
+    const filtered = pipe(
+      inputs.classifiers,
+      Array.sort(byName),
+      Array.filter(classifier =>
+        Option.isSome(ClassifierFilter.maybeAnswerOf(filters, classifier.id)),
+      ),
+    )
+    const chats = visibleChats(model, inputs, filters)
 
     return h.div(
       [h.Class('flex h-full min-h-0 flex-col')],
@@ -1000,11 +942,11 @@ export const view = Submodel.defineView<Model, Message, ViewInputs>(
           [
             header(chats.length, h),
             searchField(model, h),
-            filterBar(model, inputs, maybeActiveFilter, h),
+            filterRow(model, inputs, filters, h),
             syncProgress(inputs.maybeSyncProgress, h),
           ],
         ),
-        chatBody(model, chats, inputs, maybeActiveFilter, h),
+        chatBody(model, chats, inputs, filtered, h),
       ],
     )
   },
