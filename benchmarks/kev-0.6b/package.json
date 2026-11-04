@@ -1,0 +1,12 @@
+{
+  "name": "@robotina/bench-kev-0.6b",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "bench:decision": "robotina-bench run"
+  },
+  "devDependencies": {
+    "@robotina/benchmarks": "workspace:*"
+  }
+}

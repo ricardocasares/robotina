@@ -88,6 +88,13 @@
         "vitest": "^5.0.2",
       },
     },
+    "benchmarks/kev-0.6b": {
+      "name": "@robotina/bench-kev-0.6b",
+      "version": "0.0.0",
+      "devDependencies": {
+        "@robotina/benchmarks": "workspace:*",
+      },
+    },
     "benchmarks/kev-0.8b": {
       "name": "@robotina/bench-kev-0.8b",
       "version": "0.0.0",
@@ -458,6 +465,8 @@
     "@redis/time-series": ["@redis/time-series@6.3.0", "", { "peerDependencies": { "@redis/client": "^6.3.0" } }, "sha512-+fJOB8mN1z5WRakCJNh5lVdz1KqvHGSOistsKeitD24QsCtPwyRQXWC0iq6T/i/ubLE/YcguZqPm8F598MKk4A=="],
 
     "@robotina/ai-transformers": ["@robotina/ai-transformers@workspace:packages/ai-transformers"],
+
+    "@robotina/bench-kev-0.6b": ["@robotina/bench-kev-0.6b@workspace:benchmarks/kev-0.6b"],
 
     "@robotina/bench-kev-0.8b": ["@robotina/bench-kev-0.8b@workspace:benchmarks/kev-0.8b"],
 
