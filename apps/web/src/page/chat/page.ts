@@ -33,6 +33,7 @@ import {
   markRead,
   unreadTotal,
 } from '../../domain/directory'
+import * as MessageSearch from '../../domain/messageSearch'
 import { Link, SessionState } from '../../domain/session'
 import { Verdict } from '../../domain/verdict'
 import * as EmptyState from '../../layout/emptyState'
@@ -41,9 +42,11 @@ import {
   Database,
   type DatabaseService,
   DatabaseState,
+  type Database as DatabaseStores,
 } from '../../whatsapp/database'
 import { ChatEvent, toChatEvent } from '../../whatsapp/events'
 import type { MediaCache } from '../../whatsapp/mediaCache'
+import { search } from '../../whatsapp/messageSearch'
 import { Session, type SessionService } from '../../whatsapp/session'
 import * as LinkPage from './link/page'
 import * as ListPage from './list/page'
@@ -65,13 +68,6 @@ import * as ThreadPage from './thread/page'
 
 // MODEL
 
-/** The latest verdict of every chat for every classifier, as the store keeps it. */
-export const LatestByChat = Schema.Record(
-  ChatJid,
-  Schema.Record(ClassifierId, Verdict),
-)
-export type LatestByChat = typeof LatestByChat.Type
-
 export const Model = Schema.Struct({
   link: LinkPage.Model,
   list: ListPage.Model,
@@ -80,7 +76,6 @@ export const Model = Schema.Struct({
   nowSeconds: Schema.Int,
   maybeSyncProgress: Schema.Option(Schema.Int),
   classifiers: Schema.Array(Classifier),
-  latestByChat: LatestByChat,
 })
 export type Model = typeof Model.Type
 
@@ -92,7 +87,6 @@ export const init = (): Model => ({
   nowSeconds: 0,
   maybeSyncProgress: Option.none(),
   classifiers: [],
-  latestByChat: {},
 })
 
 // MESSAGE
@@ -111,8 +105,8 @@ export const Message = defineMessageUnion({
   },
   Ticked: { nowSeconds: Schema.Int },
   ChangedClassifiers: { classifiers: Schema.Array(Classifier) },
-  ChangedLatestVerdicts: { latestByChat: LatestByChat },
   ReceivedVerdicts: { verdicts: Schema.Array(Verdict) },
+  ChangedSearchResults: { results: MessageSearch.Results },
   ClickedReconnect: {},
   CompletedMarkChatRead: { jid: ChatJid },
   FailedMarkChatRead: { jid: ChatJid, reason: Schema.String },
@@ -248,6 +242,19 @@ const foldThreadStatus = (
     ...threadFold,
   })
 
+const foldThreadGoToMessage = (
+  maybeMessageId: Option.Option<string>,
+): UpdateStep =>
+  Option.match(maybeMessageId, {
+    onNone: () => model => ({ model }),
+    onSome: messageId =>
+      Update.foldChildStep({
+        update: (thread: ThreadPage.Model) =>
+          ThreadPage.goToMessage(thread, messageId),
+        ...threadFold,
+      }),
+  })
+
 const foldThreadHistoryChunk = (
   chatJids: ReadonlyArray<ChatJid>,
   isOnDemand: boolean,
@@ -331,10 +338,11 @@ const sameAliases = (
 ): boolean =>
   a.length === b.length && Array.every(a, jid => Array.contains(b, jid))
 
-/** A thread for `jid` under its canonical address, read at once when the store is open and left for `informDatabaseReady` otherwise. */
+/** A thread for `jid` under its canonical address, read at once when the store is open and left for `informDatabaseReady` otherwise, going to the message the address names. */
 const openThread = (
   model: Model,
   jid: ChatJid,
+  maybeMessageId: Option.Option<string>,
   isDatabaseReady: boolean,
 ): UpdateReturn => {
   const canonical = canonicalJid(model.directory, jid)
@@ -346,7 +354,7 @@ const openThread = (
   )
 
   if (isAlreadyOpen) {
-    return { model }
+    return foldThreadGoToMessage(maybeMessageId)(model)
   }
 
   const threadBoot = isDatabaseReady
@@ -363,6 +371,7 @@ const openThread = (
       ),
     }),
     markReadLocally(canonical, isDatabaseReady),
+    foldThreadGoToMessage(maybeMessageId),
   ])
 }
 
@@ -385,8 +394,8 @@ export const enterRoute = (
     Match.tagsExhaustive({
       Chat: ({ classifier, target }): UpdateReturn =>
         closeThread(applyFilterFromRoute(model, classifier, target)),
-      ChatThread: ({ jid }): UpdateReturn =>
-        openThread(model, jid, isDatabaseReady),
+      ChatThread: ({ jid, message }): UpdateReturn =>
+        openThread(model, jid, message, isDatabaseReady),
     }),
   )
 
@@ -480,7 +489,6 @@ export const informAccountForgotten = (model: Model): UpdateReturn => ({
     maybeThread: () => Option.none(),
     directory: () => emptyDirectory(),
     maybeSyncProgress: () => Option.none(),
-    latestByChat: () => ({}),
   }),
 })
 
@@ -544,11 +552,13 @@ export const update = (model: Model, message: Message) =>
       model: modifyFields(model, { classifiers: () => classifiers }),
     }),
 
-    ChangedLatestVerdicts: ({ latestByChat }) => ({
-      model: modifyFields(model, { latestByChat: () => latestByChat }),
-    }),
-
     ReceivedVerdicts: ({ verdicts }) => foldThreadVerdicts(verdicts)(model),
+
+    ChangedSearchResults: ({ results }) => ({
+      model: modifyFields(model, {
+        list: list => ListPage.receiveResults(list, results),
+      }),
+    }),
 
     ClickedReconnect: () => ({
       model,
@@ -597,23 +607,6 @@ const classifierChanges: Stream.Stream<Message, never, DatabaseService> =
     ),
   )
 
-/** The latest verdict of every chat for every classifier, the current state first, from the store the database holds. */
-const latestVerdictChanges: Stream.Stream<Message, never, DatabaseService> =
-  Stream.unwrap(
-    Database.get.pipe(
-      Effect.map(({ classification }) =>
-        SubscriptionRef.changes(classification.latestByChat).pipe(
-          Stream.map(latestByChat =>
-            Message.ChangedLatestVerdicts({ latestByChat }),
-          ),
-        ),
-      ),
-      Effect.catchTag('ResourceNotAvailable', () =>
-        Effect.succeed(Stream.empty),
-      ),
-    ),
-  )
-
 /** Every batch of verdicts the worker settles. */
 const verdictBatches: Stream.Stream<Message, never, DatabaseService> =
   Stream.unwrap(
@@ -628,6 +621,80 @@ const verdictBatches: Stream.Stream<Message, never, DatabaseService> =
       ),
     ),
   )
+
+/** How long the words stay still before a search reads the stores. */
+const SEARCH_PAUSE = Duration.millis(200)
+
+/** How often a search reads the stores again, however busy the account is. */
+const SEARCH_REFRESH = Duration.seconds(3)
+
+/** Far more changes than a refresh can see: the interval is what ends a batch. */
+const SEARCH_REFRESH_CHANGES = 4096
+
+/** Something a search's answer depends on changed: a message or a chat (the directory follows both), or a verdict. */
+const searchRefreshes = ({
+  chats,
+  classification,
+}: DatabaseStores): Stream.Stream<void> =>
+  Stream.merge(
+    SubscriptionRef.changes(chats.directory).pipe(
+      Stream.drop(1),
+      Stream.as(undefined),
+    ),
+    classification.verdicts.pipe(Stream.as(undefined)),
+  ).pipe(
+    Stream.groupedWithin(SEARCH_REFRESH_CHANGES, SEARCH_REFRESH),
+    Stream.as(undefined),
+  )
+
+const readResults = (
+  { messages, classification, chats }: DatabaseStores,
+  criteria: MessageSearch.Criteria,
+  limit: number,
+): Effect.Effect<MessageSearch.Results> =>
+  SubscriptionRef.get(chats.directory).pipe(
+    Effect.flatMap(directory =>
+      search(messages, classification, directory, criteria, limit),
+    ),
+    Effect.map(found => MessageSearch.Results.Found(found)),
+    Effect.catch(({ reason }) =>
+      Effect.succeed(MessageSearch.Results.Failed({ reason })),
+    ),
+    Effect.catchDefect(defect =>
+      Effect.succeed(
+        MessageSearch.Results.Failed({ reason: describeFailure(defect) }),
+      ),
+    ),
+  )
+
+/** The results of a search, and again whenever what it found may have changed; a list that is not searching drops the last results it had. */
+const searchResults = ({
+  maybeCriteria,
+  limit,
+}: MessageSearch.Request): Stream.Stream<Message, never, DatabaseService> =>
+  Option.match(maybeCriteria, {
+    onNone: () =>
+      Stream.make(
+        Message.ChangedSearchResults({
+          results: MessageSearch.Results.Searching(),
+        }),
+      ),
+    onSome: criteria =>
+      Stream.unwrap(
+        Database.get.pipe(
+          Effect.map(database =>
+            Stream.fromEffect(Effect.sleep(SEARCH_PAUSE)).pipe(
+              Stream.concat(searchRefreshes(database)),
+              Stream.mapEffect(() => readResults(database, criteria, limit)),
+              Stream.map(results => Message.ChangedSearchResults({ results })),
+            ),
+          ),
+          Effect.catchTag('ResourceNotAvailable', () =>
+            Effect.succeed(Stream.empty),
+          ),
+        ),
+      ),
+  })
 
 const toMessage = (event: ChatEvent): Message =>
   ChatEvent.match<Message>(event, {
@@ -696,13 +763,11 @@ const ownSubscriptions = Subscription.make<Model, Message, Requirements>()(
         dependenciesToStream: () => verdictBatches,
       },
     ),
-    latestVerdicts: entry(
-      {},
-      {
-        modelToDependencies: () => ({}),
-        dependenciesToStream: () => latestVerdictChanges,
-      },
-    ),
+    search: entry(MessageSearch.Request.fields, {
+      modelToDependencies: model =>
+        ListPage.searchRequestOf(model.list, model.classifiers),
+      dependenciesToStream: searchResults,
+    }),
   }),
 )
 
@@ -743,6 +808,14 @@ const maybeSelectedJid = (
       Chat: (): Option.Option<ChatJid> => Option.none(),
       ChatThread: ({ jid }): Option.Option<ChatJid> =>
         Option.some(canonicalJid(directory, jid)),
+    }),
+  )
+
+const maybeSelectedMessageId = (route: ChatRoute): Option.Option<string> =>
+  Match.value(route).pipe(
+    Match.tagsExhaustive({
+      Chat: (): Option.Option<string> => Option.none(),
+      ChatThread: ({ message }): Option.Option<string> => message,
     }),
   )
 
@@ -903,10 +976,10 @@ const listColumn = (
         viewInputs: {
           directory: model.directory,
           maybeSelectedJid: selectedJid,
+          maybeSelectedMessageId: maybeSelectedMessageId(inputs.route),
           nowSeconds: model.nowSeconds,
           maybeSyncProgress: model.maybeSyncProgress,
           classifiers: model.classifiers,
-          latestByChat: model.latestByChat,
         },
         toParentMessage: message => Message.GotListMessage({ message }),
       }),

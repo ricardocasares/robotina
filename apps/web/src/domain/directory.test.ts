@@ -27,6 +27,7 @@ import {
   hasChatOf,
   isHistoryComplete,
   markRead,
+  maybeChatOf,
   resolveContact,
   senderName,
   sortedChats,
@@ -1591,6 +1592,18 @@ describe('one person, one chat', () => {
   test('the LIDs filed under a number are its aliases', () => {
     expect(aliasesOf(known, jid(ALICE))).toEqual([jid(ALICE_LID)])
     expect(aliasesOf(known, jid(BOB))).toEqual([])
+  })
+
+  test('finds the chat of a message under its address or the LID filed under it', () => {
+    const alice = chat(ALICE)
+    const number = directoryWith({
+      chats: chatsOf(alice),
+      lidToPn: { [ALICE_LID]: jid(ALICE) },
+    })
+
+    expect(maybeChatOf(number, jid(ALICE))).toEqual(Option.some(alice))
+    expect(maybeChatOf(number, jid(ALICE_LID))).toEqual(Option.some(alice))
+    expect(maybeChatOf(number, jid(BOB))).toEqual(Option.none())
   })
 
   test("a message's chat is the one at its address or the number its LID is filed under", () => {

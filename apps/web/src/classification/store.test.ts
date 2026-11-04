@@ -27,6 +27,7 @@ import { Outcome, type TestCase, make } from '../domain/classifierTest'
 import { Answer, type Verdict } from '../domain/verdict'
 import { FIXTURE_CLASSIFIERS } from './fixture'
 import {
+  type AnsweredMessage,
   ClassificationStore,
   type ClassificationStoreService,
   type Job,
@@ -160,6 +161,69 @@ const behaviour = (
           expect(yield* store.pending).toBe(0)
           expect(yield* store.verdictsOf([job.messageId])).toEqual(verdicts)
           expect(yield* Fiber.join(published)).toEqual([verdicts])
+        }),
+      ))
+
+    it('finds every message a classifier gave an answer, not only the latest of a chat', () =>
+      withStore(
+        Effect.gen(function* () {
+          const store = yield* ClassificationStore
+          const [a, b, c] = [jobOf('a', 100), jobOf('b', 200), jobOf('c', 300)]
+          const soporte = Answer.Choice({
+            label: 'soporte',
+            probabilities: { soporte: 0.8, ventas: 0.2 },
+            confidence: 0.6,
+          })
+          yield* store.settle(a, [
+            verdictOf(a, 'area', choice),
+            verdictOf(a, 'urgent', yes),
+          ])
+          yield* store.settle(b, [verdictOf(b, 'area', soporte)])
+          yield* store.settle(c, [verdictOf(c, 'area', choice)])
+
+          const found = yield* store.answering('area', 'ventas')
+
+          expect(
+            Array.sort(
+              found,
+              Order.mapInput(
+                Order.Number,
+                (answered: AnsweredMessage) => answered.timestamp,
+              ),
+            ),
+          ).toEqual([
+            { chatJid: ANN, messageId: 'them-a', timestamp: 100 },
+            { chatJid: ANN, messageId: 'them-c', timestamp: 300 },
+          ])
+          expect(yield* store.answering('urgent', 'yes')).toEqual([
+            { chatJid: ANN, messageId: 'them-a', timestamp: 100 },
+          ])
+          expect(yield* store.answering('urgent', 'no')).toEqual([])
+          expect(yield* store.answering('gone', 'ventas')).toEqual([])
+        }),
+      ))
+
+    it('goes by the most probable answer, not the one the provider picked', () =>
+      withStore(
+        Effect.gen(function* () {
+          const store = yield* ClassificationStore
+          const job = jobOf('a', 100)
+          yield* store.settle(job, [
+            verdictOf(
+              job,
+              'area',
+              Answer.Choice({
+                label: 'soporte',
+                probabilities: { soporte: 0.3, ventas: 0.7 },
+                confidence: 0.4,
+              }),
+            ),
+          ])
+
+          expect(yield* store.answering('area', 'soporte')).toEqual([])
+          expect(yield* store.answering('area', 'ventas')).toEqual([
+            { chatJid: ANN, messageId: 'them-a', timestamp: 100 },
+          ])
         }),
       ))
 
@@ -573,97 +637,6 @@ const behaviour = (
         }),
       ))
 
-    it('starts with no latest verdicts', () =>
-      withStore(
-        Effect.gen(function* () {
-          const store = yield* ClassificationStore
-          expect(yield* SubscriptionRef.get(store.latestByChat)).toEqual({})
-        }),
-      ))
-
-    it('keeps the latest verdict per chat and classifier as jobs settle', () =>
-      withStore(
-        Effect.gen(function* () {
-          const store = yield* ClassificationStore
-          const [a, b, older] = [
-            jobOf('a', 100),
-            jobOf('b', 200),
-            jobOf('c', 150),
-          ]
-          const urgentOfA = verdictOf(a, 'urgent', yes)
-          const areaOfB = verdictOf(b, 'area', choice)
-
-          yield* store.settle(a, [verdictOf(a, 'area', choice), urgentOfA])
-          yield* store.settle(b, [areaOfB])
-          expect(yield* SubscriptionRef.get(store.latestByChat)).toEqual({
-            [ANN]: { area: areaOfB, urgent: urgentOfA },
-          })
-
-          yield* store.settle(older, [verdictOf(older, 'area', choice)])
-          expect(yield* SubscriptionRef.get(store.latestByChat)).toEqual({
-            [ANN]: { area: areaOfB, urgent: urgentOfA },
-          })
-        }),
-      ))
-
-    it('publishes every change on latestByChat.changes', () =>
-      withStore(
-        Effect.gen(function* () {
-          const store = yield* ClassificationStore
-          const job = jobOf('a', 100)
-          const verdict = verdictOf(job, 'area', choice)
-          const seen = yield* SubscriptionRef.changes(store.latestByChat).pipe(
-            Stream.take(2),
-            Stream.runCollect,
-            Effect.forkScoped,
-          )
-          yield* Effect.yieldNow
-
-          yield* store.settle(job, [verdict])
-
-          expect(yield* Fiber.join(seen)).toEqual([
-            {},
-            { [ANN]: { area: verdict } },
-          ])
-        }),
-      ))
-
-    it('forgets the latest verdicts of a deleted classifier, and a chat left with none', () =>
-      withStore(
-        Effect.gen(function* () {
-          const store = yield* ClassificationStore
-          const [a, b] = [jobOf('a', 100), jobOf('b', 200)]
-          const bob = Option.getOrThrow(decode('5491187654321@s.whatsapp.net'))
-          const inBob: Job = {
-            ...b,
-            chatJid: bob,
-            key: { ...b.key, remoteJid: bob },
-          }
-          const urgentOfA = verdictOf(a, 'urgent', yes)
-          yield* store.settle(a, [verdictOf(a, 'area', choice), urgentOfA])
-          yield* store.settle(inBob, [verdictOf(inBob, 'area', choice)])
-
-          yield* store.deleteClassifier('area')
-
-          expect(yield* SubscriptionRef.get(store.latestByChat)).toEqual({
-            [ANN]: { urgent: urgentOfA },
-          })
-        }),
-      ))
-
-    it('empties the latest verdicts when cleared', () =>
-      withStore(
-        Effect.gen(function* () {
-          const store = yield* ClassificationStore
-          const job = jobOf('a', 100)
-          yield* store.settle(job, [verdictOf(job, 'area', choice)])
-
-          yield* store.clear
-
-          expect(yield* SubscriptionRef.get(store.latestByChat)).toEqual({})
-        }),
-      ))
-
     it('clears the queue and the verdicts but keeps the classifiers', () =>
       withStore(
         Effect.gen(function* () {
@@ -745,6 +718,69 @@ describe('the SQL layer', () => {
     )
 
   behaviour('shares the behaviour', withStore)
+
+  it('works out the most probable answer of the verdicts stored before it was kept', () =>
+    withStore(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const store = yield* ClassificationStore
+        const [picked, tied, unprobable, urgent] = [
+          jobOf('picked', 100),
+          jobOf('tied', 200),
+          jobOf('unprobable', 300),
+          jobOf('urgent', 400),
+        ]
+        const choiceOf = (
+          label: string,
+          probabilities: Readonly<Record<string, number>>,
+        ) => Answer.Choice({ label, probabilities, confidence: 0.4 })
+        yield* store.settle(picked, [
+          verdictOf(
+            picked,
+            'area',
+            choiceOf('soporte', { soporte: 0.3, ventas: 0.7 }),
+          ),
+        ])
+        yield* store.settle(tied, [
+          verdictOf(
+            tied,
+            'area',
+            choiceOf('soporte', { ventas: 0.5, soporte: 0.5 }),
+          ),
+        ])
+        yield* store.settle(unprobable, [
+          verdictOf(unprobable, 'area', choiceOf('otros', {})),
+        ])
+        yield* store.settle(urgent, [
+          verdictOf(urgent, 'urgent', Answer.YesNo({ probability: 0.2 })),
+        ])
+        yield* sql`ALTER TABLE app_verdicts DROP COLUMN top_label`
+
+        const rebuilt = Context.get(
+          yield* Layer.build(
+            Layer.fresh(ClassificationStore.layerSql).pipe(
+              Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
+            ),
+          ),
+          ClassificationStore,
+        )
+        const idsOf = (answered: ReadonlyArray<AnsweredMessage>) =>
+          Array.map(answered, ({ messageId }) => messageId)
+
+        expect(idsOf(yield* rebuilt.answering('area', 'ventas'))).toEqual([
+          'them-picked',
+        ])
+        expect(idsOf(yield* rebuilt.answering('area', 'soporte'))).toEqual([
+          'them-tied',
+        ])
+        expect(idsOf(yield* rebuilt.answering('area', 'otros'))).toEqual([
+          'them-unprobable',
+        ])
+        expect(idsOf(yield* rebuilt.answering('urgent', 'no'))).toEqual([
+          'them-urgent',
+        ])
+      }),
+    ))
 
   it('keys a verdict stored without a key from its chat and message id, so it can be queued again', () =>
     withStore(
@@ -1049,37 +1085,6 @@ describe('the SQL layer', () => {
           expect(result.classifiers).toEqual(Array.take(FIXTURE_CLASSIFIERS, 2))
           expect(result.pending).toBe(1)
           expect(result.verdicts).toEqual([verdictOf(job('a'), 'area', choice)])
-        }),
-      ),
-    ))
-
-  it('loads the latest verdict per chat and classifier when it builds', () =>
-    Effect.runPromise(
-      Deferred.await(sqlClient).pipe(
-        Effect.flatMap(sql => {
-          const layer = ClassificationStore.layerSql.pipe(
-            Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
-          )
-          const [early, late] = [jobOf('a', 100), jobOf('b', 200)]
-          const write = Effect.gen(function* () {
-            const store = yield* ClassificationStore
-            yield* store.clear
-            yield* store.settle(late, [verdictOf(late, 'area', yes)])
-            yield* store.settle(early, [verdictOf(early, 'area', choice)])
-          })
-          const read = ClassificationStore.pipe(
-            Effect.flatMap(store => SubscriptionRef.get(store.latestByChat)),
-          )
-
-          return Effect.provide(write, layer).pipe(
-            Effect.scoped,
-            Effect.andThen(Effect.provide(read, layer).pipe(Effect.scoped)),
-            Effect.map(latest => {
-              expect(latest).toEqual({
-                [ANN]: { area: verdictOf(late, 'area', yes) },
-              })
-            }),
-          )
         }),
       ),
     ))

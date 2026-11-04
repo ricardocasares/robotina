@@ -195,7 +195,8 @@ export const Model = Schema.Struct({
   media: Schema.Record(Schema.String, MediaState), // by `idOf(key)`
   playback: Playback.Playback,
   verdicts: Schema.Record(Schema.String, Schema.Array(Verdict)), // by `idOf(key)`
-  maybeMatchId: Schema.Option(Schema.String), // the message `Next match` last went to
+  maybeMatchId: Schema.Option(Schema.String), // the message `Next match` or the address last went to
+  maybeJumpId: Schema.Option(Schema.String), // the message the address names, until the list has scrolled to it
   chipCards: Schema.Record(Schema.String, HoverCard.Model), // by `chipKeyOf`
   testDialog: Dialog.Model,
   maybeTestDraft: Schema.Option(TestDraft),
@@ -220,6 +221,7 @@ export const init = (
   playback: Playback.Playback.Idle(),
   verdicts: {},
   maybeMatchId: Option.none(),
+  maybeJumpId: Option.none(),
   chipCards: {},
   testDialog: Dialog.init({ id: TEST_DIALOG_ID, isAnimated: true }),
   maybeTestDraft: Option.none(),
@@ -1100,18 +1102,23 @@ const nextMatchIdOf = (
     Option.orElse(() => Array.head(matchIds)),
   )
 
+/** Scrolls the list to a loaded message and marks it as the current match. */
+const scrollToMessage =
+  (messageId: string): UpdateStep =>
+  model =>
+    Update.foldChildStep({
+      update: (list: VirtualList.Model) =>
+        VirtualList.scrollToKey(list, messageId, { alignment: 'Center' }),
+      ...listFold,
+    })(modifyFields(model, { maybeMatchId: () => Option.some(messageId) }))
+
 const goToNextMatch = (
   model: Model,
   filters: ReadonlyArray<ClassifierFilter.ClassifierFilter>,
 ): UpdateReturn =>
   Option.match(nextMatchIdOf(matchIdsOf(model, filters), model.maybeMatchId), {
     onNone: () => ({ model }),
-    onSome: nextId =>
-      Update.foldChildStep({
-        update: (list: VirtualList.Model) =>
-          VirtualList.scrollToKey(list, nextId, { alignment: 'Center' }),
-        ...listFold,
-      })(modifyFields(model, { maybeMatchId: () => Option.some(nextId) })),
+    onSome: nextId => scrollToMessage(nextId)(model),
   })
 
 const rowKeysOf = (thread: Thread.Thread): ReadonlyArray<string> =>
@@ -1160,6 +1167,73 @@ const loadPage = (model: Model): UpdateReturn => ({
 
 const startLoadingPage: UpdateStep = model =>
   loadPage(modifyFields(model, { thread: Thread.startLoading }))
+
+const hasMessage = (model: Model, messageId: string): boolean =>
+  Array.some(model.thread.messages, message => idOf(message.key) === messageId)
+
+const withoutJump = (model: Model): Model =>
+  modifyFields(model, { maybeJumpId: () => Option.none() })
+
+const isListMeasured = (model: Model): boolean =>
+  model.list.measurement._tag === 'Measured'
+
+/** Whether the list is on its way to the message: it still has to find its row and scroll there. */
+const isScrollingTo = (list: VirtualList.Model, messageId: string): boolean => {
+  const { pendingScroll } = list
+
+  return (
+    pendingScroll._tag === 'Pending' &&
+    pendingScroll.request._tag === 'Target' &&
+    pendingScroll.request.target._tag === 'Key' &&
+    pendingScroll.request.target.key === messageId
+  )
+}
+
+/**
+ * Reads page after page until the message the address names is loaded, and
+ * goes to it. The jump lasts until the list says it is done, because a scroll
+ * can be lost on the way: the pages of a chat just opened can all arrive
+ * before the list has measured itself, and a scroll event still on its way
+ * from an earlier page reads to the list as the reader scrolling, which
+ * cancels what it was asked. The store holding no more of the chat ends the
+ * search: a message the address names is one the store had, so the phone is
+ * not asked.
+ */
+const followJump: UpdateStep = model =>
+  Option.match(model.maybeJumpId, {
+    onNone: () => ({ model }),
+    onSome: messageId =>
+      hasMessage(model, messageId)
+        ? isListMeasured(model) && !isScrollingTo(model.list, messageId)
+          ? scrollToMessage(messageId)(model)
+          : { model }
+        : Thread.OlderMessages.matchOrElse<UpdateReturn>(
+            model.thread.older,
+            {
+              Unknown: () => ({ model }),
+              Loading: () => ({ model }),
+              Available: () => startLoadingPage(model),
+            },
+            () => ({ model: withoutJump(model) }),
+          ),
+  })
+
+/** The list finished the scroll the jump asked of it, so the jump is over; one it answers with a skip would only be skipped again. */
+const settleJump =
+  (listMessage: VirtualList.Message): UpdateStep =>
+  model =>
+    Match.value(listMessage).pipe(
+      Match.withReturnType<UpdateReturn>(),
+      Match.tag('CompletedApplyScroll', ({ version }) =>
+        version === model.list.pendingScrollVersion &&
+        Option.exists(model.maybeJumpId, messageId =>
+          isScrollingTo(model.list, messageId),
+        )
+          ? { model: withoutJump(model) }
+          : { model },
+      ),
+      Match.orElse(() => ({ model })),
+    )
 
 const isNearTop = (listMessage: VirtualList.Message): boolean =>
   Match.value(listMessage).pipe(
@@ -1482,6 +1556,7 @@ const applyPage = (
     askPhoneWhenStoreIsDry,
     informRowsChangedFrom(rowKeysOf(model.thread)),
     requestNewMedia,
+    followJump,
   ])
 
 /** The request could not reach the phone because the connection was down: the store stays dry and `informConnected` asks again. */
@@ -1540,7 +1615,9 @@ export const update = (model: Model, message: Message) =>
     GotListMessage: ({ message: listMessage }) =>
       Update.combine(model, [
         loadOlderWhenNearTop(listMessage),
+        settleJump(listMessage),
         foldList(listMessage),
+        followJump,
       ]),
 
     CompletedLoadMessages: ({
@@ -1728,6 +1805,10 @@ export const informConnected = (model: Model): UpdateReturn =>
     informRowsChangedFrom(rowKeysOf(model.thread)),
     requestAwaitingMedia,
   ])
+
+/** Goes to a message of the chat the address names, reading the pages up to it first when it is older than what is loaded. */
+export const goToMessage = (model: Model, messageId: string): UpdateReturn =>
+  followJump(modifyFields(model, { maybeJumpId: () => Option.some(messageId) }))
 
 /** A thread that was opened before the store was ready gets its first page now; one that already read it is left alone. */
 export const ensureLoaded = (model: Model): UpdateReturn =>

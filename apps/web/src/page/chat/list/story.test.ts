@@ -9,12 +9,15 @@ import { FIXTURE_CLASSIFIERS } from '../../../classification/fixture'
 import { CHAT_FILTERS } from '../../../domain/chatFilter'
 import type { Classifier } from '../../../domain/classifier'
 import * as ClassifierFilter from '../../../domain/classifierFilter'
+import * as MessageSearch from '../../../domain/messageSearch'
 import {
   FocusSearch,
   Message,
   applyClassifierFilter,
   focusSearch,
   init,
+  receiveResults,
+  searchRequestOf,
   update,
 } from './page'
 
@@ -282,5 +285,99 @@ describe('the classifier filters', () => {
         ClassifierFilter.Target.AtLeast({ level: 'media' }),
       ).classifierFilters,
     ).toEqual([{ classifierId: AREA.id, answer: 'media' }])
+  })
+})
+
+describe('the search it asks for', () => {
+  const area = Option.getOrThrow(
+    Array.findFirst(FIXTURE_CLASSIFIERS, ({ id }) => id === 'area'),
+  )
+  const ventas = { classifierId: area.id, answer: 'ventas' }
+
+  test('is none while there is no query and no filter that means something', () => {
+    expect(searchRequestOf(init(), FIXTURE_CLASSIFIERS).maybeCriteria).toEqual(
+      Option.none(),
+    )
+    expect(
+      searchRequestOf(
+        modifyFields(init(), {
+          query: () => '   ',
+          classifierFilters: () => [ventas],
+        }),
+        [],
+      ).maybeCriteria,
+    ).toEqual(Option.none())
+  })
+
+  test('holds the query as a needle, the chip and the filters that mean something', () => {
+    const request = searchRequestOf(
+      modifyFields(init(), {
+        query: () => '  FACTURA ',
+        filter: () => 'Unread',
+        classifierFilters: () => [
+          ventas,
+          { classifierId: 'gone', answer: 'yes' },
+        ],
+      }),
+      FIXTURE_CLASSIFIERS,
+    )
+
+    expect(request).toEqual({
+      maybeCriteria: Option.some({
+        needle: 'factura',
+        chatFilter: 'Unread',
+        filters: [ventas],
+      }),
+      limit: MessageSearch.PAGE_SIZE,
+    })
+  })
+
+  test('asks for more with each Show more, and starts over when what it looks for changes', () => {
+    story(
+      update,
+      given(init()),
+      message(Message.ClickedShowMore()),
+      message(Message.ClickedShowMore()),
+      model(current => {
+        expect(current.limit).toBe(3 * MessageSearch.PAGE_SIZE)
+      }),
+      Command.expectNone(),
+      message(Message.UpdatedQuery({ value: 'ana' })),
+      model(current => {
+        expect(current.limit).toBe(MessageSearch.PAGE_SIZE)
+      }),
+      message(Message.ClickedShowMore()),
+      message(Message.SelectedFilter({ filter: 'Unread' })),
+      model(current => {
+        expect(current.limit).toBe(MessageSearch.PAGE_SIZE)
+      }),
+      message(Message.ClickedShowMore()),
+      message(
+        Message.ToggledYesNoFilter({ classifierId: 'urgent', isPressed: true }),
+      ),
+      model(current => {
+        expect(current.limit).toBe(MessageSearch.PAGE_SIZE)
+      }),
+    )
+  })
+
+  test('starts over when the address names a filter', () => {
+    const start = modifyFields(init(), {
+      limit: () => 2 * MessageSearch.PAGE_SIZE,
+    })
+
+    expect(
+      applyClassifierFilter(
+        start,
+        area,
+        ClassifierFilter.Target.Label({ label: 'ventas' }),
+      ).limit,
+    ).toBe(MessageSearch.PAGE_SIZE)
+  })
+
+  test('keeps what the chat area found', () => {
+    const results = MessageSearch.Results.Found({ hits: [], total: 0 })
+
+    expect(receiveResults(init(), results).results).toEqual(results)
   })
 })

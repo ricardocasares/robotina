@@ -38,7 +38,8 @@ import { DEFAULT_KIND, ModelKind } from './domain/modelCatalogue'
  * history result shows what landed under an answer.
  * `ChatThread` (`/chat/<jid>`) is the area with that chat open; the JID is
  * a `ChatJid`, so a malformed address is `NotFound` rather than an empty
- * conversation.
+ * conversation. With `?message=<id>` (a `ChatMessage.idOf`) the thread goes to
+ * that message, which is how a search result opens.
  */
 export const AppRoute = defineRouteUnion({
   Home: {},
@@ -54,7 +55,7 @@ export const AppRoute = defineRouteUnion({
     classifier: Schema.Option(ClassifierId),
     target: Schema.Option(Schema.String),
   },
-  ChatThread: { jid: ChatJid },
+  ChatThread: { jid: ChatJid, message: Schema.Option(Schema.String) },
   NotFound: { path: Schema.String },
 })
 
@@ -172,8 +173,19 @@ export const chatFilteredHref = (
 export const chatThreadRouter = pipe(
   literal('chat'),
   slash(schemaSegment('jid', ChatJid)),
+  query(
+    Schema.Struct({
+      message: Schema.OptionFromOptional(Schema.String),
+    }),
+  ),
   mapTo(AppRoute.ChatThread),
 )
+
+/** The chat area with a chat open, at one of its messages when one is named. */
+export const chatThreadHref = (
+  jid: ChatJid,
+  maybeMessageId: Option.Option<string> = Option.none(),
+): string => chatThreadRouter({ jid, message: maybeMessageId })
 
 const routeParser = oneOf(
   settingsModelsRouter,

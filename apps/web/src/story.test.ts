@@ -991,7 +991,7 @@ describe('unlinking', () => {
         chat: () =>
           enterRoute(
             linked(SessionState.Connected({ attempt: 3, me })),
-            AppRoute.ChatThread({ jid }),
+            AppRoute.ChatThread({ jid, message: Option.none() }),
           ).model.chat,
       },
     )
@@ -1410,7 +1410,10 @@ describe('chat routes', () => {
   })
 
   test('a chat address opens its thread and marks it read; the list address closes it', () => {
-    const opened = enterRoute(readyModel, AppRoute.ChatThread({ jid }))
+    const opened = enterRoute(
+      readyModel,
+      AppRoute.ChatThread({ jid, message: Option.none() }),
+    )
     const openedThread = opened.model.chat.maybeThread
 
     expect(
@@ -1426,8 +1429,57 @@ describe('chat routes', () => {
     expect(closed.model.chat.maybeThread).toStrictEqual(Option.none())
   })
 
+  test('an address naming a message sends the open thread to it, and a thread opened with one goes there too', () => {
+    const jumpIdOf = (current: Model) =>
+      Option.flatMap(current.chat.maybeThread, thread => thread.maybeJumpId)
+    const opened = enterRoute(
+      readyModel,
+      AppRoute.ChatThread({ jid, message: Option.some('them-OLD') }),
+    )
+
+    expect(jumpIdOf(opened.model)).toStrictEqual(Option.some('them-OLD'))
+    expect(commandNames(opened.commands)).toContain('LoadMessages')
+
+    const openedPlainly = enterRoute(
+      readyModel,
+      AppRoute.ChatThread({ jid, message: Option.none() }),
+    )
+    const moved = enterRoute(
+      openedPlainly.model,
+      AppRoute.ChatThread({ jid, message: Option.some('them-OLD') }),
+    )
+
+    expect(jumpIdOf(moved.model)).toStrictEqual(Option.some('them-OLD'))
+    expect(
+      Option.map(moved.model.chat.maybeThread, thread => thread.thread.older),
+    ).toStrictEqual(
+      Option.map(
+        openedPlainly.model.chat.maybeThread,
+        thread => thread.thread.older,
+      ),
+    )
+  })
+
+  test('an address read before the database is ready still goes to its message', () => {
+    const opened = enterRoute(
+      startingModel,
+      AppRoute.ChatThread({ jid, message: Option.some('them-OLD') }),
+    )
+
+    expect(
+      Option.flatMap(
+        opened.model.chat.maybeThread,
+        thread => thread.maybeJumpId,
+      ),
+    ).toStrictEqual(Option.some('them-OLD'))
+    expect(commandNames(opened.commands)).toStrictEqual([])
+  })
+
   test('a chat opened before the database is ready is read once it is', () => {
-    const opened = enterRoute(startingModel, AppRoute.ChatThread({ jid }))
+    const opened = enterRoute(
+      startingModel,
+      AppRoute.ChatThread({ jid, message: Option.none() }),
+    )
 
     expect(
       Option.map(
@@ -1457,7 +1509,10 @@ describe('chat routes', () => {
             modifyFields(directory, { lidToPn: () => ({ [lid]: jid }) }),
         }),
     })
-    const opened = enterRoute(knowing, AppRoute.ChatThread({ jid: lid }))
+    const opened = enterRoute(
+      knowing,
+      AppRoute.ChatThread({ jid: lid, message: Option.none() }),
+    )
     const thread = opened.model.chat.maybeThread
 
     expect(Option.map(thread, found => found.thread.chatJid)).toStrictEqual(
@@ -1473,7 +1528,7 @@ describe('chat routes', () => {
       modifyFields(readyModel, {
         session: () => SessionState.Opening({ attempt: 1 }),
       }),
-      AppRoute.ChatThread({ jid }),
+      AppRoute.ChatThread({ jid, message: Option.none() }),
     )
     const dry: Model = modifyFields(opened.model, {
       chat: chat =>

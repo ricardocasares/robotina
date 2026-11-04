@@ -75,6 +75,7 @@ import {
   applyStatus,
   boot,
   ensureLoaded,
+  goToMessage,
   informConnected,
   informHistoryComplete,
   init,
@@ -2504,6 +2505,280 @@ describe('next match', () => {
         }),
       )
     })
+  })
+})
+
+describe('going to a message the address names', () => {
+  const completedPage = (
+    maybeBefore: Option.Option<number>,
+    messages: ReadonlyArray<ChatMessage>,
+  ) =>
+    Message.CompletedLoadMessages({
+      chatJid: CHAT,
+      chatJids: [CHAT],
+      maybeBefore,
+      messages,
+      verdicts: [],
+    })
+
+  const listMessage = (message_: VirtualList.Message) =>
+    message(Message.GotListMessage({ message: message_ }))
+
+  const measured = listMessage(
+    VirtualList.Message.ResizedContainer({
+      containerWidth: 400,
+      containerHeight: 600,
+    }),
+  )
+
+  const readerScrolled = listMessage(
+    VirtualList.Message.ObservedContainerScroll({
+      scrollTop: 1000,
+      scrollHeight: 2000,
+      containerHeight: 600,
+      anchor: { _tag: 'None' },
+    }),
+  )
+
+  const scrollFinished = (
+    version: number,
+    outcome: 'Applied' | 'Skipped' = 'Applied',
+  ) =>
+    listMessage(
+      VirtualList.Message.CompletedApplyScroll({
+        version,
+        outcome:
+          outcome === 'Applied'
+            ? {
+                _tag: 'Applied',
+                scrollTop: 500,
+                scrollHeight: 2000,
+                containerHeight: 600,
+                anchor: { _tag: 'None' },
+              }
+            : { _tag: 'Skipped' },
+      }),
+    )
+
+  const measuredThread = (
+    messages: ReadonlyArray<ChatMessage>,
+    older: OlderMessages,
+  ): Model =>
+    modifyFields(withThread(messages, older), {
+      list: list =>
+        VirtualList.update(
+          list,
+          VirtualList.Message.ResizedContainer({
+            containerWidth: 400,
+            containerHeight: 600,
+          }),
+        ).model,
+    })
+
+  const scrollingTo = (messageId: string) =>
+    model((current: Model) => {
+      expect(current.maybeMatchId).toEqual(Option.some(messageId))
+      expect(current.maybeJumpId).toEqual(Option.some(messageId))
+      expect(current.list.pendingScroll).toMatchObject({
+        _tag: 'Pending',
+        request: { target: { _tag: 'Key', key: messageId } },
+      })
+    })
+
+  const jumpEnded = model((current: Model) => {
+    expect(current.maybeJumpId).toEqual(Option.none())
+  })
+
+  test('scrolls to a message that is already loaded and marks it, and is done when the list is', () => {
+    const start = measuredThread(
+      [theirs('a', 0), theirs('b', 60)],
+      OlderMessages.Available(),
+    )
+    const jumped = goToMessage(start, 'them-a')
+
+    expect(jumped.commands?.map(({ name }) => name)).toEqual(['ApplyScroll'])
+    expect(jumped.model.thread.older).toEqual(OlderMessages.Available())
+
+    story(
+      update,
+      given(jumped.model),
+      scrollingTo('them-a'),
+      scrollFinished(jumped.model.list.pendingScrollVersion),
+      jumpEnded,
+      model(current => {
+        expect(current.maybeMatchId).toEqual(Option.some('them-a'))
+        expect(current.list.pendingScroll).toEqual({ _tag: 'Idle' })
+      }),
+    )
+  })
+
+  test('asks again when a scroll event still on its way cancels the scroll', () => {
+    const start = measuredThread(
+      [theirs('a', 0), theirs('b', 60)],
+      OlderMessages.Available(),
+    )
+    const jumped = goToMessage(start, 'them-a')
+
+    story(
+      update,
+      given(jumped.model),
+      readerScrolled,
+      scrollingTo('them-a'),
+      Command.expectHas(ApplyScroll),
+      scrolledOnce,
+      model(current => {
+        expect(current.list.pendingScrollVersion).toBe(
+          jumped.model.list.pendingScrollVersion + 2,
+        )
+      }),
+    )
+  })
+
+  test('ignores the end of a scroll it no longer waits for', () => {
+    const start = measuredThread(
+      [theirs('a', 0), theirs('b', 60)],
+      OlderMessages.Available(),
+    )
+    const jumped = goToMessage(start, 'them-a')
+
+    story(
+      update,
+      given(jumped.model),
+      scrollFinished(jumped.model.list.pendingScrollVersion - 1),
+      scrollingTo('them-a'),
+      Command.expectNone(),
+    )
+  })
+
+  test('gives up on a scroll the list skips, rather than asking for ever', () => {
+    const start = measuredThread(
+      [theirs('a', 0), theirs('b', 60)],
+      OlderMessages.Available(),
+    )
+    const jumped = goToMessage(start, 'them-a')
+
+    story(
+      update,
+      given(jumped.model),
+      scrollFinished(jumped.model.list.pendingScrollVersion, 'Skipped'),
+      jumpEnded,
+      Command.expectNone(),
+    )
+  })
+
+  test('reads page after page until the message is loaded, then goes to it', () => {
+    const newest = pageOf('new', 10_000, PAGE_SIZE)
+    const middle = pageOf('mid', 5_000, PAGE_SIZE)
+    const oldest = pageOf('old', 1_000, 3)
+    const start = modifyFields(measuredThread([], OlderMessages.Available()), {
+      thread: completeHistory,
+    })
+
+    story(
+      update,
+      given(goToMessage(start, 'them-old1').model),
+      message(completedPage(Option.none(), newest)),
+      model(current => {
+        expect(current.maybeMatchId).toEqual(Option.none())
+        expect(current.maybeJumpId).toEqual(Option.some('them-old1'))
+        expect(current.thread.older).toEqual(OlderMessages.Loading())
+      }),
+      Command.expectHas(LoadMessages),
+      Command.resolve(
+        LoadMessages,
+        completedPage(
+          Option.some(BASE_SECONDS + 10_000 - (PAGE_SIZE - 1)),
+          middle,
+        ),
+      ),
+      model(current => {
+        expect(current.maybeJumpId).toEqual(Option.some('them-old1'))
+        expect(current.thread.older).toEqual(OlderMessages.Loading())
+      }),
+      Command.resolve(
+        LoadMessages,
+        completedPage(
+          Option.some(BASE_SECONDS + 5_000 - (PAGE_SIZE - 1)),
+          oldest,
+        ),
+      ),
+      scrollingTo('them-old1'),
+      Command.resolveAll(
+        [ApplyScroll, scrolled],
+        [ApplyScroll, scrolled],
+        [ApplyScroll, scrolled],
+        [ApplyScroll, scrolled],
+      ),
+    )
+  })
+
+  test('waits for the first page of a thread the store has not read yet', () => {
+    const start = goToMessage(init(CHAT, [], true), 'them-a')
+
+    expect(start.model.maybeJumpId).toEqual(Option.some('them-a'))
+    expect(start.commands ?? []).toEqual([])
+
+    const loading = ensureLoaded(start.model)
+
+    expect(loading.commands?.map(({ name }) => name)).toEqual(['LoadMessages'])
+    story(
+      update,
+      given(loading.model),
+      message(completedPage(Option.none(), [theirs('a', 0)])),
+      model(current => {
+        expect(current.maybeJumpId).toEqual(Option.some('them-a'))
+        expect(current.maybeMatchId).toEqual(Option.none())
+      }),
+      Command.expectHas(ApplyScroll),
+      scrolledOnce,
+    )
+  })
+
+  test('waits for the list to measure itself: a scroll asked before then is lost', () => {
+    const start = goToMessage(boot(CHAT, [], true).model, 'them-a')
+
+    story(
+      update,
+      given(start.model),
+      message(completedPage(Option.none(), [theirs('a', 0)])),
+      model(current => {
+        expect(current.maybeMatchId).toEqual(Option.none())
+        expect(current.maybeJumpId).toEqual(Option.some('them-a'))
+      }),
+      scrolledOnce,
+      measured,
+      scrollingTo('them-a'),
+      Command.resolveAll([ApplyScroll, scrolled], [ApplyScroll, scrolled]),
+    )
+  })
+
+  test('gives up without asking the phone when the store holds no more', () => {
+    const start = goToMessage(boot(CHAT, [], true).model, 'them-gone')
+
+    story(
+      update,
+      given(start.model),
+      message(completedPage(Option.none(), [theirs('a', 0)])),
+      model(current => {
+        expect(current.maybeJumpId).toEqual(Option.none())
+        expect(current.maybeMatchId).toEqual(Option.none())
+        expect(current.thread.older).toEqual(OlderMessages.Exhausted())
+      }),
+      Command.expectHas(ApplyScroll),
+      scrolledOnce,
+    )
+  })
+
+  test('moves on to the next message the address names', () => {
+    const start = measuredThread(
+      [theirs('a', 0), theirs('b', 60)],
+      OlderMessages.Available(),
+    )
+    const first = goToMessage(start, 'them-a')
+    const second = goToMessage(first.model, 'them-b')
+
+    expect(second.model.maybeMatchId).toEqual(Option.some('them-b'))
+    expect(second.model.maybeJumpId).toEqual(Option.some('them-b'))
   })
 })
 

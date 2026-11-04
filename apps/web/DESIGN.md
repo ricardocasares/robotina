@@ -93,7 +93,9 @@ app adds are:
 | `src/domain/testGeneration.ts`              | integrator  | `TestGeneration`: the generator's brief, its output and the candidates to review.            |
 | `src/domain/classifierDraft.ts`             | integrator  | `Draft`: the editor's form state, its issues and warnings, and the `Classifier` it saves as. |
 | `src/domain/classifierSample.ts`            | integrator  | `Sample`: a try-it message with context, and the `Input` the model reads for it.             |
-| `src/domain/classifierFilter.ts`            | integrator  | `ClassifierFilter`, `Target`: what the chat list asks of a chat's latest verdict.            |
+| `src/domain/classifierFilter.ts`            | integrator  | `ClassifierFilter`, `Target`: what the chat list asks of a message's verdict.                |
+| `src/domain/messageSearch.ts`               | list        | `Criteria`, `Hit`, `Results`: what the chat list looks for across messages, and finds.       |
+| `src/whatsapp/messageSearch.ts`             | list        | `search`: runs `Criteria` over the message and classification stores.                        |
 | `src/page/classifiers/page.ts`              | classifiers | The Classifiers section: the list, the status line, the stale notice, the editor slot.       |
 | `src/page/classifiers/editor.ts`            | editor      | The classifier editor: the Define form, the try-it panel, save and delete.                   |
 | `src/page/classifiers/answers.ts`           | classifiers | The range `Select` and a classifier's card of answers, for history and the dashboard.        |
@@ -126,7 +128,7 @@ integrator.
 | `/classifiers/tests`        | `ClassifierTests { classifier }` | Every classifier's tests; `?classifier=<id>` opens filtered to one.                                                                |
 | `/classifiers/history`      | `ClassifierHistory`              | Every enabled classifier over the stored messages.                                                                                 |
 | `/chat`                     | `Chat { classifier, target }`    | The chat area: the link page, or the chat list with no chat open; `?classifier=<id>&target=<key>` filters the list to that answer. |
-| `/chat/<jid>`               | `ChatThread { jid }`             | The chat area with that chat open beside the list.                                                                                 |
+| `/chat/<jid>`               | `ChatThread { jid, message }`    | The chat area with that chat open beside the list; `?message=<id>` (an `idOf`) goes to that message.                               |
 | anything else               | `NotFound { path }`              | The fallback with a link home.                                                                                                     |
 
 `kind` is a `schemaSegment` over `ModelKind`, so a misspelt kind is
@@ -142,7 +144,7 @@ classifier is ever addressed by them. `SettingsRoute` is
 `jid` is a `schemaSegment` over `ChatJid` (`src/domain/chat.ts`), so only a
 well-formed WhatsApp JID (`5491112345678@s.whatsapp.net`, `1234@lid`,
 `1234-5678@g.us`, `...@broadcast`) is a route; `chatRouter()` and
-`chatThreadRouter({ jid })` print the addresses. Which chat is open lives in
+`chatThreadHref(jid, maybeMessageId)` print the addresses. Which chat is open lives in
 the URL and nowhere else.
 
 ## The engine
@@ -1047,7 +1049,7 @@ export const OutMessage = defineTaggedUnion({ RequestedRefresh: {}, RequestedRec
 export const init: () => Model
 export const update: (model, message) => Update.ReturnWithOutMessage<Model, Message, OutMessage, DatabaseService | SessionService>
 export const receiveQrCode: (model: Model, qr: string) => Update.Return<…> // → Link.receiveQrCode; a parent never builds a child's Message
-export const enterRoute: (model: Model, route: ChatRoute, isDatabaseReady: boolean) => Update.Return<…> // opens the thread for ChatThread { jid } under Directory.canonicalJid with its aliases (Thread.boot when the database is ready, Thread.init otherwise), marks it read (MarkChatRead → ChatStore.update(Directory.markRead)), closes it for Chat
+export const enterRoute: (model: Model, route: ChatRoute, isDatabaseReady: boolean) => Update.Return<…> // opens the thread for ChatThread { jid, message } under Directory.canonicalJid with its aliases (Thread.boot when the database is ready, Thread.init otherwise), marks it read (MarkChatRead → ChatStore.update(Directory.markRead)), sends the thread to the message when the address names one (an open thread too), closes it for Chat
 export const informDatabaseReady: (model: Model) => Update.Return<…> // a thread opened before the database was ready reads its first page (Thread.ensureLoaded) and is marked read in the store
 export const informSession: (model: Model, session: SessionState) => Update.Return<…> // Connecting → Link.informConnecting; Pairing → Link.informPairing
 export const unreadCount: (model: Model) => number // Directory.unreadTotal over the snapshot and the clock, for the shell's badge
@@ -1184,17 +1186,19 @@ a clear button while the query is not empty), the filter chips (a
 active one), the sync progress when some, and the rows as an `Item.group`
 inside a scrolling region (`VirtualList.className` for the look, plain
 scrolling for now: a row per chat, keyed by jid). A row is an `h.a` to
-`chatThreadRouter({ jid })` styled with `Item.className({ size: 'sm', isLink:
+`chatThreadHref(jid)` styled with `Item.className({ size: 'sm', isLink:
 true })`, `aria-current="page"` and `data-selected` when it is the open
 chat: the `Avatar` (initials of the name; `Icon.users` for a group), the
 name (bold while unread), the preview (`You: ` prefix when from me, the
 status ticks before it for a sent message, `previewText`), the time
 (`listLabel`) and a `Badge` with the unread count (secondary while muted),
 `Icon.bellOff` while muted, `Icon.pin` while pinned. Chats are
-`Directory.sortedChats` filtered by `ChatFilter.matches` and
-`matchesQuery` over `Directory.chatName` and the preview; an empty result
+`Directory.sortedChats` filtered by `ChatFilter.matches`; an empty result
 says "No chats match" or, with an empty directory, "Your chats will appear
 here once the phone has sent them".
+
+A query or a classifier filter turns the list into results over the whole
+store; see "Searching the messages".
 
 ### The thread (`src/page/chat/thread/page.ts`)
 
@@ -1814,7 +1818,7 @@ by their verdicts: a filter over the chat list, the matching verdict on each
 row, and a `Next match` control in the open thread. What it added:
 
 - **`ClassifierFilter`** (`src/domain/classifierFilter.ts`): what the list
-  asks of a chat's latest verdict.
+  asks of a message's verdict.
 
   ```ts
   export const Target = defineTaggedUnion({
@@ -1852,19 +1856,8 @@ row, and a `Next match` control in the open thread. What it added:
   `Target` stays for what names an answer from outside the list: a test's
   expected answer and the key in the address.
 
-- **The store** gains `latestByChat: SubscriptionRef<Record<ChatJid,
-Record<ClassifierId, Verdict>>>`: the latest verdict (by the message's
-  `timestamp`) of every chat for every classifier. It is read once while the
-  store builds (`DISTINCT ON (chat_jid, classifier_id) … ORDER BY timestamp
-DESC` in SQL; the memory backend folds its verdicts) and then kept in step:
-  `settle` replaces an entry when the verdict's timestamp is at or after the
-  one held, `deleteClassifier` drops the classifier's entries, `clear` empties
-  it. The chat area subscribes to its `changes`.
-- **The chat area** keeps `latestByChat` (its `latestVerdicts` subscription,
-  `ChangedLatestVerdicts { latestByChat }`, gated like `verdicts`) and hands
-  the list `classifiers` and `latestByChat`, and the thread
+- **The chat area** hands the list `classifiers`, and the thread
   `filters: model.list.classifierFilters`.
-  `informAccountForgotten` empties `latestByChat` with the rest.
 - **The chat list** (`src/page/chat/list/page.ts`):
 
   ```ts
@@ -1882,7 +1875,6 @@ DESC` in SQL; the memory backend folds its verdicts) and then kept in step:
   export type ViewInputs = Readonly<{
     …,
     classifiers: ReadonlyArray<Classifier>
-    latestByChat: Record<ChatJid, Record<ClassifierId, Verdict>>
   }>
   ```
 
@@ -1907,13 +1899,9 @@ DESC` in SQL; the memory backend folds its verdicts) and then kept in step:
     keeps the classifier's name. An address can ask for `no`: the button is
     then on, in the hue of `no`, and says `Urgente: no`. A click turns it off.
 
-  A chat is kept when it matches every `applicableOf` the filters: its latest
-  verdict for the filter's classifier, under the chat's jid or any of
-  `Directory.aliasesOf` (the latest of those by timestamp), `matches`. A chat
-  without one is left out, and a filter whose classifier is gone or no longer
-  lists the answer asks nothing. A row that is kept shows the verdict of every
-  filtered classifier as a `Badge` (tint, `Área: ventas 86%`) under the
-  preview, named "Verdict" for the list. The address's
+  The list searches every message for the `applicableOf` the filters; see
+  "Searching the messages". A filter whose classifier is gone or no longer
+  lists the answer asks nothing. The address's
   `?classifier=<id>&target=<key>` replaces every filter with the one it names,
   taking the level an `atLeast:` key starts at.
 
@@ -1942,6 +1930,93 @@ DESC` in SQL; the memory backend folds its verdicts) and then kept in step:
   `Row.Chip` is `{ key, name, question, hue, label, strength, bars }` and `RowInputs`
   takes `chipView: (chip) => Html` in place of a title, plus
   `isCurrentMatch`.
+
+### Searching the messages
+
+The list's search and classifier filters read every stored message, not a
+chat's last one. A query or a filter that means something turns the list into
+results: with a query and no filter, the chats its name holds (by
+`Directory.sortedChats`), then one row per matching message, newest first. A
+classifier answers about messages, so with a filter on there are no chat rows.
+
+- **`MessageSearch`** (`src/domain/messageSearch.ts`):
+
+  ```ts
+  export const Criteria = Schema.Struct({
+    needle, // ChatFilter.needleOf the query; '' for none
+    chatFilter: ChatFilter,
+    filters: Schema.Array(ClassifierFilter), // the applicable ones
+  })
+  export const Hit = Schema.Struct({
+    message: ChatMessage,
+    verdicts: Schema.Array(Verdict),
+  }) // the message without its thumbnail
+  export const Results = defineTaggedUnion({
+    Searching: {},
+    Found: { hits: Schema.Array(Hit), total: Schema.Int },
+    Failed: { reason },
+  })
+  export const PAGE_SIZE = 100
+  export const Request = Schema.Struct({
+    maybeCriteria: Schema.Option(Criteria),
+    limit: Schema.Int,
+  })
+  export const criteriaOf: (query, chatFilter, filters) => Option<Criteria> // None for no query and no filter: the plain list
+  export const select: (
+    directory,
+    criteria,
+    wordMatches,
+    answers,
+  ) => ReadonlyArray<Candidate> // the matches, newest first (ties by id)
+  export const hitsOf: (page, messages, verdicts) => ReadonlyArray<Hit> // in the page's order, what is not a bubble left out
+  export const snippetOf: (text, needle) => string // from shortly before the needle, so one line shows it
+  ```
+
+  A message matches when its words hold the needle and every filter got its
+  answer (`Verdict.topLabelOf`) from that very message, in a chat the chips
+  keep. With a filter on, the needle may name the chat instead, so a query
+  narrows the answers to one chat. A message of a chat the directory does not
+  hold (`Directory.maybeChatOf`) is dropped; a LID finds the chat it is filed
+  under.
+
+- **`search`** (`src/whatsapp/messageSearch.ts`) reads what names the matches
+  (`MessageStore.search`, `ClassificationStore.answering`, one query each) and
+  `select`s among them in memory, then reads only the page in full
+  (`getMany`, and `verdictsOf` with a filter on).
+- **The stores**: `wa_messages` keeps the words of each message for
+  `MessageStore.search` (`packages/whatsapp/DESIGN.md`), and `acquire` forks
+  `backfillText` in the database's scope for a store older than that, so a
+  search sees those rows as the backfill reaches them. `app_verdicts` gains
+  `top_label`, `Verdict.topLabelOf` the answer, indexed with the classifier for
+  `answering`, and worked out in SQL for older rows when the store builds:
+  `label` is the provider's pick, which need not be the most probable.
+- **The chat area** runs the search as its `search` subscription (the root
+  gates it on a ready database and a chat route). Its dependencies are
+  `ListPage.searchRequestOf(list, classifiers)`, so a change interrupts the
+  search under way. Each one waits 200 ms for the typing to settle, reads the
+  stores and then again at most every 3 s while the directory or the verdicts
+  change. The results arrive as `ChangedSearchResults { results }`, folded with
+  `ListPage.receiveResults`; a list that stops searching goes back to
+  `Searching`, so the next search does not start from these.
+- **The chat list** gains `results` and `limit` in its Model (`ClickedShowMore`
+  adds `PAGE_SIZE`; a change to what it looks for starts over) and
+  `maybeSelectedMessageId` in its `ViewInputs`. A hit is a link to
+  `chatThreadHref(chat.jid, Option.some(idOf(key)))`: the avatar and name of the
+  chat, the sender and `snippetOf` the preview, the time, and a `Badge` per
+  filtered classifier from that message's verdict. While the first results are
+  on their way the rows are the named chats, or a `Spinner` without any. The
+  header counts the chat rows and `total`; `Show more` closes the list while
+  there are more.
+- **The thread** gains `maybeJumpId` and exports `goToMessage(model, messageId)`.
+  It reads page after page as they arrive until the message is loaded. Then it
+  asks the list to scroll there, which makes it `maybeMatchId`, and the jump
+  lasts until the list reports that scroll finished, for a scroll can be lost
+  on the way: the pages of a chat just opened can arrive before the list has
+  measured itself (so it waits for that), and a scroll event from an earlier
+  page reads to the list as the reader scrolling and cancels it (so it asks
+  again). A scroll the list skips ends the jump. So does a store with nothing
+  older: a message the address names is one the store had, so the phone is not
+  asked for it.
 
 ### Tests and history
 

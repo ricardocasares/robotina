@@ -108,6 +108,15 @@ export const sameKey = (a: MessageKey, b: MessageKey): boolean =>
 export const idOf = (key: MessageKey): string =>
   `${key.fromMe ? 'me' : 'them'}-${key.id}`
 
+const ME_PREFIX = 'me-'
+
+/** The key `idOf` was read from, given the address the message is stored under; a group message's participant does not survive `idOf`. */
+export const keyOfId = (chatJid: ChatJid, messageId: string): MessageKey => ({
+  remoteJid: chatJid,
+  fromMe: String.startsWith(ME_PREFIX)(messageId),
+  id: messageId.replace(/^(me|them)-/, ''),
+})
+
 /** Whether the thread downloads the media of the content to show it: photos, stickers, audio, videos and GIFs. */
 export const showsMedia = (content: MessageContent): boolean =>
   MessageContent.matchOrElse<boolean>(
@@ -357,27 +366,11 @@ const contentOfMessage = (
     Option.getOrElse(() => unsupportedContent(message)),
   )
 
-/** The associations that make a message another version of its parent: the HD copy of a photo or video, the video of a motion photo. */
-const ALTERNATE_VERSION_TYPES: ReadonlyArray<Proto.MessageAssociationType> = [
-  Proto.MessageAssociationType.HD_IMAGE_DUAL_UPLOAD,
-  Proto.MessageAssociationType.HD_VIDEO_DUAL_UPLOAD,
-  Proto.MessageAssociationType.HEVC_VIDEO_DUAL_UPLOAD,
-  Proto.MessageAssociationType.MOTION_PHOTO,
-]
-
-const isAlternateVersion = (message: Proto.Message): boolean =>
-  Option.exists(
-    Messages.messageAssociation(message),
-    ({ associationType }) =>
-      associationType !== undefined &&
-      ALTERNATE_VERSION_TYPES.includes(associationType),
-  )
-
 const contentOfBytes = (own: MessageKey, bytes: Uint8Array): MessageContent =>
   Result.match(Proto.Message.decode(bytes), {
     onFailure: () => MessageContent.Unsupported({ kind: 'undecodable' }),
     onSuccess: message =>
-      isAlternateVersion(message)
+      Messages.isAlternateVersion(message)
         ? MessageContent.AlternateVersion()
         : contentOfMessage(own, Messages.unwrapMessage(message)),
   })

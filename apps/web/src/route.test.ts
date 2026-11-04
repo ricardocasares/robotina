@@ -9,7 +9,7 @@ import {
   AppRoute,
   chatFilteredHref,
   chatListHref,
-  chatThreadRouter,
+  chatThreadHref,
   classifierEditRouter,
   classifierHistoryRouter,
   classifierNewRouter,
@@ -466,15 +466,30 @@ describe('chat routes', () => {
   test('/chat/<jid> opens that chat, for a person and for a group', () => {
     expect(
       urlToAppRoute(makeUrl('/chat/5491112345678@s.whatsapp.net')),
-    ).toStrictEqual(AppRoute.ChatThread({ jid }))
+    ).toStrictEqual(AppRoute.ChatThread({ jid, message: Option.none() }))
     expect(
       urlToAppRoute(makeUrl('/chat/120363001234567890@g.us')),
-    ).toStrictEqual(AppRoute.ChatThread({ jid: groupJid }))
+    ).toStrictEqual(
+      AppRoute.ChatThread({ jid: groupJid, message: Option.none() }),
+    )
   })
 
-  test('the thread address round-trips through its router', () => {
-    expect(urlToAppRoute(makeUrl(chatThreadRouter({ jid })))).toStrictEqual(
-      AppRoute.ChatThread({ jid }),
+  test('the thread address round-trips through its helper', () => {
+    expect(urlToAppRoute(makeUrl(chatThreadHref(jid)))).toStrictEqual(
+      AppRoute.ChatThread({ jid, message: Option.none() }),
+    )
+  })
+
+  test('?message= names a message of the chat, and round-trips', () => {
+    const href = chatThreadHref(jid, Option.some('them-3EB0AB'))
+
+    expect(href).toBe('/chat/5491112345678@s.whatsapp.net?message=them-3EB0AB')
+    expect(
+      urlToAppRoute(
+        makeUrl('/chat/5491112345678@s.whatsapp.net', '?message=them-3EB0AB'),
+      ),
+    ).toStrictEqual(
+      AppRoute.ChatThread({ jid, message: Option.some('them-3EB0AB') }),
     )
   })
 

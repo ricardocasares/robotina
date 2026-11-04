@@ -7,7 +7,8 @@ import {
   type ChatFilter,
   label,
   matches,
-  matchesQuery,
+  nameHolds,
+  needleOf,
 } from './chatFilter'
 import { decode } from './chatJid'
 
@@ -97,49 +98,26 @@ describe('matches', () => {
   })
 })
 
-describe('matchesQuery', () => {
-  const none = Option.none<string>()
-
-  test('an empty query matches everything', () => {
-    expect(matchesQuery('', 'Alice', none)).toBe(true)
-    expect(matchesQuery('', '', none)).toBe(true)
+describe('needleOf', () => {
+  test('is the query trimmed and in lower case', () => {
+    expect(needleOf('  ÁREA Ventas\n')).toBe('área ventas')
   })
 
-  test('a blank query matches everything', () => {
-    expect(matchesQuery('   ', 'Alice', none)).toBe(true)
+  test('is empty for a blank query', () => {
+    expect(needleOf('')).toBe('')
+    expect(needleOf(' \t ')).toBe('')
+  })
+})
+
+describe('nameHolds', () => {
+  test('finds a part of the name, whatever its case', () => {
+    expect(nameHolds('lic', 'Alice')).toBe(true)
+    expect(nameHolds('alice', 'ALICE SMITH')).toBe(true)
+    expect(nameHolds('bob', 'Alice')).toBe(false)
   })
 
-  test('matches a substring of the name', () => {
-    expect(matchesQuery('lic', 'Alice', none)).toBe(true)
-    expect(matchesQuery('bob', 'Alice', none)).toBe(false)
-  })
-
-  test('ignores case on both sides', () => {
-    expect(matchesQuery('ALICE', 'alice smith', none)).toBe(true)
-    expect(matchesQuery('alice', 'ALICE SMITH', none)).toBe(true)
-  })
-
-  test('trims the query', () => {
-    expect(matchesQuery('  alice  ', 'Alice', none)).toBe(true)
-    expect(matchesQuery('\talice\n', 'Alice', none)).toBe(true)
-  })
-
-  test('keeps spaces inside the query', () => {
-    expect(matchesQuery('alice smith', 'Alice Smith', none)).toBe(true)
-    expect(matchesQuery('alice smith', 'Alice Jones Smith', none)).toBe(false)
-  })
-
-  test('also matches the preview', () => {
-    expect(
-      matchesQuery('lunch', 'Alice', Option.some('See you at LUNCH')),
-    ).toBe(true)
-    expect(
-      matchesQuery('dinner', 'Alice', Option.some('See you at lunch')),
-    ).toBe(false)
-  })
-
-  test('matches the name when there is no preview', () => {
-    expect(matchesQuery('ali', 'Alice', none)).toBe(true)
-    expect(matchesQuery('lunch', 'Alice', none)).toBe(false)
+  test('finds the empty needle in every name', () => {
+    expect(nameHolds('', 'Alice')).toBe(true)
+    expect(nameHolds('', '')).toBe(true)
   })
 })

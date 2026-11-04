@@ -174,7 +174,7 @@ const connection = Subscription.make<Model, Message, SessionService>()(
   }),
 )
 
-/** The chat area's streams: the directory while the database is ready, the client's events while the session holds a client, and the clock always. */
+/** The chat area's streams: the directory while the database is ready, the client's events while the session holds a client, the search while it is shown, and the clock always. */
 const chatSubscriptions = Subscription.lift(ChatArea.subscriptions)<
   Model,
   Message
@@ -186,7 +186,9 @@ const chatSubscriptions = Subscription.lift(ChatArea.subscriptions)<
     events: model => isAcquired(model.session),
     classifiers: model => model.database._tag === 'Ready',
     verdicts: model => model.database._tag === 'Ready',
-    latestVerdicts: model => model.database._tag === 'Ready',
+    search: model =>
+      model.database._tag === 'Ready' &&
+      (model.route._tag === 'Chat' || model.route._tag === 'ChatThread'),
   },
 })
 

@@ -3,7 +3,6 @@ import {
   Effect,
   Match,
   Option,
-  Order,
   Record,
   Schema,
   String,
@@ -15,6 +14,7 @@ import { defineMessageUnion } from 'foldkit/message'
 import { modifyFields } from 'foldkit/struct'
 
 import {
+  Alert,
   Avatar,
   Badge,
   Button,
@@ -24,6 +24,7 @@ import {
   Item,
   Menu,
   Progress,
+  Spinner,
   Tint,
   Toggle,
   VirtualList,
@@ -43,16 +44,22 @@ import {
 import * as ClassifierColor from '../../../domain/classifierColor'
 import * as ClassifierFilter from '../../../domain/classifierFilter'
 import * as Directory from '../../../domain/directory'
+import * as MessageSearch from '../../../domain/messageSearch'
 import * as MessageTime from '../../../domain/messageTime'
 import * as Verdict from '../../../domain/verdict'
 import * as EmptyState from '../../../layout/emptyState'
-import { chatThreadRouter } from '../../../route'
+import { chatThreadHref } from '../../../route'
 
 /**
  * The chat list: the column WhatsApp Web shows on the left. A search field,
  * the filter chips, a bar with a filter for each classifier, and one row per
  * chat, newest activity first with the pinned ones on top. A row is a link to
  * the chat's address, so which chat is open lives in the URL.
+ *
+ * A query or a classifier filter turns the list into results: the chats the
+ * query names, then one row per matching message of the whole store, newest
+ * first, each a link to that message. The chat area runs the search and hands
+ * the results back through `receiveResults`.
  */
 
 // MODEL
@@ -62,6 +69,8 @@ export const Model = Schema.Struct({
   filter: ChatFilter.ChatFilter,
   classifierFilters: Schema.Array(ClassifierFilter.ClassifierFilter),
   answerMenus: Schema.Record(ClassifierId, Menu.Model), // made on first use
+  results: MessageSearch.Results,
+  limit: Schema.Int, // how many hits the list asks for
 })
 export type Model = typeof Model.Type
 
@@ -70,6 +79,8 @@ export const init = (): Model => ({
   filter: 'All',
   classifierFilters: [],
   answerMenus: {},
+  results: MessageSearch.Results.Searching(),
+  limit: MessageSearch.PAGE_SIZE,
 })
 
 // MESSAGE
@@ -80,6 +91,7 @@ export const Message = defineMessageUnion({
   SelectedFilter: { filter: ChatFilter.ChatFilter },
   GotAnswerMenuMessage: { classifierId: ClassifierId, message: Menu.Message },
   ToggledYesNoFilter: { classifierId: ClassifierId, isPressed: Schema.Boolean },
+  ClickedShowMore: {},
   CompletedFocusSearch: {},
 })
 export type Message = typeof Message.Type
@@ -137,6 +149,7 @@ const foldAnswerMenuOutMessage = (classifierId: ClassifierId) =>
               onSome: answer =>
                 ClassifierFilter.withAnswer(filters, classifierId, answer),
             }),
+          limit: () => MessageSearch.PAGE_SIZE,
         }),
       }),
   })
@@ -160,16 +173,25 @@ const PERCENT = 100
 export const update = (model: Model, message: Message) =>
   Message.match<Update.Return<Model, Message>>(message, {
     UpdatedQuery: ({ value }) => ({
-      model: modifyFields(model, { query: () => value }),
+      model: modifyFields(model, {
+        query: () => value,
+        limit: () => MessageSearch.PAGE_SIZE,
+      }),
     }),
 
     ClickedClearQuery: () => ({
-      model: modifyFields(model, { query: () => '' }),
+      model: modifyFields(model, {
+        query: () => '',
+        limit: () => MessageSearch.PAGE_SIZE,
+      }),
       commands: [FocusSearch()],
     }),
 
     SelectedFilter: ({ filter }) => ({
-      model: modifyFields(model, { filter: () => filter }),
+      model: modifyFields(model, {
+        filter: () => filter,
+        limit: () => MessageSearch.PAGE_SIZE,
+      }),
     }),
 
     GotAnswerMenuMessage: ({ classifierId, message: answerMenuMessage }) =>
@@ -185,6 +207,13 @@ export const update = (model: Model, message: Message) =>
                 ClassifierFilter.YES,
               )
             : ClassifierFilter.without(filters, classifierId),
+        limit: () => MessageSearch.PAGE_SIZE,
+      }),
+    }),
+
+    ClickedShowMore: () => ({
+      model: modifyFields(model, {
+        limit: limit => limit + MessageSearch.PAGE_SIZE,
       }),
     }),
 
@@ -210,84 +239,66 @@ export const applyClassifierFilter = (
         classifier.id,
         ClassifierFilter.targetAnswer(target),
       ),
+    limit: () => MessageSearch.PAGE_SIZE,
   })
 
-// VIEW
+/** What the list wants searched: the chat area runs it and hands back the results. */
+export const searchRequestOf = (
+  model: Model,
+  classifiers: ReadonlyArray<Classifier>,
+): MessageSearch.Request => ({
+  maybeCriteria: MessageSearch.criteriaOf(
+    model.query,
+    model.filter,
+    ClassifierFilter.applicableOf(model.classifierFilters, classifiers),
+  ),
+  limit: model.limit,
+})
 
-export type LatestByChat = Readonly<
-  Record<ChatJid, Readonly<Record<ClassifierId, Verdict.Verdict>>>
->
+/** What the last search found. */
+export const receiveResults = (
+  model: Model,
+  results: MessageSearch.Results,
+): Model => modifyFields(model, { results: () => results })
+
+// VIEW
 
 export type ViewInputs = Readonly<{
   directory: Directory.Directory
   maybeSelectedJid: Option.Option<ChatJid>
+  maybeSelectedMessageId: Option.Option<string>
   nowSeconds: number
   maybeSyncProgress: Option.Option<number>
   classifiers: ReadonlyArray<Classifier>
-  latestByChat: LatestByChat
 }>
-
-const byVerdictTimestamp = Order.mapInput(
-  Order.Number,
-  (verdict: Verdict.Verdict) => verdict.timestamp,
-)
-
-/** The newest verdict of the classifier for the chat, under its jid or any alias of it. */
-const maybeLatestVerdictOf = (
-  inputs: ViewInputs,
-  chat: Chat.Chat,
-  classifierId: ClassifierId,
-): Option.Option<Verdict.Verdict> =>
-  pipe(
-    [chat.jid, ...Directory.aliasesOf(inputs.directory, chat.jid)],
-    Array.map(jid =>
-      pipe(
-        Record.get(inputs.latestByChat, jid),
-        Option.flatMap(byClassifier => Record.get(byClassifier, classifierId)),
-      ),
-    ),
-    Array.getSomes,
-    Array.sort(byVerdictTimestamp),
-    Array.last,
-  )
-
-const matchesFilter = (
-  inputs: ViewInputs,
-  chat: Chat.Chat,
-  filter: ClassifierFilter.ClassifierFilter,
-): boolean =>
-  Option.exists(
-    maybeLatestVerdictOf(inputs, chat, filter.classifierId),
-    verdict => ClassifierFilter.matches(filter, verdict),
-  )
 
 const WHITESPACE = /\s+/
 
 const LETTER = /\p{L}/u
 
-const maybePreviewOf = (chat: Chat.Chat): Option.Option<string> =>
-  Option.map(chat.maybeLastMessage, last =>
-    ChatMessage.previewText(last.content),
-  )
-
-const visibleChats = (
+/** The chats the chips keep, in the list's order. */
+const keptChats = (
   model: Model,
   inputs: ViewInputs,
-  filters: ReadonlyArray<ClassifierFilter.ClassifierFilter>,
 ): ReadonlyArray<Chat.Chat> =>
-  pipe(
-    Directory.sortedChats(inputs.directory),
-    Array.filter(
-      chat =>
-        ChatFilter.matches(model.filter, chat) &&
-        ChatFilter.matchesQuery(
-          model.query,
-          Directory.chatName(inputs.directory, chat),
-          maybePreviewOf(chat),
-        ) &&
-        Array.every(filters, filter => matchesFilter(inputs, chat, filter)),
-    ),
+  Array.filter(Directory.sortedChats(inputs.directory), chat =>
+    ChatFilter.matches(model.filter, chat),
   )
+
+/** The chats a search shows above the messages: the ones its query names. A classifier answers about messages, so with a filter on there are none. */
+const namedChats = (
+  model: Model,
+  inputs: ViewInputs,
+  criteria: MessageSearch.Criteria,
+): ReadonlyArray<Chat.Chat> =>
+  Array.isReadonlyArrayEmpty(criteria.filters)
+    ? Array.filter(keptChats(model, inputs), chat =>
+        ChatFilter.nameHolds(
+          criteria.needle,
+          Directory.chatName(inputs.directory, chat),
+        ),
+      )
+    : []
 
 const firstLetter = (word: string): Option.Option<string> =>
   pipe(word, String.match(LETTER), Option.flatMap(Array.head))
@@ -371,17 +382,18 @@ const statusTicks = (
 const previewPrefix = (
   directory: Directory.Directory,
   chat: Chat.Chat,
-  last: Chat.LastMessage,
+  { isFromMe, maybeSender }: Pick<Chat.LastMessage, 'isFromMe' | 'maybeSender'>,
+  maybePushName: Option.Option<string> = Option.none(),
 ): string => {
-  if (last.isFromMe) {
+  if (isFromMe) {
     return 'You: '
   }
 
   return chat.kind === 'Group'
-    ? Option.match(last.maybeSender, {
+    ? Option.match(maybeSender, {
         onNone: () => '',
         onSome: sender =>
-          `${Directory.senderName(directory, sender, Option.none())}: `,
+          `${Directory.senderName(directory, sender, maybePushName)}: `,
       })
     : ''
 }
@@ -466,43 +478,47 @@ const indicatorLine = (
 }
 
 const verdictBadge = (
-  inputs: ViewInputs,
-  chat: Chat.Chat,
+  hit: MessageSearch.Hit,
   classifier: Classifier,
   h: HtmlBuilder<Message>,
 ): Html =>
-  Option.match(maybeLatestVerdictOf(inputs, chat, classifier.id), {
-    onNone: () => h.empty,
-    onSome: verdict =>
-      Badge.view(
-        {
-          variant: 'tint',
-          className: 'w-fit',
-          attributes: Tint.attributes(
-            ClassifierColor.answerHue(
-              classifier,
-              Verdict.labelOf(verdict.answer),
+  Option.match(
+    Array.findFirst(
+      hit.verdicts,
+      verdict => verdict.classifierId === classifier.id,
+    ),
+    {
+      onNone: () => h.empty,
+      onSome: verdict =>
+        Badge.view(
+          {
+            variant: 'tint',
+            className: 'w-fit',
+            attributes: Tint.attributes(
+              ClassifierColor.answerHue(
+                classifier,
+                Verdict.labelOf(verdict.answer),
+              ),
+              h,
             ),
-            h,
-          ),
-          children: [
-            Tint.dot(classifier.hue, h),
-            h.span([h.Class('sr-only')], ['Verdict']),
-            h.span(
-              [],
-              [
-                `${classifier.name}: ${Verdict.labelOf(verdict.answer)} ${Math.round(Verdict.strengthOf(verdict.answer) * PERCENT)}%`,
-              ],
-            ),
-          ],
-        },
-        h,
-      ),
-  })
+            children: [
+              Tint.dot(classifier.hue, h),
+              h.span([h.Class('sr-only')], ['Verdict']),
+              h.span(
+                [],
+                [
+                  `${classifier.name}: ${Verdict.labelOf(verdict.answer)} ${Math.round(Verdict.strengthOf(verdict.answer) * PERCENT)}%`,
+                ],
+              ),
+            ],
+          },
+          h,
+        ),
+    },
+  )
 
 const verdictBadges = (
-  inputs: ViewInputs,
-  chat: Chat.Chat,
+  hit: MessageSearch.Hit,
   filtered: ReadonlyArray<Classifier>,
   h: HtmlBuilder<Message>,
 ): Html =>
@@ -511,16 +527,13 @@ const verdictBadges = (
     onNonEmpty: classifiers =>
       h.div(
         [h.Class('mt-0.5 flex flex-wrap gap-1')],
-        Array.map(classifiers, classifier =>
-          verdictBadge(inputs, chat, classifier, h),
-        ),
+        Array.map(classifiers, classifier => verdictBadge(hit, classifier, h)),
       ),
   })
 
 const chatRow = (
   chat: Chat.Chat,
   inputs: ViewInputs,
-  filtered: ReadonlyArray<Classifier>,
   h: HtmlBuilder<Message>,
 ): Html => {
   const name = Directory.chatName(inputs.directory, chat)
@@ -536,7 +549,7 @@ const chatRow = (
     [
       Item.view(
         {
-          href: chatThreadRouter({ jid: chat.jid }),
+          href: chatThreadHref(chat.jid),
           size: 'sm',
           className: 'flex-nowrap data-selected:bg-muted',
           attributes: isSelected
@@ -565,7 +578,6 @@ const chatRow = (
                     },
                     h,
                   ),
-                  verdictBadges(inputs, chat, filtered, h),
                 ],
               },
               h,
@@ -588,12 +600,93 @@ const chatRow = (
   )
 }
 
-const chatRows = (
-  chats: ReadonlyArray<Chat.Chat>,
+const hitLine = (
   inputs: ViewInputs,
+  chat: Chat.Chat,
+  { message }: MessageSearch.Hit,
+  needle: string,
+): string =>
+  `${previewPrefix(inputs.directory, chat, message, message.maybePushName)}${MessageSearch.snippetOf(ChatMessage.previewText(message.content), needle)}`
+
+const hitRow = (
+  hit: MessageSearch.Hit,
+  chat: Chat.Chat,
+  inputs: ViewInputs,
+  criteria: MessageSearch.Criteria,
   filtered: ReadonlyArray<Classifier>,
   h: HtmlBuilder<Message>,
-): Html =>
+): Html => {
+  const name = Directory.chatName(inputs.directory, chat)
+  const messageId = ChatMessage.idOf(hit.message.key)
+  const isSelected = Option.contains(inputs.maybeSelectedMessageId, messageId)
+
+  return h.keyed('div')(
+    `${hit.message.chatJid}/${messageId}`,
+    [h.Role('listitem'), h.Class('shrink-0')],
+    [
+      Item.view(
+        {
+          href: chatThreadHref(chat.jid, Option.some(messageId)),
+          size: 'sm',
+          className: 'flex-nowrap data-selected:bg-muted',
+          attributes: isSelected
+            ? [h.AriaCurrent('page'), h.DataAttribute('selected', '')]
+            : [],
+          children: [
+            Item.media({ children: [avatarOf(chat, name, h)] }, h),
+            Item.content(
+              {
+                className: 'min-w-0',
+                children: [
+                  Item.title(
+                    {
+                      className: 'max-w-full',
+                      children: [h.span([h.Class('min-w-0 truncate')], [name])],
+                    },
+                    h,
+                  ),
+                  Item.description(
+                    {
+                      className: 'line-clamp-1',
+                      children: [hitLine(inputs, chat, hit, criteria.needle)],
+                    },
+                    h,
+                  ),
+                  verdictBadges(hit, filtered, h),
+                ],
+              },
+              h,
+            ),
+            Item.actions(
+              {
+                className: 'shrink-0 flex-col items-end gap-1',
+                children: [
+                  h.span(
+                    [
+                      h.Class(
+                        'text-[0.625rem] text-muted-foreground tabular-nums',
+                      ),
+                    ],
+                    [
+                      MessageTime.listLabel(
+                        hit.message.timestamp,
+                        inputs.nowSeconds,
+                      ),
+                    ],
+                  ),
+                ],
+              },
+              h,
+            ),
+          ],
+        },
+        h,
+      ),
+    ],
+  )
+}
+
+const rowList = (rows: ReadonlyArray<Html>, h: HtmlBuilder<Message>): Html =>
   h.div(
     [
       h.Role('list'),
@@ -605,14 +698,35 @@ const chatRows = (
         }),
       ),
     ],
-    Array.map(chats, chat => chatRow(chat, inputs, filtered, h)),
+    rows,
   )
 
-const noMatchesState = (model: Model, h: HtmlBuilder<Message>): Html =>
+const showMore = (h: HtmlBuilder<Message>): Html =>
+  h.keyed('div')(
+    'show-more',
+    [h.Role('listitem'), h.Class('flex shrink-0 justify-center p-1')],
+    [
+      Button.view(
+        {
+          variant: 'ghost',
+          size: 'sm',
+          onClick: Message.ClickedShowMore(),
+          children: ['Show more'],
+        },
+        h,
+      ),
+    ],
+  )
+
+const noMatchesState = (
+  title: string,
+  model: Model,
+  h: HtmlBuilder<Message>,
+): Html =>
   EmptyState.view(
     {
       icon: Icon.search(''),
-      title: 'No chats match',
+      title,
       actions: String.isEmpty(model.query)
         ? []
         : [
@@ -643,28 +757,117 @@ const emptyState = (
 ): Html =>
   Record.isEmptyReadonlyRecord(directory.chats)
     ? emptyDirectoryState(h)
-    : noMatchesState(model, h)
+    : noMatchesState('No chats match', model, h)
 
 const chatBody = (
   model: Model,
   chats: ReadonlyArray<Chat.Chat>,
   inputs: ViewInputs,
-  filtered: ReadonlyArray<Classifier>,
   h: HtmlBuilder<Message>,
 ): Html =>
   Array.match(chats, {
     onEmpty: () => emptyState(model, inputs.directory, h),
-    onNonEmpty: rows => chatRows(rows, inputs, filtered, h),
+    onNonEmpty: rows =>
+      rowList(
+        Array.map(rows, chat => chatRow(chat, inputs, h)),
+        h,
+      ),
   })
 
-const header = (chatCount: number, h: HtmlBuilder<Message>): Html =>
+const hitRows = (
+  hits: ReadonlyArray<MessageSearch.Hit>,
+  inputs: ViewInputs,
+  criteria: MessageSearch.Criteria,
+  filtered: ReadonlyArray<Classifier>,
+  h: HtmlBuilder<Message>,
+): ReadonlyArray<Html> =>
+  pipe(
+    hits,
+    Array.map(hit =>
+      Option.map(
+        Directory.maybeChatOf(inputs.directory, hit.message.chatJid),
+        chat => hitRow(hit, chat, inputs, criteria, filtered, h),
+      ),
+    ),
+    Array.getSomes,
+  )
+
+const searchFailure = (reason: string, h: HtmlBuilder<Message>): Html =>
+  h.div(
+    [h.Class('p-3')],
+    [
+      Alert.view(
+        {
+          variant: 'destructive',
+          icon: Icon.triangleAlert(''),
+          title: ['The search failed'],
+          description: [reason],
+        },
+        h,
+      ),
+    ],
+  )
+
+const searching = (h: HtmlBuilder<Message>): Html =>
+  h.div(
+    [h.Class('flex justify-center p-6')],
+    [Spinner.view({ label: 'Searching' }, h)],
+  )
+
+const searchBody = (
+  model: Model,
+  chats: ReadonlyArray<Chat.Chat>,
+  inputs: ViewInputs,
+  criteria: MessageSearch.Criteria,
+  filtered: ReadonlyArray<Classifier>,
+  h: HtmlBuilder<Message>,
+): Html => {
+  const chatRows = Array.map(chats, chat => chatRow(chat, inputs, h))
+
+  if (Record.isEmptyReadonlyRecord(inputs.directory.chats)) {
+    return emptyDirectoryState(h)
+  }
+
+  return MessageSearch.Results.match(model.results, {
+    Searching: () =>
+      Array.isReadonlyArrayEmpty(chats) ? searching(h) : rowList(chatRows, h),
+    Failed: ({ reason }) =>
+      h.div(
+        [h.Class('flex min-h-0 flex-1 flex-col')],
+        [searchFailure(reason, h), rowList(chatRows, h)],
+      ),
+    Found: ({ hits, total }) => {
+      const rows = [
+        ...chatRows,
+        ...hitRows(hits, inputs, criteria, filtered, h),
+        ...(total > hits.length ? [showMore(h)] : []),
+      ]
+
+      return Array.isReadonlyArrayEmpty(rows)
+        ? noMatchesState('No matches', model, h)
+        : rowList(rows, h)
+    },
+  })
+}
+
+const resultCount = (
+  results: MessageSearch.Results,
+  chats: ReadonlyArray<Chat.Chat>,
+): number =>
+  MessageSearch.Results.matchOrElse<number>(
+    results,
+    { Found: ({ total }) => chats.length + total },
+    () => chats.length,
+  )
+
+const header = (count: number, unit: string, h: HtmlBuilder<Message>): Html =>
   h.div(
     [h.Class('flex items-baseline gap-2')],
     [
       h.h2([h.Class('text-sm font-medium')], ['Chats']),
       h.span(
         [h.Class('text-xs text-muted-foreground tabular-nums')],
-        [`${chatCount}`, h.span([h.Class('sr-only')], [' chats'])],
+        [`${count}`, h.span([h.Class('sr-only')], [` ${unit}`])],
       ),
     ],
   )
@@ -932,7 +1135,15 @@ export const view = Submodel.defineView<Model, Message, ViewInputs>(
         Option.isSome(ClassifierFilter.maybeAnswerOf(filters, classifier.id)),
       ),
     )
-    const chats = visibleChats(model, inputs, filters)
+    const maybeCriteria = MessageSearch.criteriaOf(
+      model.query,
+      model.filter,
+      filters,
+    )
+    const chats = Option.match(maybeCriteria, {
+      onNone: () => keptChats(model, inputs),
+      onSome: criteria => namedChats(model, inputs, criteria),
+    })
 
     return h.div(
       [h.Class('flex h-full min-h-0 flex-col')],
@@ -940,13 +1151,21 @@ export const view = Submodel.defineView<Model, Message, ViewInputs>(
         h.div(
           [h.Class('flex flex-col gap-3 p-3')],
           [
-            header(chats.length, h),
+            Option.match(maybeCriteria, {
+              onNone: () => header(chats.length, 'chats', h),
+              onSome: () =>
+                header(resultCount(model.results, chats), 'results', h),
+            }),
             searchField(model, h),
             filterRow(model, inputs, filters, h),
             syncProgress(inputs.maybeSyncProgress, h),
           ],
         ),
-        chatBody(model, chats, inputs, filtered, h),
+        Option.match(maybeCriteria, {
+          onNone: () => chatBody(model, chats, inputs, h),
+          onSome: criteria =>
+            searchBody(model, chats, inputs, criteria, filtered, h),
+        }),
       ],
     )
   },

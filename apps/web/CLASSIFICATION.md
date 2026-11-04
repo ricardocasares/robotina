@@ -16,9 +16,10 @@ whether a human has to step in. The verdicts make the chats navigable
    last few messages of the chat before it (both sides) so "ok, send it" is
    not scored in a vacuum. The verdict is filed on that one message.
    Messages the person sends are context only, never classified.
-2. **A chat's classification is derived, not computed.** The chat list reads
-   the verdict of a chat's latest classified message. No second pass, no
-   chat-level model call, nothing to keep in sync.
+2. **There is no chat-level classification.** A verdict belongs to a message,
+   and the chat list's filters list the messages that got an answer, newest
+   first, whichever chat they are in. No second pass, no chat-level model call,
+   nothing to keep in sync.
 3. **A classifier is a `Decision` with a name and a version.** The three
    kinds map one to one onto `effect/ai`: Choice → `Decision.classify`,
    Score → `Decision.rate`, Yes/no → `Decision.probability`. Every enabled
@@ -325,13 +326,13 @@ The service:
 
 ```ts
 readonly classifiers: SubscriptionRef<ReadonlyArray<Classifier>>
-readonly latestByChat: SubscriptionRef<Record<ChatJid, Record<ClassifierId, Verdict>>> // the chat list's view; DISTINCT ON (chat_jid, classifier_id) ORDER BY timestamp DESC at build, then updated per verdict
 saveClassifier, deleteClassifier
 enqueue(messages) // eligible ones only; INSERT … ON CONFLICT DO NOTHING
 dequeue(limit) // oldest first, attempts < 3
-settle(chatJid, messageId, verdicts) // writes the verdicts and deletes the queue row in one transaction, then publishes latestByChat
+settle(chatJid, messageId, verdicts) // writes the verdicts and deletes the queue row in one transaction
 fail(chatJid, messageId, reason) // attempts + 1, the error kept; the row stays for the next pass (or is left as dead at 3)
 verdictsOf(chatJid, messageIds) // for the open thread's page
+answering(classifierId, answer) // every message whose verdict gives the answer the highest probability, for the chat list's filters
 pending: Effect<number>
 tests…, runs…
 ```
@@ -496,11 +497,11 @@ what I meant?"
   and adds a `Filter` button opening a `Popover`: a `Select` of
   classifiers, then the target (an option, a level or above, yes or no)
   and a `Slider` for the minimum probability (60% by default). An active
-  filter shows as a dismissable chip (`Area: accounting ≥ 60%`) and rows
-  that match show the verdict chip. The chat matches when its latest
-  verdict for that classifier matches (`latestByChat`), so the list stays
-  a pure function of the directory and the store's snapshot, as it is now.
-  The filter lives in the list `Model` next to `query` and `filter`.
+  filter shows as a dismissable chip (`Area: accounting ≥ 60%`) and the list
+  turns into one row per message that got the answer, newest first, each
+  showing the verdict chip and opening its message in the thread. The filter
+  lives in the list `Model` next to `query` and `filter`; `DESIGN.md`
+  ("Searching the messages") has how it reads the stores.
 - **Thread**: a chip row under an incoming bubble for every classifier
   with `showsInChat`, `Accounting 82% · Urgent 71%`, a `Tooltip` with the
   full distribution. The thread loads verdicts for its page with
@@ -573,7 +574,7 @@ Each one is usable on its own and lands as its own branch.
    a message again (group messages carry a participant the id alone does
    not).
 3. **Navigation**: done (`web/chat: navigate the chats by their verdicts`).
-   `ClassifierFilter` in the domain, `latestByChat` on the store, the
+   `ClassifierFilter` in the domain, the
    `Filter` popover on the chat list (classifier, target, minimum as a
    slider) with the filter chip and the verdict badge on the rows that
    match, `Next match` in the thread's header with the current match

@@ -104,7 +104,7 @@ const linkOf = (maybeCreds: Option.Option<AuthCreds>): Link =>
         : Link.Linked({ me: toMe(creds.me) }),
   })
 
-/** Builds the stores in the resource scope through the memo map and reads whether the browser is linked. */
+/** Builds the stores in the resource scope through the memo map, reads whether the browser is linked and, in the background, makes the messages stored before search existed findable. */
 export const acquire: Effect.Effect<Database, DatabaseError, Scope.Scope> =
   Effect.gen(function* () {
     const scope = yield* Effect.scope
@@ -115,6 +115,15 @@ export const acquire: Effect.Effect<Database, DatabaseError, Scope.Scope> =
     const classification = Context.get(context, ClassificationStore)
     const settings = Context.get(context, SettingsStore)
     const maybeCreds = yield* auth.creds
+
+    yield* messages.backfillText.pipe(
+      Effect.catchTag('MessageStoreError', error =>
+        Effect.logWarning('the stored messages could not be indexed').pipe(
+          Effect.annotateLogs({ reason: error.reason }),
+        ),
+      ),
+      Effect.forkIn(scope),
+    )
 
     return {
       auth,

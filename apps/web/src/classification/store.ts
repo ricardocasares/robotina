@@ -31,7 +31,7 @@ import {
 import { Classifier, type ClassifierId } from '../domain/classifier'
 import * as ClassifierColor from '../domain/classifierColor'
 import { TestCase, type TestCaseId } from '../domain/classifierTest'
-import { Verdict, labelOf, strengthOf } from '../domain/verdict'
+import { Verdict, labelOf, strengthOf, topLabelOf } from '../domain/verdict'
 
 /**
  * What classification keeps in the browser's database: the classifiers,
@@ -77,54 +77,22 @@ export const jobOfMessage = (message: ChatMessage): Job => ({
 /** What `enqueue` may say about the jobs: which run over history queued them. */
 export type EnqueueOptions = Readonly<{ runId?: RunId }>
 
+/** A message a classifier gave an answer: its address, its `ChatMessage.idOf` and its timestamp, in seconds. */
+export const AnsweredMessage = Schema.Struct({
+  chatJid: ChatJid,
+  messageId: Schema.String,
+  timestamp: Schema.Int,
+})
+export type AnsweredMessage = typeof AnsweredMessage.Type
+
 /** A job that failed this many times is left in the queue for the person to see, and never tried again. */
 export const MAX_ATTEMPTS = 3
-
-/** The latest verdict of every chat for every classifier. */
-export type LatestByChat = Record<ChatJid, Record<ClassifierId, Verdict>>
-
-/** The latest with each verdict folded in: a verdict replaces the one held for its chat and classifier unless it is older. */
-export const foldLatest = (
-  latest: LatestByChat,
-  verdicts: ReadonlyArray<Verdict>,
-): LatestByChat =>
-  Array.reduce(verdicts, latest, (all, verdict) => {
-    const chat = Option.getOrElse(
-      Record.get(all, verdict.chatJid),
-      Record.empty<ClassifierId, Verdict>,
-    )
-    const isCurrent = Option.match(Record.get(chat, verdict.classifierId), {
-      onNone: () => true,
-      onSome: held => verdict.timestamp >= held.timestamp,
-    })
-
-    return isCurrent
-      ? Record.set(
-          all,
-          verdict.chatJid,
-          Record.set(chat, verdict.classifierId, verdict),
-        )
-      : all
-  })
-
-/** The latest without a classifier's verdicts; a chat left with none is dropped. */
-const withoutClassifier = (
-  latest: LatestByChat,
-  id: ClassifierId,
-): LatestByChat =>
-  pipe(
-    latest,
-    Record.map(chat => Record.remove(chat, id)),
-    Record.filter(chat => !Record.isEmptyRecord(chat)),
-  )
 
 export interface ClassificationStoreService {
   /** The current classifiers; `.changes` emits them and every later set. */
   readonly classifiers: SubscriptionRef.SubscriptionRef<
     ReadonlyArray<Classifier>
   >
-  /** The latest verdict (by the message's timestamp) of every chat for every classifier; `.changes` emits it and every later state. */
-  readonly latestByChat: SubscriptionRef.SubscriptionRef<LatestByChat>
   /** Replaces the classifiers, in memory and on disk. */
   saveClassifiers(
     classifiers: ReadonlyArray<Classifier>,
@@ -168,6 +136,11 @@ export interface ClassificationStoreService {
   verdictsOf(
     messageIds: ReadonlyArray<string>,
   ): Effect.Effect<ReadonlyArray<Verdict>, ClassificationStoreError>
+  /** Every message whose verdict of the classifier gives `answer` the highest probability, at any version, in no particular order. */
+  answering(
+    classifierId: ClassifierId,
+    answer: string,
+  ): Effect.Effect<ReadonlyArray<AnsweredMessage>, ClassificationStoreError>
   /** Every batch of verdicts settled from now on. */
   readonly verdicts: Stream.Stream<ReadonlyArray<Verdict>>
   /** Returns when a job is enqueued, or when `timeout` passes. */
@@ -321,14 +294,13 @@ interface Backend {
     reason: string,
   ) => Effect.Effect<void, ClassificationStoreError>
   readonly pending: Effect.Effect<number, ClassificationStoreError>
-  /** For every chat and classifier, the verdict with the greatest timestamp. */
-  readonly latestVerdicts: Effect.Effect<
-    ReadonlyArray<Verdict>,
-    ClassificationStoreError
-  >
   readonly verdictsOf: (
     messageIds: ReadonlyArray<string>,
   ) => Effect.Effect<ReadonlyArray<Verdict>, ClassificationStoreError>
+  readonly answering: (
+    classifierId: ClassifierId,
+    answer: string,
+  ) => Effect.Effect<ReadonlyArray<AnsweredMessage>, ClassificationStoreError>
   readonly loadTests: Effect.Effect<
     ReadonlyArray<TestCase>,
     ClassificationStoreError
@@ -522,17 +494,6 @@ const makeMemoryBackend: Effect.Effect<Backend> = Effect.gen(function* () {
         current => Array.filter(Record.values(current), isPending).length,
       ),
     ),
-    latestVerdicts: Ref.get(verdicts).pipe(
-      Effect.map(current =>
-        pipe(
-          Record.values(current),
-          Array.map(({ verdict }) => verdict),
-          verdicts => foldLatest({}, verdicts),
-          Record.values,
-          Array.flatMap(Record.values),
-        ),
-      ),
-    ),
     verdictsOf: messageIds =>
       Ref.get(verdicts).pipe(
         Effect.map(current =>
@@ -542,6 +503,25 @@ const makeMemoryBackend: Effect.Effect<Backend> = Effect.gen(function* () {
             Array.filter(verdict =>
               Array.contains(messageIds, verdict.messageId),
             ),
+          ),
+        ),
+      ),
+    answering: (classifierId, answer) =>
+      Ref.get(verdicts).pipe(
+        Effect.map(current =>
+          pipe(
+            Record.values(current),
+            Array.map(({ verdict }) => verdict),
+            Array.filter(
+              verdict =>
+                verdict.classifierId === classifierId &&
+                topLabelOf(verdict.answer) === answer,
+            ),
+            Array.map(({ chatJid, messageId, timestamp }) => ({
+              chatJid,
+              messageId,
+              timestamp,
+            })),
           ),
         ),
       ),
@@ -642,6 +622,14 @@ const KeyRows = Schema.Array(
   Schema.Struct({ chat_jid: Schema.String, message_id: Schema.String }),
 )
 
+const AnsweredRows = Schema.Array(
+  Schema.Struct({
+    chat_jid: ChatJid,
+    message_id: Schema.String,
+    timestamp: Schema.Number,
+  }),
+)
+
 const DataRows = Schema.Array(Schema.Struct({ data: Schema.String }))
 
 const QueueRows = Schema.Array(
@@ -704,6 +692,16 @@ const makeSqlBackend: Effect.Effect<
     ),
     Effect.andThen(
       sql`CREATE INDEX IF NOT EXISTS app_verdicts_by_classifier ON app_verdicts (classifier_id, version, timestamp)`,
+    ),
+    Effect.andThen(
+      sql`ALTER TABLE app_verdicts ADD COLUMN IF NOT EXISTS top_label TEXT`,
+    ),
+    // Rows settled before the column existed: the way `topLabelOf` reads the probabilities, with the label deciding a tie and answering for a yes/no, which has none.
+    Effect.andThen(
+      sql`UPDATE app_verdicts SET top_label = COALESCE((SELECT entry.key FROM jsonb_each_text((data::jsonb) -> 'answer' -> 'probabilities') AS entry ORDER BY entry.value::double precision DESC, (entry.key = label) DESC LIMIT 1), label) WHERE top_label IS NULL`,
+    ),
+    Effect.andThen(
+      sql`CREATE INDEX IF NOT EXISTS app_verdicts_by_answer ON app_verdicts (classifier_id, top_label)`,
     ),
     Effect.andThen(
       sql`ALTER TABLE app_classification_queue ADD COLUMN IF NOT EXISTS run_id TEXT`,
@@ -901,6 +899,7 @@ const makeSqlBackend: Effect.Effect<
         strength: strengthOf(verdict.answer),
         data,
         key,
+        top_label: topLabelOf(verdict.answer),
       })),
       Effect.mapError(failed('encode verdict')),
     )
@@ -915,9 +914,9 @@ const makeSqlBackend: Effect.Effect<
         sql
           .withTransaction(
             Effect.forEach(
-              batches(rows, 9),
+              batches(rows, 10),
               batch =>
-                sql`INSERT INTO app_verdicts ${sql.insert(batch)} ON CONFLICT (chat_jid, message_id, classifier_id) DO UPDATE SET version = EXCLUDED.version, timestamp = EXCLUDED.timestamp, label = EXCLUDED.label, strength = EXCLUDED.strength, data = EXCLUDED.data, key = EXCLUDED.key`,
+                sql`INSERT INTO app_verdicts ${sql.insert(batch)} ON CONFLICT (chat_jid, message_id, classifier_id) DO UPDATE SET version = EXCLUDED.version, timestamp = EXCLUDED.timestamp, label = EXCLUDED.label, strength = EXCLUDED.strength, data = EXCLUDED.data, key = EXCLUDED.key, top_label = EXCLUDED.top_label`,
               { discard: true },
             ).pipe(
               Effect.andThen(
@@ -951,12 +950,6 @@ const makeSqlBackend: Effect.Effect<
       ),
     )
 
-  const latestVerdicts =
-    sql`SELECT DISTINCT ON (chat_jid, classifier_id) data FROM app_verdicts ORDER BY chat_jid, classifier_id, timestamp DESC`.pipe(
-      Effect.mapError(failed('load latest verdicts')),
-      Effect.flatMap(rows => decodeRows(verdictCodec, 'latest verdicts', rows)),
-    )
-
   const verdictsOf = (messageIds: ReadonlyArray<string>) =>
     Effect.forEach(batches(messageIds, 1), batch =>
       sql`SELECT data FROM app_verdicts WHERE message_id IN ${sql.in(batch)}`.pipe(
@@ -964,6 +957,23 @@ const makeSqlBackend: Effect.Effect<
         Effect.flatMap(rows => decodeRows(verdictCodec, 'verdicts', rows)),
       ),
     ).pipe(Effect.map(Array.flatten))
+
+  const answering = (classifierId: ClassifierId, answer: string) =>
+    sql`SELECT chat_jid, message_id, timestamp FROM app_verdicts WHERE classifier_id = ${classifierId} AND top_label = ${answer}`.pipe(
+      Effect.mapError(failed('load answered messages')),
+      Effect.flatMap(rows =>
+        Schema.decodeUnknownEffect(AnsweredRows)(rows).pipe(
+          Effect.map(
+            Array.map((row): AnsweredMessage => ({
+              chatJid: row.chat_jid,
+              messageId: row.message_id,
+              timestamp: Math.round(row.timestamp),
+            })),
+          ),
+          Effect.mapError(failed('decode answered messages')),
+        ),
+      ),
+    )
 
   const loadTests = sql`SELECT data FROM app_classifier_tests`.pipe(
     Effect.mapError(failed('load tests')),
@@ -1093,8 +1103,8 @@ const makeSqlBackend: Effect.Effect<
     settle,
     fail,
     pending,
-    latestVerdicts,
     verdictsOf,
+    answering,
     loadTests,
     saveTests,
     deleteTest,
@@ -1114,9 +1124,6 @@ const makeSqlBackend: Effect.Effect<
 const makeStore = Effect.fnUntraced(function* (backend: Backend) {
   const loaded = yield* backend.loadClassifiers
   const classifiers = yield* SubscriptionRef.make(loaded)
-  const latestByChat = yield* backend.latestVerdicts.pipe(
-    Effect.flatMap(latest => SubscriptionRef.make(foldLatest({}, latest))),
-  )
   const settled = yield* PubSub.unbounded<ReadonlyArray<Verdict>>()
   const work = yield* PubSub.unbounded<void>()
   const semaphore = yield* Semaphore.make(1)
@@ -1142,9 +1149,6 @@ const makeStore = Effect.fnUntraced(function* (backend: Backend) {
       yield* backend.deleteClassifier(id)
       yield* SubscriptionRef.update(classifiers, current =>
         Array.filter(current, classifier => classifier.id !== id),
-      )
-      yield* SubscriptionRef.update(latestByChat, current =>
-        withoutClassifier(current, id),
       )
     },
   )
@@ -1207,9 +1211,6 @@ const makeStore = Effect.fnUntraced(function* (backend: Backend) {
   ) {
     yield* backend.settle(job, verdicts)
     if (Array.isReadonlyArrayNonEmpty(verdicts)) {
-      yield* SubscriptionRef.update(latestByChat, current =>
-        foldLatest(current, verdicts),
-      )
       yield* PubSub.publish(settled, verdicts)
     }
   })
@@ -1224,12 +1225,10 @@ const makeStore = Effect.fnUntraced(function* (backend: Backend) {
 
   const clear = Effect.fn('ClassificationStore.clear')(function* () {
     yield* backend.clear
-    yield* SubscriptionRef.set(latestByChat, {})
   })
 
   return {
     classifiers,
-    latestByChat,
     saveClassifiers: next => semaphore.withPermits(1)(saveClassifiers(next)),
     saveClassifier: classifier =>
       semaphore.withPermits(1)(saveClassifier(classifier)),
@@ -1244,6 +1243,8 @@ const makeStore = Effect.fnUntraced(function* (backend: Backend) {
     pending: semaphore.withPermits(1)(backend.pending),
     verdictsOf: messageIds =>
       semaphore.withPermits(1)(backend.verdictsOf(messageIds)),
+    answering: (classifierId, answer) =>
+      semaphore.withPermits(1)(backend.answering(classifierId, answer)),
     verdicts: Stream.fromPubSub(settled),
     awaitWork,
     tests: semaphore.withPermits(1)(backend.loadTests),

@@ -36,6 +36,7 @@ import * as Chat from '../../../domain/chat'
 import type { ChatFilter } from '../../../domain/chatFilter'
 import { type ChatJid, decode, kindOf } from '../../../domain/chatJid'
 import {
+  type ChatMessage,
   type DeliveryStatus,
   MessageContent,
 } from '../../../domain/chatMessage'
@@ -48,11 +49,20 @@ import {
 import { answerHue } from '../../../domain/classifierColor'
 import * as Contact from '../../../domain/contact'
 import * as Directory from '../../../domain/directory'
+import * as MessageSearch from '../../../domain/messageSearch'
 import { listLabel } from '../../../domain/messageTime'
 import { fromJid } from '../../../domain/phoneNumber'
 import { Answer, type Verdict } from '../../../domain/verdict'
-import { chatThreadRouter } from '../../../route'
-import { FocusSearch, Message, init, update, view } from './page'
+import { chatThreadHref } from '../../../route'
+import {
+  FocusSearch,
+  Message,
+  type Model,
+  init,
+  receiveResults,
+  update,
+  view,
+} from './page'
 
 const NOW = Date.UTC(2026, 5, 10, 12) / 1000
 
@@ -270,11 +280,52 @@ const fullDirectory = directoryOf([ana, ben, design, oldProject, carla])
 const sceneView = withViewInputs(view, {
   directory: fullDirectory,
   maybeSelectedJid: Option.none(),
+  maybeSelectedMessageId: Option.none(),
   nowSeconds: NOW,
   maybeSyncProgress: Option.none(),
   classifiers: [],
-  latestByChat: {},
 })
+
+/** The list once the chat area has handed it what the search found. */
+const withHits = (
+  model: Model,
+  hits: ReadonlyArray<MessageSearch.Hit>,
+  total: number = hits.length,
+): Model => receiveResults(model, MessageSearch.Results.Found({ hits, total }))
+
+const foundNothing = withHits(init(), [])
+
+type HitFields = Readonly<{
+  chatJid: ChatJid
+  id: string
+  secondsAgo: number
+  content: MessageContent
+  isFromMe?: boolean
+  maybeSender?: Option.Option<ChatJid>
+  maybePushName?: Option.Option<string>
+  verdicts?: ReadonlyArray<Verdict>
+}>
+
+const hitOf = (fields: HitFields): MessageSearch.Hit => {
+  const message: ChatMessage = {
+    key: {
+      remoteJid: fields.chatJid,
+      fromMe: fields.isFromMe ?? false,
+      id: fields.id,
+    },
+    chatJid: fields.chatJid,
+    timestamp: NOW - fields.secondsAgo,
+    isFromMe: fields.isFromMe ?? false,
+    maybeSender:
+      fields.maybeSender ??
+      (fields.isFromMe === true ? Option.none() : Option.some(fields.chatJid)),
+    maybePushName: fields.maybePushName ?? Option.none(),
+    status: 'Delivered',
+    content: fields.content,
+  }
+
+  return { message, verdicts: fields.verdicts ?? [] }
+}
 
 const withFilter = (filterName: ChatFilter) =>
   modifyFields(init(), { filter: () => filterName })
@@ -353,17 +404,14 @@ describe('the rows', () => {
     scene(
       { update, view: sceneView() },
       given(init()),
-      expect(linkOf('Ana Souza')).toHaveAttr(
-        'href',
-        chatThreadRouter({ jid: ANA }),
-      ),
+      expect(linkOf('Ana Souza')).toHaveAttr('href', chatThreadHref(ANA)),
       expect(linkOf('Design review')).toHaveAttr(
         'href',
-        chatThreadRouter({ jid: DESIGN }),
+        chatThreadHref(DESIGN),
       ),
       expect(linkOf('Carla Gomez')).toHaveAttr(
         'href',
-        chatThreadRouter({ jid: CARLA_LID }),
+        chatThreadHref(CARLA_LID),
       ),
     )
   })
@@ -708,26 +756,23 @@ describe('the search', () => {
     )
   })
 
-  test('also looks at the preview', () => {
+  test('leaves the words of the messages to what the stores found, the last message included', () => {
     scene(
       { update, view: sceneView() },
-      given(init()),
-      typeInto(searchField, 'mocks'),
-      expectAll(rows).toHaveCount(1),
-      expect(titleAt(0)).toHaveText('Design review'),
+      given(foundNothing),
       typeInto(searchField, 'dinner'),
-      expectAll(rows).toHaveCount(1),
-      expect(titleAt(0)).toHaveText('Ana Souza'),
+      expectAll(rows).toHaveCount(0),
+      expect(text('No matches')).toExist(),
     )
   })
 
-  test('does not bring the archived chats back', () => {
+  test('does not name the archived chats', () => {
     scene(
       { update, view: sceneView() },
-      given(init()),
-      typeInto(searchField, 'wrapped up'),
+      given(foundNothing),
+      typeInto(searchField, 'old project'),
       expectAll(rows).toHaveCount(0),
-      expect(text('No chats match')).toExist(),
+      expect(text('No matches')).toExist(),
     )
   })
 
@@ -811,13 +856,13 @@ describe('the filter chips', () => {
   test('combine with the search', () => {
     scene(
       { update, view: sceneView() },
-      given(withFilter('Unread')),
+      given(withHits(withFilter('Unread'), [])),
       typeInto(searchField, 'carla'),
       expectAll(rows).toHaveCount(1),
       expect(titleAt(0)).toHaveText('Carla Gomez'),
       typeInto(searchField, 'ana'),
       expectAll(rows).toHaveCount(0),
-      expect(text('No chats match')).toExist(),
+      expect(text('No matches')).toExist(),
     )
   })
 })
@@ -875,7 +920,8 @@ describe('the empty states', () => {
       given(init()),
       typeInto(searchField, 'ana'),
       expect(text('Your chats will appear here')).toExist(),
-      expect(text('No chats match')).toBeAbsent(),
+      expect(text('No matches')).toBeAbsent(),
+      expect(role('status', { name: 'Searching' })).toBeAbsent(),
     )
   })
 
@@ -916,14 +962,14 @@ describe('the empty states', () => {
   test('say that no chat matches a query, and offer to clear it', () => {
     scene(
       { update, view: sceneView() },
-      given(init()),
+      given(foundNothing),
       typeInto(searchField, 'zzz'),
-      expect(text('No chats match')).toExist(),
+      expect(text('No matches')).toExist(),
       expect(clearSearchLink).toExist(),
       click(clearSearchLink),
       Command.resolve(FocusSearch, Message.CompletedFocusSearch()),
       expect(searchField).toHaveValue(''),
-      expect(text('No chats match')).toBeAbsent(),
+      expect(text('No matches')).toBeAbsent(),
       expectAll(rows).toHaveCount(4),
     )
   })
@@ -931,11 +977,12 @@ describe('the empty states', () => {
 
 const verdictOf = (
   chatJid: ChatJid,
+  id: string,
   classifierId: ClassifierId,
   answer: Answer,
 ): Verdict => ({
   chatJid,
-  messageId: `${chatJid}-in`,
+  messageId: `them-${id}`,
   timestamp: NOW - HOUR,
   classifierId,
   version: 1,
@@ -951,19 +998,31 @@ const choice = (label: string, confidence: number): Answer =>
     confidence,
   })
 
-const latestByChat = {
-  [ANA]: { area: verdictOf(ANA, 'area', choice('ventas', 0.8)) },
-  [BEN]: { area: verdictOf(BEN, 'area', choice('soporte', 0.9)) },
-  [CARLA_LID]: {
-    area: verdictOf(CARLA_LID, 'area', choice('ventas', 0.5)),
-    urgent: verdictOf(CARLA_LID, 'urgent', Answer.YesNo({ probability: 0.9 })),
-  },
-}
-
-const classifierView = sceneView({
-  classifiers: FIXTURE_CLASSIFIERS,
-  latestByChat,
+const ventasOfAna = hitOf({
+  chatJid: ANA,
+  id: 'ana-1',
+  secondsAgo: HOUR,
+  content: text_('Quiero comprar diez'),
+  verdicts: [verdictOf(ANA, 'ana-1', 'area', choice('ventas', 0.8))],
 })
+
+const ventasOfCarla = hitOf({
+  chatJid: CARLA_LID,
+  id: 'carla-1',
+  secondsAgo: DAY,
+  content: text_('Cuanto sale?'),
+  verdicts: [
+    verdictOf(CARLA_LID, 'carla-1', 'area', choice('ventas', 0.5)),
+    verdictOf(
+      CARLA_LID,
+      'carla-1',
+      'urgent',
+      Answer.YesNo({ probability: 0.9 }),
+    ),
+  ],
+})
+
+const classifierView = sceneView({ classifiers: FIXTURE_CLASSIFIERS })
 
 const classifierBar = role('group', { name: 'Filter by classifier' })
 
@@ -1149,7 +1208,7 @@ describe('the menu of a list or a scale', () => {
     }
 
     scene(
-      { update, view: sceneView({ classifiers: [priority], latestByChat }) },
+      { update, view: sceneView({ classifiers: [priority] }) },
       given(init()),
       click(role('button', { name: 'Prioridad' })),
       ...openedMenu,
@@ -1159,12 +1218,12 @@ describe('the menu of a list or a scale', () => {
     )
   })
 
-  test('selecting an answer turns the button into it, in its colour, and keeps the chats where it has the highest probability', () => {
+  test('selecting an answer turns the button into it, in its colour, and shows the messages found', () => {
     const ventasButton = role('button', { name: 'Área: ventas' })
 
     scene(
       { update, view: classifierView },
-      given(init()),
+      given(withHits(init(), [ventasOfAna, ventasOfCarla])),
       click(areaMenuButton),
       ...openedMenu,
       click(menuItem('ventas')),
@@ -1187,7 +1246,7 @@ describe('the menu of a list or a scale', () => {
 
     scene(
       { update, view: classifierView },
-      given(filtered('area', 'ventas')),
+      given(withHits(filtered('area', 'ventas'), [ventasOfAna, ventasOfCarla])),
       expectAll(rows).toHaveCount(2),
       click(ventasButton),
       ...openedMenu,
@@ -1211,18 +1270,15 @@ describe('the menu of a list or a scale', () => {
       click(menuItem('soporte')),
       ...closedMenu(),
       expect(role('button', { name: 'Área: soporte' })).toExist(),
-      expectAll(rows).toHaveCount(1),
-      expect(titleAt(0)).toHaveText('Ben Turner'),
-      expect(inRow('Ben Turner', text('Área: soporte 90%'))).toExist(),
     )
   })
 
-  test('leaves out a chat whose answer has the highest probability elsewhere', () => {
+  test('says so when no message got the answer', () => {
     scene(
       { update, view: classifierView },
-      given(filtered('area', 'contabilidad')),
+      given(withHits(filtered('area', 'contabilidad'), [])),
       expectAll(rows).toHaveCount(0),
-      expect(text('No chats match')).toExist(),
+      expect(text('No matches')).toExist(),
     )
   })
 })
@@ -1238,10 +1294,10 @@ describe('the toggle of a yes/no', () => {
     )
   })
 
-  test('turns on in the colour of yes, keeping the chats where yes is likelier, and off again', () => {
+  test('turns on in the colour of yes, showing the messages found, and off again', () => {
     scene(
       { update, view: classifierView },
-      given(init()),
+      given(withHits(init(), [ventasOfCarla])),
       click(urgentToggle),
       expect(urgentToggle).toHaveAttr('aria-pressed', 'true'),
       expect(urgentToggle).toHaveText('Urgente'),
@@ -1276,12 +1332,20 @@ describe('the toggle of a yes/no', () => {
 })
 
 describe('the classifier filters together', () => {
-  test('require every classifier that has a filter, and show a verdict for each', () => {
+  test('show a verdict for each filter on a message, from that message', () => {
     scene(
       { update, view: classifierView },
-      given(filtered('area', 'ventas')),
-      expectAll(rows).toHaveCount(2),
-      click(urgentToggle),
+      given(
+        withHits(
+          modifyFields(filtered('area', 'ventas'), {
+            classifierFilters: () => [
+              { classifierId: 'area', answer: 'ventas' },
+              { classifierId: 'urgent', answer: 'yes' },
+            ],
+          }),
+          [ventasOfCarla],
+        ),
+      ),
       expectAll(rows).toHaveCount(1),
       expect(titleAt(0)).toHaveText('Carla Gomez'),
       expect(inRow('Carla Gomez', text('Área: ventas 50%'))).toExist(),
@@ -1294,7 +1358,7 @@ describe('the classifier filters together', () => {
 
     scene(
       { update, view: classifierView },
-      given(filtered('area', 'ventas')),
+      given(withHits(filtered('area', 'ventas'), [ventasOfAna])),
       expect(verdictBadge).toHaveAttr('data-variant', 'tint'),
       expect(verdictBadge).toHaveStyle(
         '--tint-hue',
@@ -1306,12 +1370,17 @@ describe('the classifier filters together', () => {
     )
   })
 
-  test('find a verdict filed under the LID of a chat', () => {
+  test('name no chat of their own: a classifier answers about messages', () => {
     scene(
       { update, view: classifierView },
-      given(filtered('urgent', 'yes')),
+      given(
+        withHits(
+          modifyFields(filtered('area', 'ventas'), { query: () => 'ana' }),
+          [ventasOfAna],
+        ),
+      ),
       expectAll(rows).toHaveCount(1),
-      expect(titleAt(0)).toHaveText('Carla Gomez'),
+      expect(inRow('Ana Souza', text('Quiero comprar diez'))).toExist(),
     )
   })
 
@@ -1319,10 +1388,7 @@ describe('the classifier filters together', () => {
     scene(
       {
         update,
-        view: sceneView({
-          classifiers: [classifierOf('urgent')],
-          latestByChat,
-        }),
+        view: sceneView({ classifiers: [classifierOf('urgent')] }),
       },
       given(filtered('area', 'ventas')),
       expectAll(rows).toHaveCount(4),
@@ -1336,6 +1402,224 @@ describe('the classifier filters together', () => {
       given(filtered('area', 'otro')),
       expectAll(rows).toHaveCount(4),
       expect(areaMenuButton).toHaveText('Área'),
+    )
+  })
+})
+
+describe('the results of a search', () => {
+  const searchingFor = (query: string) =>
+    modifyFields(init(), { query: () => query })
+
+  const facturaOfAna = hitOf({
+    chatJid: ANA,
+    id: 'ana-factura',
+    secondsAgo: 3 * HOUR,
+    content: text_('Te paso la factura'),
+  })
+
+  const facturaOfBen = hitOf({
+    chatJid: BEN,
+    id: 'ben-factura',
+    secondsAgo: 2 * DAY,
+    content: text_('La factura vieja'),
+  })
+
+  test('are one row per message, in the order found, each with its own words and time', () => {
+    scene(
+      { update, view: sceneView() },
+      given(withHits(searchingFor('factura'), [facturaOfAna, facturaOfBen])),
+      expectAll(rows).toHaveCount(2),
+      expect(titleAt(0)).toHaveText('Ana Souza'),
+      expect(titleAt(1)).toHaveText('Ben Turner'),
+      expect(inRow('Ana Souza', text('Te paso la factura'))).toExist(),
+      expect(inRow('Ana Souza', text('Dinner at 8?'))).toBeAbsent(),
+      expect(
+        inRow('Ana Souza', text(listLabel(NOW - 3 * HOUR, NOW))),
+      ).toExist(),
+      expect(inRow('Ben Turner', text('La factura vieja'))).toExist(),
+    )
+  })
+
+  test('show one row for each match, several for one chat', () => {
+    const again = hitOf({
+      chatJid: ANA,
+      id: 'ana-factura-2',
+      secondsAgo: 4 * HOUR,
+      content: text_('Otra factura'),
+    })
+
+    scene(
+      { update, view: sceneView() },
+      given(withHits(searchingFor('factura'), [facturaOfAna, again])),
+      expectAll(rows).toHaveCount(2),
+      expect(titleAt(0)).toHaveText('Ana Souza'),
+      expect(titleAt(1)).toHaveText('Ana Souza'),
+    )
+  })
+
+  test('link to the message in its chat, under the address the chat is filed under', () => {
+    const facturaOfCarla = hitOf({
+      chatJid: CARLA_LID,
+      id: 'carla-factura',
+      secondsAgo: HOUR,
+      content: text_('Factura'),
+    })
+
+    scene(
+      { update, view: sceneView() },
+      given(withHits(searchingFor('factura'), [facturaOfAna, facturaOfCarla])),
+      expect(linkOf('Ana Souza')).toHaveAttr(
+        'href',
+        chatThreadHref(ANA, Option.some('them-ana-factura')),
+      ),
+      expect(linkOf('Carla Gomez')).toHaveAttr(
+        'href',
+        chatThreadHref(CARLA_LID, Option.some('them-carla-factura')),
+      ),
+    )
+  })
+
+  test('mark the message the address names as the current page', () => {
+    scene(
+      {
+        update,
+        view: sceneView({
+          maybeSelectedMessageId: Option.some('them-ben-factura'),
+        }),
+      },
+      given(withHits(searchingFor('factura'), [facturaOfAna, facturaOfBen])),
+      expect(linkOf('Ben Turner')).toHaveAttr('aria-current', 'page'),
+      expect(linkOf('Ana Souza')).not.toHaveAttr('aria-current'),
+    )
+  })
+
+  test('say who wrote a message: me, or the sender in a group', () => {
+    const mine = hitOf({
+      chatJid: ANA,
+      id: 'mine',
+      secondsAgo: HOUR,
+      isFromMe: true,
+      content: text_('Mi factura'),
+    })
+    const inGroup = hitOf({
+      chatJid: DESIGN,
+      id: 'group',
+      secondsAgo: 2 * HOUR,
+      maybeSender: Option.some(BEN),
+      content: text_('Factura del grupo'),
+    })
+    const byPushName = hitOf({
+      chatJid: DESIGN,
+      id: 'stranger',
+      secondsAgo: 3 * HOUR,
+      maybeSender: Option.some(jidOf('5491100000077@s.whatsapp.net')),
+      maybePushName: Option.some('Dora'),
+      content: text_('Factura de Dora'),
+    })
+
+    scene(
+      { update, view: sceneView() },
+      given(withHits(searchingFor('factura'), [mine, inGroup, byPushName])),
+      expect(text('You: Mi factura')).toExist(),
+      expect(text('Ben Turner: Factura del grupo')).toExist(),
+      expect(text('Dora: Factura de Dora')).toExist(),
+    )
+  })
+
+  test('start a long message shortly before the words that matched', () => {
+    const long = hitOf({
+      chatJid: ANA,
+      id: 'long',
+      secondsAgo: HOUR,
+      content: text_(
+        'Te escribo porque necesito que me mandes de nuevo la factura de enero',
+      ),
+    })
+
+    scene(
+      { update, view: sceneView() },
+      given(withHits(searchingFor('FACTURA'), [long])),
+      expect(text('…des de nuevo la factura de enero')).toExist(),
+    )
+  })
+
+  test('come after the chats the query names, and count both', () => {
+    scene(
+      { update, view: sceneView() },
+      given(withHits(searchingFor('ben'), [facturaOfAna], 12)),
+      expectAll(rows).toHaveCount(3),
+      expect(titleAt(0)).toHaveText('Ben Turner'),
+      expect(titleAt(1)).toHaveText('Ana Souza'),
+      expect(text('13 results')).toExist(),
+    )
+  })
+
+  test('offer more while there are more, and asks for them', () => {
+    const showMore = role('button', { name: 'Show more' })
+
+    scene(
+      { update, view: sceneView() },
+      given(withHits(searchingFor('factura'), [facturaOfAna], 2)),
+      expect(showMore).toExist(),
+      click(showMore),
+      expect(showMore).toExist(),
+    )
+
+    scene(
+      { update, view: sceneView() },
+      given(withHits(searchingFor('factura'), [facturaOfAna, facturaOfBen])),
+      expect(showMore).toBeAbsent(),
+    )
+  })
+
+  test('leave out a message whose chat is no longer in the directory', () => {
+    scene(
+      { update, view: sceneView({ directory: directoryOf([ben]) }) },
+      given(withHits(searchingFor('factura'), [facturaOfAna, facturaOfBen])),
+      expectAll(rows).toHaveCount(1),
+      expect(titleAt(0)).toHaveText('Ben Turner'),
+    )
+  })
+
+  test('show a spinner until the first ones arrive, with no chat to show meanwhile', () => {
+    scene(
+      { update, view: sceneView() },
+      given(searchingFor('factura')),
+      expect(role('status', { name: 'Searching' })).toExist(),
+      expect(text('No matches')).toBeAbsent(),
+    )
+  })
+
+  test('show the chats the query names while the messages are on their way', () => {
+    scene(
+      { update, view: sceneView() },
+      given(searchingFor('ana')),
+      expectAll(rows).toHaveCount(1),
+      expect(role('status', { name: 'Searching' })).toBeAbsent(),
+    )
+  })
+
+  test('say what went wrong, keeping the chats the query names', () => {
+    scene(
+      { update, view: sceneView() },
+      given(
+        receiveResults(
+          searchingFor('ana'),
+          MessageSearch.Results.Failed({ reason: 'search messages' }),
+        ),
+      ),
+      expect(text('The search failed')).toExist(),
+      expect(text('search messages')).toExist(),
+      expectAll(rows).toHaveCount(1),
+    )
+  })
+
+  test('are forgotten by the plain list, which shows the chats again', () => {
+    scene(
+      { update, view: sceneView() },
+      given(withHits(init(), [facturaOfAna])),
+      expectAll(rows).toHaveCount(4),
+      expect(text('Te paso la factura')).toBeAbsent(),
     )
   })
 })

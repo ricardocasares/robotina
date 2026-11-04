@@ -5,11 +5,11 @@ import { type Classifier, ClassifierId, Kind, findById } from './classifier'
 import { type Verdict, topLabelOf } from './verdict'
 
 /**
- * What the chat list asks of a chat's latest verdict: a classifier and the
- * answer it should give the highest probability (an option, a level, yes or
- * no). The list holds at most one filter per classifier, and a chat has to
- * match all of them. The same filters pick the messages `Next match` steps
- * through in the open thread.
+ * What the chat list asks of a message's verdict: a classifier and the answer
+ * it should give the highest probability (an option, a level, yes or no). The
+ * list holds at most one filter per classifier, and a message has to match all
+ * of them. The same filters pick the messages `Next match` steps through in
+ * the open thread.
  *
  * `Target` names an answer from outside the list: a test's expected answer
  * (a level or anything above it counts there) and the key an address carries.

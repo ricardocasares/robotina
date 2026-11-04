@@ -1,4 +1,4 @@
-import { Match, Option, Schema, String, pipe } from 'effect'
+import { Match, Schema, String, pipe } from 'effect'
 
 import type { Chat } from './chat'
 
@@ -29,23 +29,10 @@ export const matches = (filter: ChatFilter, chat: Chat): boolean =>
     Match.exhaustive,
   )
 
-const includesNeedle = (needle: string, haystack: string): boolean =>
-  pipe(haystack, String.toLowerCase, String.includes(needle))
+/** What a query looks for: trimmed and in lower case, `''` for none. */
+export const needleOf = (query: string): string =>
+  pipe(query, String.trim, String.toLowerCase)
 
-/** A trimmed, case-insensitive substring match over the name and the preview; an empty query matches everything. */
-export const matchesQuery = (
-  query: string,
-  name: string,
-  maybePreview: Option.Option<string>,
-): boolean => {
-  const needle = pipe(query, String.trim, String.toLowerCase)
-
-  return (
-    String.isEmpty(needle) ||
-    includesNeedle(needle, name) ||
-    Option.match(maybePreview, {
-      onNone: () => false,
-      onSome: preview => includesNeedle(needle, preview),
-    })
-  )
-}
+/** Whether a name holds a needle, whatever its case; the empty needle is in every name. */
+export const nameHolds = (needle: string, name: string): boolean =>
+  pipe(name, String.toLowerCase, String.includes(needle))
