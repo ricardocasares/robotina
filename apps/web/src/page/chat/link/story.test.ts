@@ -326,7 +326,7 @@ describe('Phone number', () => {
     expect(update(init(), typed(value)).model.phoneNumber).toEqual({
       _tag: 'Invalid',
       value,
-      errors: ['Use 7 to 15 digits, with the country code.'],
+      errors: ['Use 7 to 15 digits with country code.'],
     })
   })
 
@@ -348,7 +348,7 @@ describe('Phone number', () => {
     expect(emptied.phoneNumber).toEqual({
       _tag: 'Invalid',
       value: '  ',
-      errors: ['Enter the number your WhatsApp account uses.'],
+      errors: ['Enter your number.'],
     })
   })
 
@@ -435,14 +435,14 @@ describe('Get code', () => {
         RequestPairingCode,
         Message.FailedRequestPairingCode({
           phoneNumber: DIGITS,
-          reason: 'Not ready to pair yet. Refresh and try again.',
+          reason: 'Not ready to pair yet.',
         }),
       ),
       model(current => {
         expect(current.pairingCode).toEqual(
           PairingCode.Failed({
             phoneNumber: DIGITS,
-            reason: 'Not ready to pair yet. Refresh and try again.',
+            reason: 'Not ready to pair yet.',
           }),
         )
       }),
@@ -738,7 +738,7 @@ describe('RequestPairingCode command', () => {
     expect(await run(Option.none())).toEqual(
       Message.FailedRequestPairingCode({
         phoneNumber: DIGITS,
-        reason: 'Not ready to pair yet. Refresh and try again.',
+        reason: 'Not ready to pair yet.',
       }),
     )
   })

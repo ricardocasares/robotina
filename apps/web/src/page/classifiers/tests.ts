@@ -82,11 +82,8 @@ import { clock, dayKey } from '../../domain/messageTime'
 import * as TestGeneration from '../../domain/testGeneration'
 import { Candidate, Length } from '../../domain/testGeneration'
 import { labelOf, strengthOf } from '../../domain/verdict'
-import {
-  classifierNewRouter,
-  classifierTestsHref,
-  settingsModelsRouter,
-} from '../../route'
+import * as EmptyState from '../../layout/emptyState'
+import { classifierTestsHref, settingsModelsRouter } from '../../route'
 import { Database, type DatabaseService } from '../../whatsapp/database'
 
 /**
@@ -298,11 +295,9 @@ type StoreFailure =
 
 const DATABASE_NOT_OPEN = 'The database is not open yet.'
 
-const TARGET_GONE =
-  'That answer is no longer one of the classifier’s options. Pick another and add the test again.'
+const ANSWER_GONE = 'That answer is no longer an option.'
 
-const CLASSIFIER_GONE =
-  'That classifier no longer exists. Pick another and add the test again.'
+const CLASSIFIER_GONE = 'That classifier no longer exists.'
 
 const MILLIS_PER_SECOND = 1000
 
@@ -394,7 +389,7 @@ export const SaveTest = Command.define('SaveTest', {
   execute: ({ classifier, draft }) =>
     Option.match(findTarget(classifier, draft.targetKey), {
       onNone: () =>
-        Effect.succeed(Message.FailedSaveTest({ reason: TARGET_GONE })),
+        Effect.succeed(Message.FailedSaveTest({ reason: ANSWER_GONE })),
       onSome: expected =>
         Effect.gen(function* () {
           const id = yield* newId
@@ -591,8 +586,6 @@ export const SaveGeneratorSettings = Command.define('SaveGeneratorSettings', {
     ),
 })
 
-const ANSWER_UNKNOWN = 'The classifier does not list that answer any more.'
-
 /** Asks the language model for `count` messages that get one answer, constrained to the object `outputOf` builds, and reads them back. */
 const generateWith = (
   engine: Engine,
@@ -672,7 +665,7 @@ export const GenerateAnswer = Command.define('GenerateAnswer', {
           ),
           {
             onNone: () =>
-              Effect.fail(GenerateFailure.Other({ reason: ANSWER_UNKNOWN })),
+              Effect.fail(GenerateFailure.Other({ reason: ANSWER_GONE })),
             onSome: found =>
               generateWith(
                 engine,
@@ -1678,7 +1671,11 @@ export const update = (model: Model, message: Message): UpdateReturn =>
 
 // VIEW
 
-export type ViewInputs = Readonly<{ engine: EngineState }>
+export type ViewInputs = Readonly<{
+  engine: EngineState
+  /** The area's state for no classifier at all, drawn by the parent that can load the examples. */
+  toNoClassifiers: () => Html
+}>
 
 type Content = ReadonlyArray<Html | string>
 
@@ -1746,11 +1743,7 @@ const failedRunAlert = (failure: RunFailure, h: HtmlBuilder<Message>): Html =>
         {
           icon: Icon.triangleAlert(''),
           title: [`${modelName(modelId)} is not downloaded`],
-          description: [
-            'Robotina needs it to run the tests. ',
-            modelsLink(modelId, h),
-            '.',
-          ],
+          description: [modelsLink(modelId, h)],
         },
         h,
       ),
@@ -1896,10 +1889,11 @@ const runButton = (
   )
 }
 
-const addTestButton = (h: HtmlBuilder<Message>): Html =>
+const addTestButton = (size: Button.Size, h: HtmlBuilder<Message>): Html =>
   Button.view(
     {
       variant: 'outline',
+      size,
       onClick: Message.ClickedAddTest(),
       children: [Icon.plus(''), 'Add a test'],
     },
@@ -1907,6 +1901,7 @@ const addTestButton = (h: HtmlBuilder<Message>): Html =>
   )
 
 const generateButton = (
+  size: Button.Size,
   model: Model,
   inputs: ViewInputs,
   h: HtmlBuilder<Message>,
@@ -1916,6 +1911,7 @@ const generateButton = (
   return Button.view(
     {
       variant: 'outline',
+      size,
       isDisabled,
       ...(isDisabled ? {} : { onClick: Message.ClickedGenerate() }),
       children: [Icon.sparkles(''), 'Generate with AI'],
@@ -1957,37 +1953,28 @@ const runProgress = (model: Model, h: HtmlBuilder<Message>): Html =>
     onNone: () => h.empty,
     onSome: ({ pending, finished }) =>
       h.div(
-        [h.Class('flex flex-col gap-1')],
+        [h.Class('flex items-end gap-3')],
         [
-          h.div(
-            [h.Class('flex items-end gap-3')],
-            [
-              Progress.view(
-                {
-                  id: RUN_PROGRESS_ID,
-                  value: finished.length,
-                  max: finished.length + pending.length,
-                  label: ['Running the tests'],
-                  valueLabel: [
-                    `${finished.length} of ${finished.length + pending.length}`,
-                  ],
-                  className: 'flex-1',
-                },
-                h,
-              ),
-              Button.view(
-                {
-                  variant: 'outline',
-                  size: 'sm',
-                  onClick: Message.ClickedStopRun(),
-                  children: [Icon.circleX(''), 'Stop'],
-                },
-                h,
-              ),
-            ],
+          Progress.view(
+            {
+              id: RUN_PROGRESS_ID,
+              value: finished.length,
+              max: finished.length + pending.length,
+              label: ['Running the tests'],
+              valueLabel: [
+                `${finished.length} of ${finished.length + pending.length}`,
+              ],
+              className: 'flex-1',
+            },
+            h,
           ),
-          note(
-            ['Leaving this page stops the run. Finished results are kept.'],
+          Button.view(
+            {
+              variant: 'outline',
+              size: 'sm',
+              onClick: Message.ClickedStopRun(),
+              children: [Icon.circleX(''), 'Stop'],
+            },
             h,
           ),
         ],
@@ -2007,8 +1994,8 @@ const toolbar = (
       h.div(
         [h.Class(ACTIONS_CLASS_NAME)],
         [
-          addTestButton(h),
-          generateButton(model, inputs, h),
+          addTestButton('default', h),
+          generateButton('default', model, inputs, h),
           runButton(model, rows, inputs, h),
         ],
       ),
@@ -2078,15 +2065,9 @@ const contextDisclosure = (model: Model, h: HtmlBuilder<Message>): Html =>
                   value: model.draft.context,
                   onInput: value => Message.UpdatedDraftContext({ value }),
                   rows: 3,
+                  placeholder: 'Lucía: got it, thanks\nYou: sure',
                   label: ['Earlier messages, one per line'],
                   className: '[&>label]:sr-only',
-                  description: [
-                    'One per line, as ',
-                    h.em([], ['Lucía: got it, thanks']),
-                    '; ',
-                    h.em([], ['You:']),
-                    ' for your side.',
-                  ],
                 },
                 h,
               ),
@@ -2136,7 +2117,6 @@ const addForm = (model: Model, h: HtmlBuilder<Message>): Html =>
       contextDisclosure(model, h),
       expectedSelect(model, h),
       addFailure(model, h),
-      saveTestReason(model, h),
     ],
   )
 
@@ -2156,33 +2136,18 @@ const saveTestButton = (model: Model, h: HtmlBuilder<Message>): Html => {
   )
 }
 
-const saveTestReason = (model: Model, h: HtmlBuilder<Message>): Html =>
-  ClassifierTest.hasText(model.draft.text)
-    ? h.empty
-    : note(['Write the message to add the test.'], h)
-
 const addDialog = (model: Model, h: HtmlBuilder<Message>): Html =>
   h.submodel({
     slotId: model.addDialog.id,
     model: model.addDialog,
     view: Dialog.view,
     viewInputs: {
-      hasDescription: true,
       className: 'sm:max-w-lg',
-      toContent: ({ title, description, initialFocus, closeButton }) => [
+      toContent: ({ title, initialFocus, closeButton }) => [
         Dialog.header(
           {
             children: [
               Dialog.title({ attributes: title, children: ['Add a test'] }, h),
-              Dialog.description(
-                {
-                  attributes: description,
-                  children: [
-                    'A message and the answer the classifier should give for it.',
-                  ],
-                },
-                h,
-              ),
             ],
           },
           h,
@@ -2239,9 +2204,6 @@ const businessField = (model: Model, h: HtmlBuilder<Message>): Html =>
       rows: 2,
       placeholder: 'A dental clinic in Buenos Aires; patients write in Spanish',
       label: ['About your business (optional)'],
-      description: [
-        'Robotina already knows your question and its answers. Add this only if you want the examples to sound like your customers, for example a dental clinic whose patients write in Spanish.',
-      ],
     },
     h,
   )
@@ -2281,7 +2243,7 @@ const languageModelSelect = (
       onChange: value =>
         Message.SelectedLanguageModel({ maybeModelId: maybeModelOf(value) }),
       label: ['Language model'],
-      description: [languageModelsLink('Get more language models', h), '.'],
+      description: [languageModelsLink('Get more language models', h)],
       children: [
         Select.option(
           {
@@ -2302,7 +2264,7 @@ const perAnswerProblem = (model: Model): Input.Slot | undefined =>
   Option.isSome(TestGeneration.parsePerAnswer(model.perAnswer))
     ? undefined
     : [
-        `Examples per answer must be a whole number from ${TestGeneration.MIN_PER_ANSWER} to ${TestGeneration.MAX_PER_ANSWER}.`,
+        `Use ${TestGeneration.MIN_PER_ANSWER} to ${TestGeneration.MAX_PER_ANSWER} examples per answer.`,
       ]
 
 const perAnswerInput = (model: Model, h: HtmlBuilder<Message>): Html =>
@@ -2313,7 +2275,6 @@ const perAnswerInput = (model: Model, h: HtmlBuilder<Message>): Html =>
       value: model.perAnswer,
       onInput: value => Message.UpdatedPerAnswer({ value }),
       label: ['Examples per answer'],
-      description: ['How many messages the AI writes for each answer.'],
       ...(perAnswerProblem(model) === undefined
         ? {}
         : { error: perAnswerProblem(model) }),
@@ -2340,7 +2301,6 @@ const lengthSelect = (model: Model, h: HtmlBuilder<Message>): Html =>
           ),
         }),
       label: ['Message length'],
-      description: ['How much each example says.'],
       children: Array.map(TestGeneration.LENGTHS, length =>
         Select.option(
           { value: length, children: [TestGeneration.lengthLabel(length)] },
@@ -2415,11 +2375,7 @@ const languageModelRequired = (h: HtmlBuilder<Message>): Html =>
     {
       icon: Icon.triangleAlert(''),
       title: ['A language model is needed'],
-      description: [
-        'The AI that writes the examples is a language model that runs in this browser, and none is downloaded yet. ',
-        languageModelsLink('Download one', h),
-        '.',
-      ],
+      description: [languageModelsLink('Download one', h)],
     },
     h,
   )
@@ -2468,17 +2424,7 @@ const generateFailureAlert = (
           variant: 'destructive',
           icon: Icon.triangleAlert(''),
           title: ['The examples could not be written'],
-          description: [
-            h.p(
-              [],
-              [
-                'The AI’s reply came back incomplete. Try again, or ask for fewer examples, shorter messages or another model.',
-              ],
-            ),
-            String.isEmpty(reason)
-              ? h.empty
-              : h.p([h.Class('mt-1 text-xs text-muted-foreground')], [reason]),
-          ],
+          ...(String.isEmpty(reason) ? {} : { description: [reason] }),
         },
         h,
       ),
@@ -2549,37 +2495,25 @@ const candidateList = (
   h: HtmlBuilder<Message>,
 ): Html =>
   Array.match(candidates, {
-    onEmpty: () =>
-      note(
-        [
-          'The AI did not write anything usable this time. Try again, or describe your answers more fully in the classifier.',
-        ],
-        h,
-      ),
+    onEmpty: () => note(['No usable examples came back.'], h),
     onNonEmpty: nonEmpty =>
       h.div(
         [h.Class('flex flex-col gap-3')],
         [
           h.div(
-            [h.Class('flex flex-wrap items-center justify-between gap-2')],
+            [h.Class('flex items-center justify-end gap-1')],
             [
-              note(['Keep the ones that read right.'], h),
-              h.div(
-                [h.Class('flex items-center gap-1')],
-                [
-                  selectionButton(
-                    'Select all',
-                    Message.ClickedSelectAllCandidates(),
-                    isDisabled,
-                    h,
-                  ),
-                  selectionButton(
-                    'Clear',
-                    Message.ClickedClearCandidates(),
-                    isDisabled,
-                    h,
-                  ),
-                ],
+              selectionButton(
+                'Select all',
+                Message.ClickedSelectAllCandidates(),
+                isDisabled,
+                h,
+              ),
+              selectionButton(
+                'Clear',
+                Message.ClickedClearCandidates(),
+                isDisabled,
+                h,
               ),
             ],
           ),
@@ -2589,9 +2523,6 @@ const candidateList = (
               candidateRow(candidate, isDisabled, h),
             ),
           ),
-          Array.isReadonlyArrayEmpty(TestGeneration.keptOf(nonEmpty))
-            ? note(['Keep at least one example to add it as a test.'], h)
-            : h.empty,
         ],
       ),
   })
@@ -2626,23 +2557,17 @@ const writingBody = (generating: Generating, h: HtmlBuilder<Message>): Html => {
   const done = generating.total - generating.pending.length
   const current = Option.getOrElse(Array.head(generating.pending), () => '')
 
-  return h.div(
-    [h.Class('flex flex-col gap-2')],
-    [
-      Progress.view(
-        {
-          id: 'classifier-generate-progress',
-          value: done,
-          max: generating.total,
-          label: [`Writing examples for "${current}"`],
-          valueLabel: [
-            `${Math.min(done + 1, generating.total)} of ${generating.total}`,
-          ],
-        },
-        h,
-      ),
-      note(['This can take a minute.'], h),
-    ],
+  return Progress.view(
+    {
+      id: 'classifier-generate-progress',
+      value: done,
+      max: generating.total,
+      label: [`Writing examples for "${current}"`],
+      valueLabel: [
+        `${Math.min(done + 1, generating.total)} of ${generating.total}`,
+      ],
+    },
+    h,
   )
 }
 
@@ -2740,23 +2665,13 @@ const generateDialog = (model: Model, h: HtmlBuilder<Message>): Html =>
     model: model.generateDialog,
     view: Dialog.view,
     viewInputs: {
-      hasDescription: true,
       className: 'sm:max-w-lg',
-      toContent: ({ title, description, initialFocus, closeButton }) => [
+      toContent: ({ title, initialFocus, closeButton }) => [
         Dialog.header(
           {
             children: [
               Dialog.title(
                 { attributes: title, children: ['Generate with AI'] },
-                h,
-              ),
-              Dialog.description(
-                {
-                  attributes: description,
-                  children: [
-                    'A language model in this browser writes example messages. You choose which ones become tests.',
-                  ],
-                },
                 h,
               ),
             ],
@@ -2824,50 +2739,6 @@ const loadFailure = (reason: string, h: HtmlBuilder<Message>): Html =>
     h,
   )
 
-const noClassifiers = (h: HtmlBuilder<Message>): Html =>
-  Empty.view(
-    {
-      className: 'border',
-      children: [
-        Empty.header(
-          {
-            children: [
-              Empty.media(
-                { variant: 'icon', children: [Icon.flaskConical('')] },
-                h,
-              ),
-              Empty.title({ children: ['Define a classifier first'] }, h),
-              Empty.description(
-                {
-                  children: [
-                    'A test is a message with the answer a classifier should give. Define a classifier, then come back to try it on examples.',
-                  ],
-                },
-                h,
-              ),
-            ],
-          },
-          h,
-        ),
-        Empty.content(
-          {
-            children: [
-              h.a(
-                [
-                  h.Href(classifierNewRouter()),
-                  h.Class(Button.className({ variant: 'default' })),
-                ],
-                [Icon.plus(''), 'Define a classifier'],
-              ),
-            ],
-          },
-          h,
-        ),
-      ],
-    },
-    h,
-  )
-
 const noTestsTitle = (model: Model): string =>
   Option.match(shownFilter(model), {
     onNone: () => 'No tests yet',
@@ -2879,44 +2750,20 @@ const noTests = (
   inputs: ViewInputs,
   h: HtmlBuilder<Message>,
 ): Html =>
-  Empty.view(
+  EmptyState.view(
     {
       className: 'border',
-      children: [
-        Empty.header(
-          {
-            children: [
-              Empty.media(
-                { variant: 'icon', children: [Icon.flaskConical('')] },
-                h,
-              ),
-              Empty.title({ children: [noTestsTitle(model)] }, h),
-              Empty.description(
-                {
-                  children: [
-                    'Add an example message with the answer you expect, or let the AI write some. In a chat, you can also pick a message and choose ',
-                    h.em([], ['Use as test example']),
-                    '.',
-                  ],
-                },
-                h,
-              ),
-            ],
-          },
-          h,
+      icon: Icon.flaskConical(''),
+      title: noTestsTitle(model),
+      actions: [
+        h.div(
+          [h.Class(ACTIONS_CLASS_NAME)],
+          [
+            addTestButton(Empty.ACTION_SIZE, h),
+            generateButton(Empty.ACTION_SIZE, model, inputs, h),
+          ],
         ),
-        Empty.content(
-          {
-            children: [
-              h.div(
-                [h.Class(ACTIONS_CLASS_NAME)],
-                [addTestButton(h), generateButton(model, inputs, h)],
-              ),
-              engineNotice(inputs.engine, h),
-            ],
-          },
-          h,
-        ),
+        engineNotice(inputs.engine, h),
       ],
     },
     h,
@@ -3183,18 +3030,7 @@ const casesSection = (
 // TESTS
 
 const header = (h: HtmlBuilder<Message>): Html =>
-  h.div(
-    [h.Class('flex flex-col gap-1')],
-    [
-      h.h2([h.Class(Typography.large)], ['Run tests']),
-      h.p(
-        [h.Class(Typography.muted)],
-        [
-          'Examples with the answer you expect. Run them to see if your classifiers still get them right.',
-        ],
-      ),
-    ],
-  )
+  h.h2([h.Class(Typography.large)], ['Run tests'])
 
 const content = (
   model: Model,
@@ -3202,7 +3038,7 @@ const content = (
   h: HtmlBuilder<Message>,
 ): Html =>
   Array.match(model.classifiers, {
-    onEmpty: () => noClassifiers(h),
+    onEmpty: () => inputs.toNoClassifiers(),
     onNonEmpty: () =>
       h.div(
         [h.Class(TESTS_CLASS_NAME)],

@@ -311,7 +311,7 @@ class OldestMessageNotStored extends Data.TaggedError(
   'OldestMessageNotStored',
 ) {}
 
-const NOT_SHOWN_AFTER_SENDING = 'The message was sent, but it cannot be shown'
+const NOT_SHOWN_AFTER_SENDING = 'Sent, but it cannot be shown'
 
 type CommandFailure =
   | ManagedResource.ResourceNotAvailable
@@ -468,7 +468,7 @@ export const RequestHistory = Command.define('RequestHistory', {
 /** How long the phone gets to answer a history request before the thread gives up on it. */
 const HISTORY_ANSWER_TIMEOUT = Duration.seconds(30)
 
-const PHONE_DID_NOT_ANSWER = 'Your phone did not answer. Try again.'
+const PHONE_DID_NOT_ANSWER = 'Your phone did not answer.'
 
 /** Waits for the phone's answer to a history request; when it ends first, the thread reports the silence. */
 export const WaitForHistoryAnswer = Command.define('WaitForHistoryAnswer', {
@@ -513,7 +513,7 @@ const MEDIA_NOT_DOWNLOADED = 'Could not download'
 
 const MEDIA_NOT_SHOWN = 'Cannot be shown here'
 
-const NOT_PLAYABLE = 'Cannot be played in this browser'
+const NOT_PLAYABLE = 'Cannot be played'
 
 type MediaFailure =
   | ManagedResource.ResourceNotAvailable
@@ -728,8 +728,7 @@ const nowSeconds: Effect.Effect<number> = Clock.currentTimeMillis.pipe(
 
 const newId: Effect.Effect<string> = Effect.sync(() => crypto.randomUUID())
 
-const ANSWER_NOT_OFFERED =
-  "That answer is no longer one of the classifier's options. Pick another and save again."
+const ANSWER_NOT_OFFERED = 'That answer is no longer an option.'
 
 /** Stores the message and its context as a test case of the classifier, expecting the answer the draft picked. */
 export const SaveTest = Command.define('SaveTest', {
@@ -779,7 +778,7 @@ const isAbort = (cause: unknown): boolean =>
 
 const describePlayFailure = (cause: unknown): string =>
   cause instanceof DOMException && cause.name === 'NotAllowedError'
-    ? 'The browser did not let it play'
+    ? 'Playback was blocked'
     : NOT_PLAYABLE
 
 type NoteSource = Readonly<{
@@ -2143,7 +2142,7 @@ const olderStatus = (
     Loading: () =>
       hasRows ? progressRow('Loading older messages…', h) : h.empty,
     StoreDry: () => h.empty,
-    AskingPhone: () => progressRow('Asking your phone for older messages…', h),
+    AskingPhone: () => progressRow('Asking your phone…', h),
     Failed: ({ reason }) => failedRow(reason, h),
     Exhausted: () => h.empty,
   })
@@ -2153,14 +2152,10 @@ const BODY_CLASS_NAME =
 
 const emptyBody = (thread: Thread.Thread, h: HtmlBuilder<Message>): Html =>
   Thread.OlderMessages.match<Html>(thread.older, {
-    Unknown: () =>
-      h.div([h.Class(BODY_CLASS_NAME)], ['No messages yet. Say hello.']),
-    Available: () =>
-      h.div([h.Class(BODY_CLASS_NAME)], ['No messages yet. Say hello.']),
-    StoreDry: () =>
-      h.div([h.Class(BODY_CLASS_NAME)], ['No messages yet. Say hello.']),
-    Exhausted: () =>
-      h.div([h.Class(BODY_CLASS_NAME)], ['No messages yet. Say hello.']),
+    Unknown: () => h.div([h.Class(BODY_CLASS_NAME)], ['No messages yet.']),
+    Available: () => h.div([h.Class(BODY_CLASS_NAME)], ['No messages yet.']),
+    StoreDry: () => h.div([h.Class(BODY_CLASS_NAME)], ['No messages yet.']),
+    Exhausted: () => h.div([h.Class(BODY_CLASS_NAME)], ['No messages yet.']),
     Loading: () =>
       h.div(
         [h.Class(BODY_CLASS_NAME)],
@@ -2364,9 +2359,7 @@ const composer = (
               rows: 1,
               isDisabled: !isSessionConnected,
               label: [h.span([h.Class('sr-only')], ['Message'])],
-              description: isSessionConnected
-                ? undefined
-                : ['Connect to send messages.'],
+              description: isSessionConnected ? undefined : ['Not connected.'],
               error: Option.getOrUndefined(
                 Option.map(sendFailure(model.send), reason => [reason]),
               ),
@@ -2575,14 +2568,6 @@ const testDialogBody = (
     () => testFormBody(draft, classifiers, h),
   )
 
-const testDialogDescription = (draft: TestDraft): string =>
-  TestSave.matchOrElse<string>(
-    draft.save,
-    { Saved: () => 'The message is now an example.' },
-    () =>
-      'Save this message, with the lines before it, as an example the classifier should answer a certain way.',
-  )
-
 const testDialogActions = (
   draft: TestDraft,
   content: Dialog.Content,
@@ -2623,7 +2608,7 @@ const testDialog = (
         model: model.testDialog,
         view: Dialog.view,
         viewInputs: {
-          hasDescription: true,
+          hasDescription: false,
           toContent: content => [
             Dialog.header(
               {
@@ -2632,13 +2617,6 @@ const testDialog = (
                     {
                       attributes: content.title,
                       children: ['Use as test example'],
-                    },
-                    h,
-                  ),
-                  Dialog.description(
-                    {
-                      attributes: content.description,
-                      children: [testDialogDescription(draft)],
                     },
                     h,
                   ),

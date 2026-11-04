@@ -11,10 +11,16 @@ import { cn } from './cn'
  * root draws no border of its own; add `border` through `className` for the
  * dashed outline.
  *
+ * Every button or link-button in the content takes `size: Empty.ACTION_SIZE`,
+ * so the actions of any two empty states are the same height.
+ *
  *   Empty.view({ children: [Empty.header({ children: [...] }, h)] }, h)
  */
 
 export type MediaVariant = 'default' | 'icon'
+
+/** The `Button` size of an action in `content`. */
+export const ACTION_SIZE = 'sm' as const
 
 const ROOT_CLASS_NAME =
   'flex w-full min-w-0 flex-1 flex-col items-center justify-center gap-4 rounded-xl border-dashed p-6 text-center text-balance'

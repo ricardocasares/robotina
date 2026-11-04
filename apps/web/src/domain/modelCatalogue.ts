@@ -31,21 +31,6 @@ export const kindLabel = (kind: ModelKind): string =>
     Match.exhaustive,
   )
 
-export const kindDescription = (kind: ModelKind): string =>
-  Match.value(kind).pipe(
-    Match.when(
-      'language',
-      () =>
-        'Chat, draft replies and call tools. A model answers in your browser once its files are downloaded.',
-    ),
-    Match.when(
-      'decision',
-      () =>
-        'Classify, rate and judge in one pass, without generating text. Small and fast; best for routing and triage.',
-    ),
-    Match.exhaustive,
-  )
-
 export const kindTask = (kind: ModelKind): Protocol.Task =>
   Match.value(kind).pipe(
     Match.withReturnType<Protocol.Task>(),
@@ -105,8 +90,7 @@ export const CATALOGUE: ReadonlyArray<ModelEntry> = [
     kind: 'language',
     publisher: 'Hugging Face',
     parameters: '360M',
-    description:
-      'The smallest chat model that follows instructions well. Quick to download and quick to answer.',
+    description: 'Smallest chat model that follows instructions well.',
     downloadBytes: 273 * MB,
     dtype: 'q4f16',
     capabilities: ['chat', 'tools'],
@@ -117,8 +101,7 @@ export const CATALOGUE: ReadonlyArray<ModelEntry> = [
     kind: 'language',
     publisher: 'Qwen',
     parameters: '0.6B',
-    description:
-      'Calls tools through its chat template and can think before it answers. The default for drafting replies.',
+    description: 'Calls tools and thinks. The default for replies.',
     downloadBytes: 570 * MB,
     dtype: 'q4f16',
     capabilities: ['chat', 'tools', 'thinking'],
@@ -129,8 +112,7 @@ export const CATALOGUE: ReadonlyArray<ModelEntry> = [
     kind: 'language',
     publisher: 'Hugging Face',
     parameters: '256M',
-    description:
-      'Describes the photos in your chats. A vision model small enough for any laptop.',
+    description: 'Describes photos. Small enough for any laptop.',
     downloadBytes: 160 * MB,
     dtype: {
       embed_tokens: 'fp16',
@@ -145,8 +127,7 @@ export const CATALOGUE: ReadonlyArray<ModelEntry> = [
     kind: 'language',
     publisher: 'Google',
     parameters: '2B',
-    description:
-      'Text, images and voice notes in one model, with native tool calling and thinking. Needs a capable GPU.',
+    description: 'Text, images and voice notes. Needs a capable GPU.',
     downloadBytes: 3.4 * GB,
     dtype: 'q4f16',
     capabilities: ['chat', 'tools', 'thinking', 'vision', 'audio'],
@@ -157,8 +138,7 @@ export const CATALOGUE: ReadonlyArray<ModelEntry> = [
     kind: 'decision',
     publisher: 'onnx-community',
     parameters: '0.6B',
-    description:
-      'Scores every option of every question in one forward pass. Small and fast; the default for triage.',
+    description: 'Small and fast. The default for triage.',
     downloadBytes: 335 * MB,
     dtype: 'q4f16',
     capabilities: ['classify', 'rate', 'probability'],
@@ -169,8 +149,7 @@ export const CATALOGUE: ReadonlyArray<ModelEntry> = [
     kind: 'decision',
     publisher: 'onnx-community',
     parameters: '435M',
-    description:
-      'A DeBERTa judge with a 512-token window. Most accurate on plain-text states and yes/no questions.',
+    description: 'DeBERTa judge for plain-text and yes/no questions.',
     downloadBytes: 348 * MB,
     dtype: 'q4f16',
     capabilities: ['classify', 'rate', 'probability'],
@@ -181,8 +160,7 @@ export const CATALOGUE: ReadonlyArray<ModelEntry> = [
     kind: 'decision',
     publisher: 'onnx-community',
     parameters: '4B',
-    description:
-      'The most accurate decision model. Needs a capable GPU and a long first download.',
+    description: 'Most accurate. Needs a capable GPU.',
     downloadBytes: 2.3 * GB,
     dtype: 'q4f16',
     capabilities: ['classify', 'rate', 'probability'],

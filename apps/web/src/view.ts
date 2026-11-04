@@ -46,7 +46,7 @@ const documentTitle = (route: AppRoute): string =>
     ),
     Match.tag(
       'ClassifierHistory',
-      () => `Test with history | Classifiers | ${SITE_TITLE}`,
+      () => `Test in chats | Classifiers | ${SITE_TITLE}`,
     ),
     Match.tag('Chat', 'ChatThread', () => `Chats | ${SITE_TITLE}`),
     Match.tag('NotFound', () => `Not found | ${SITE_TITLE}`),

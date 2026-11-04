@@ -761,7 +761,7 @@ describe('the messages', () => {
 })
 
 describe('Unlink', () => {
-  test('says what unlinking costs this browser and what it leaves alone', () => {
+  test('says what unlinking costs this browser', () => {
     scene(
       { update, view: sceneView() },
       given(withDetails(loaded)),
@@ -771,11 +771,6 @@ describe('Unlink', () => {
           /This browser forgets your sign-in, 5 chats and 1200 stored messages\./,
         ),
       ).toExist(),
-      expect(
-        text(/Your phone and your other devices keep everything\./),
-      ).toExist(),
-      expect(text(/scan a new QR code/)).toExist(),
-      expect(text(/fresh copy of recent history/)).toExist(),
       expect(unlinkCardButton).toExist(),
     )
   })
@@ -850,12 +845,6 @@ describe('the confirmation dialog', () => {
           text(
             /This browser forgets your sign-in, 5 chats and 1200 stored messages\./,
           ),
-        ),
-      ).toExist(),
-      expect(
-        within(
-          dialogPanel,
-          text(/Your phone and your other devices keep everything\./),
         ),
       ).toExist(),
       expect(confirmUnlink).toHaveClass('text-destructive'),

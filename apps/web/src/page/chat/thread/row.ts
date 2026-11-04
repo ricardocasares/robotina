@@ -126,7 +126,7 @@ const beginningRow = <Message>(h: HtmlBuilder<Message>): Html =>
         'w-full py-1.5 text-center text-xs/relaxed text-muted-foreground',
       ),
     ],
-    ['This is the beginning of the conversation'],
+    ['Start of the conversation'],
   )
 
 const dayRow = <Message>(label: string, h: HtmlBuilder<Message>): Html =>
@@ -325,7 +325,7 @@ const mediaStateOf = <Message>(
 
 const RETRY_LABEL = 'Try again'
 
-const WAITING_LABEL = 'Waiting for the connection'
+const WAITING_LABEL = 'Waiting for connection'
 
 const retryButton = <Message>(
   message: ChatMessage,
@@ -531,7 +531,6 @@ const shownImage = <Message>(
       h.Href(url),
       h.Target('_blank'),
       h.Rel('noopener'),
-      h.Title('Open the photo in a new tab'),
       h.Class('block size-full'),
     ],
     [

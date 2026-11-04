@@ -857,11 +857,6 @@ describe('the empty states', () => {
       { update, view: emptyView },
       given(init()),
       expect(text('Your chats will appear here')).toExist(),
-      expect(
-        text(
-          'Once your phone has sent them. This can take a minute after linking.',
-        ),
-      ).toExist(),
       expect(role('list', { name: 'Chats' })).toBeAbsent(),
       expect(text('No chats match')).toBeAbsent(),
       expect(searchField).toExist(),
@@ -903,7 +898,6 @@ describe('the empty states', () => {
       given(init()),
       click(chip('Unread')),
       expect(text('No chats match')).toExist(),
-      expect(text('Try another filter or search.')).toExist(),
       expect(clearSearchLink).toBeAbsent(),
       expect(text('Your chats will appear here')).toBeAbsent(),
       expect(role('list', { name: 'Chats' })).toBeAbsent(),
@@ -920,7 +914,6 @@ describe('the empty states', () => {
       given(init()),
       typeInto(searchField, 'zzz'),
       expect(text('No chats match')).toExist(),
-      expect(text('Try another filter or search.')).toExist(),
       expect(clearSearchLink).toExist(),
       click(clearSearchLink),
       Command.resolve(FocusSearch, Message.CompletedFocusSearch()),

@@ -422,21 +422,8 @@ const forgetsSentence = (
       `This browser forgets your sign-in, ${count(chats, 'chat')} and ${count(storedMessages, 'stored message')}.`,
   })
 
-const KEEPS_SENTENCE =
-  'Your phone and your other devices keep everything. To link again, scan a new QR code; your phone then sends a fresh copy of recent history.'
-
-const heading = (
-  title: string,
-  description: string,
-  h: HtmlBuilder<Message>,
-): Html =>
-  h.div(
-    [h.Class('flex flex-col gap-1')],
-    [
-      h.h2([h.Class(Typography.large)], [title]),
-      h.p([h.Class(Typography.muted)], [description]),
-    ],
-  )
+const heading = (title: string, h: HtmlBuilder<Message>): Html =>
+  h.h2([h.Class(Typography.large)], [title])
 
 const row = (label: string, value: Value, h: HtmlBuilder<Message>): Html =>
   h.div(
@@ -589,15 +576,7 @@ const accountCard = (
       children: [
         Card.header(
           {
-            children: [
-              Card.title({ children: ['Account'] }, h),
-              Card.description(
-                {
-                  children: ['The WhatsApp account this browser is linked to.'],
-                },
-                h,
-              ),
-            ],
+            children: [Card.title({ children: ['Account'] }, h)],
           },
           h,
         ),
@@ -799,13 +778,7 @@ const thisBrowserCard = (model: Model, me: Me, h: HtmlBuilder<Message>): Html =>
       children: [
         Card.header(
           {
-            children: [
-              Card.title({ children: ['This browser'] }, h),
-              Card.description(
-                { children: ['How your phone knows this browser.'] },
-                h,
-              ),
-            ],
+            children: [Card.title({ children: ['This browser'] }, h)],
           },
           h,
         ),
@@ -855,13 +828,7 @@ const chatsCard = (summary: DirectorySummary, h: HtmlBuilder<Message>): Html =>
       children: [
         Card.header(
           {
-            children: [
-              Card.title({ children: ['Chats'] }, h),
-              Card.description(
-                { children: ['What your phone has shared with this browser.'] },
-                h,
-              ),
-            ],
+            children: [Card.title({ children: ['Chats'] }, h)],
           },
           h,
         ),
@@ -952,10 +919,6 @@ const messagesCard = (model: Model, me: Me, h: HtmlBuilder<Message>): Html =>
           {
             children: [
               Card.title({ children: ['Messages'] }, h),
-              Card.description(
-                { children: ['What this browser keeps on this device.'] },
-                h,
-              ),
               Card.action({ children: [refreshButton(model.details, h)] }, h),
             ],
           },
@@ -1007,7 +970,7 @@ const unlinkCard = (
                 },
                 h,
               ),
-              Card.description({ children: [forgets, ' ', KEEPS_SENTENCE] }, h),
+              Card.description({ children: [forgets] }, h),
             ],
           },
           h,
@@ -1040,9 +1003,7 @@ const notConnectedWarning = (
           role: 'status',
           icon: Icon.triangleAlert(''),
           title: ['WhatsApp will not hear about this'],
-          description: [
-            'This browser is not connected right now, so your phone keeps listing it. Remove it under Linked devices on your phone.',
-          ],
+          description: ['Remove it under Linked devices on your phone.'],
         },
         h,
       )
@@ -1068,10 +1029,7 @@ const unlinkDialog = (
                 h,
               ),
               Dialog.description(
-                {
-                  attributes: description,
-                  children: [forgets, ' ', KEEPS_SENTENCE],
-                },
+                { attributes: description, children: [forgets] },
                 h,
               ),
             ],
@@ -1132,11 +1090,7 @@ const unlinkedPage = (inputs: ViewInputs, h: HtmlBuilder<Message>): Html =>
   h.div(
     [h.Class(PAGE_CLASS_NAME)],
     [
-      heading(
-        'Link your WhatsApp',
-        'Add Robotina as a linked device to read and send messages from this browser.',
-        h,
-      ),
+      heading('Link your WhatsApp', h),
       Card.view(
         { children: [Card.content({ children: [inputs.toLinkPage()] }, h)] },
         h,
@@ -1162,11 +1116,7 @@ const linkedPage = (
   return h.div(
     [h.Class(PAGE_CLASS_NAME)],
     [
-      heading(
-        'WhatsApp',
-        'The account this browser is linked to, and what it keeps of it.',
-        h,
-      ),
+      heading('WhatsApp', h),
       accountCard(me, inputs, h),
       thisBrowserCard(model, me, h),
       chatsCard(summary, h),

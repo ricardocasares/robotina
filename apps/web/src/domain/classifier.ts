@@ -61,41 +61,16 @@ export const KIND_TAGS: ReadonlyArray<KindTag> = KindTag.literals
 
 export const tagOf = (kind: Kind): KindTag => kind._tag
 
+/** The name of a shape, for the picker and the list rows. */
 export const tagLabel = (tag: KindTag): string =>
   Match.value(tag).pipe(
     Match.when('Choice', () => 'One of a list'),
-    Match.when('Score', () => 'A level on a scale'),
+    Match.when('Score', () => 'A scale'),
     Match.when('YesNo', () => 'Yes or no'),
     Match.exhaustive,
   )
 
-/** One sentence on when the shape fits, for the editor's cards. */
-export const tagDescription = (tag: KindTag): string =>
-  Match.value(tag).pipe(
-    Match.when(
-      'Choice',
-      () =>
-        'The answer is one of the options you name, like which department a message is for.',
-    ),
-    Match.when(
-      'Score',
-      () =>
-        'The answer is a level from low to high, like how urgent a message is.',
-    ),
-    Match.when(
-      'YesNo',
-      () =>
-        'The answer is simply yes or no, like whether a message needs a reply today.',
-    ),
-    Match.exhaustive,
-  )
-
-export const kindLabel = (kind: Kind): string =>
-  Kind.match(kind, {
-    Choice: () => 'One of a list',
-    Score: () => 'A scale',
-    YesNo: () => 'Yes or no',
-  })
+export const kindLabel = (kind: Kind): string => tagLabel(tagOf(kind))
 
 /** A choice needs this many options; a scale this many levels. */
 export const MIN_OPTIONS = 2

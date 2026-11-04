@@ -132,7 +132,6 @@ describe('the rows', () => {
       { update, view: sceneView() },
       given(notDownloaded),
       expect(role('heading', { name: 'Language models' })).toExist(),
-      expect(text(ModelCatalogue.kindDescription('language'))).toExist(),
       expect(inRow(SMOL_NAME, text('Hugging Face · 360M · 273 MB'))).toExist(),
       expect(inRow(SMOL_NAME, selector('[data-slot="item-title"]'))).toHaveText(
         SMOL_NAME,
@@ -143,9 +142,7 @@ describe('the rows', () => {
       expect(
         inRow(
           SMOL_NAME,
-          text(
-            'The smallest chat model that follows instructions well. Quick to download and quick to answer.',
-          ),
+          text('Smallest chat model that follows instructions well.'),
         ),
       ).toExist(),
       expect(inRow(SMOL_NAME, text('Chat'))).toExist(),
@@ -174,20 +171,14 @@ describe('a model that is not downloaded', () => {
       { update, view: sceneView() },
       given(notDownloaded),
       expect(inRow(SMOL_NAME, downloadButton)).toBeEnabled(),
-      expect(
-        inRow(SMOL_NAME, text('Connect to the internet to download.')),
-      ).not.toExist(),
     )
   })
 
-  test('cannot be downloaded offline, and says why', () => {
+  test('cannot be downloaded offline', () => {
     scene(
       { update, view: sceneView({ connectivity: 'Offline' }) },
       given(notDownloaded),
       expect(inRow(SMOL_NAME, downloadButton)).toBeDisabled(),
-      expect(
-        inRow(SMOL_NAME, text('Connect to the internet to download.')),
-      ).toExist(),
     )
   })
 
@@ -483,7 +474,7 @@ describe('the storage line', () => {
     scene(
       { update, view: sceneView() },
       given(twoDownloaded),
-      expect(text('Models use 608 MB on this device')).toExist(),
+      expect(text('Models use 608 MB')).toExist(),
       expect(text(/available/)).not.toExist(),
     )
   })
@@ -505,7 +496,7 @@ describe('the storage line', () => {
     scene(
       { update, view: sceneView() },
       given(notDownloaded),
-      expect(text('Models use 0 B on this device')).toExist(),
+      expect(text('Models use 0 B')).toExist(),
     )
   })
 })
@@ -516,9 +507,6 @@ describe('the offline notice', () => {
       { update, view: sceneView({ connectivity: 'Offline' }) },
       given(notDownloaded),
       expect(role('status')).toContainText("You're offline"),
-      expect(role('status')).toContainText(
-        'Downloaded models still work; new downloads wait for a connection.',
-      ),
     )
   })
 

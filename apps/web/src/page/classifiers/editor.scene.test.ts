@@ -103,7 +103,7 @@ const remove = role('button', { name: 'Delete' })
 const tryButton = role('button', { name: 'Try' })
 const sample = role('textbox', { name: 'Message' })
 const choiceCard = role('radio', { name: 'One of a list' })
-const scoreCard = role('radio', { name: 'A level on a scale' })
+const scoreCard = role('radio', { name: 'A scale' })
 const yesNoCard = role('radio', { name: 'Yes or no' })
 const option = (index: number, part: string) =>
   role('textbox', { name: `Option ${index} ${part}` })
@@ -127,21 +127,14 @@ describe('the form', () => {
       given(freshModel()),
       expect(name).toHaveValue(''),
       expect(question).toHaveValue(''),
-      expect(text(/Call the text message in your question/)).toExist(),
-      expect(text('Write it in the language of the messages.')).toExist(),
+      expect(text('Refer to the text as message.')).toExist(),
       expect(choiceCard).toExist(),
       expect(scoreCard).toExist(),
       expect(yesNoCard).toExist(),
       expect(choiceCard).toBeChecked(),
       expect(role('switch', { name: 'On' })).toBeChecked(),
       expect(role('switch', { name: 'Enabled' })).not.toExist(),
-      expect(
-        text('Robotina answers this for every incoming message.'),
-      ).toExist(),
       expect(role('switch', { name: 'Show in chat' })).toBeChecked(),
-      expect(
-        text('A coloured chip under each message with its answer.'),
-      ).toExist(),
       expect(save).toExist(),
       expect(cancel).toExist(),
     )
@@ -175,15 +168,15 @@ describe('the form', () => {
     scene(
       { update, view: sceneView() },
       given(freshModel()),
-      expect(text('Give the classifier a name.')).not.toExist(),
-      expect(text('Write the question.')).not.toExist(),
+      expect(text('Add a name.')).not.toExist(),
+      expect(text('Add a question.')).not.toExist(),
       typeInto(name, ''),
-      expect(text('Give the classifier a name.')).toExist(),
-      expect(text('Write the question.')).not.toExist(),
+      expect(text('Add a name.')).toExist(),
+      expect(text('Add a question.')).not.toExist(),
       typeInto(question, '  '),
-      expect(text('Write the question.')).toExist(),
+      expect(text('Add a question.')).toExist(),
       typeInto(name, 'Urgent'),
-      expect(text('Give the classifier a name.')).not.toExist(),
+      expect(text('Add a name.')).not.toExist(),
     )
   })
 
@@ -208,7 +201,6 @@ describe('the kind cards', () => {
       expect(option(2, 'label')).toExist(),
       expect(level(1, 'label')).not.toExist(),
       expect(role('textbox', { name: 'What a yes looks like' })).not.toExist(),
-      expect(text(/tends to pick it/)).toExist(),
     )
   })
 
@@ -224,7 +216,6 @@ describe('the kind cards', () => {
       expect(option(1, 'label')).not.toExist(),
       expect(text('lowest')).toExist(),
       expect(text('highest')).toExist(),
-      expect(text(/Three levels work better than five/)).toExist(),
     )
   })
 
@@ -358,7 +349,7 @@ describe('the option rows', () => {
       { update, view: sceneView() },
       given(freshModel()),
       typeInto(option(1, 'label'), 'sales'),
-      expect(text('Option 2 needs a label.')).toExist(),
+      expect(text('Add a label.')).toExist(),
     )
   })
 
@@ -367,7 +358,7 @@ describe('the option rows', () => {
       { update, view: sceneView() },
       given(storedModel()),
       typeInto(option(2, 'label'), 'other'),
-      expect(text(/"other" reads as a catch-all/)).toExist(),
+      expect(text('"other" gets picked too often.')).toExist(),
       expect(save).toBeEnabled(),
     )
   })
@@ -445,7 +436,7 @@ describe('Save', () => {
       { update, view: sceneView() },
       given(freshModel()),
       typeInto(question, 'Is message about a new customer?'),
-      expect(text(/Past messages keep their old answers/)).not.toExist(),
+      expect(text('Earlier answers will need updating.')).not.toExist(),
     )
   })
 
@@ -453,15 +444,11 @@ describe('Save', () => {
     scene(
       { update, view: sceneView() },
       given(storedModel()),
-      expect(text(/Past messages keep their old answers/)).not.toExist(),
+      expect(text('Earlier answers will need updating.')).not.toExist(),
       typeInto(question, 'Is message about a new customer?'),
-      expect(
-        text(
-          'You changed the question. Past messages keep their old answers until you update them from the list.',
-        ),
-      ).toExist(),
+      expect(text('Earlier answers will need updating.')).toExist(),
       typeInto(question, QUESTION),
-      expect(text(/Past messages keep their old answers/)).not.toExist(),
+      expect(text('Earlier answers will need updating.')).not.toExist(),
     )
   })
 
@@ -470,9 +457,9 @@ describe('Save', () => {
       { update, view: sceneView() },
       given(storedModel()),
       typeInto(name, 'Department'),
-      expect(text(/Past messages keep their old answers/)).not.toExist(),
+      expect(text('Earlier answers will need updating.')).not.toExist(),
       ...selectKind(yesNoCard),
-      expect(text(/Past messages keep their old answers/)).toExist(),
+      expect(text('Earlier answers will need updating.')).toExist(),
     )
   })
 })
@@ -545,7 +532,6 @@ describe('the try-it panel', () => {
       given(withSample(storedModel())),
       click(tryButton),
       expect(role('status', { name: 'Trying' })).toExist(),
-      expect(text('Reading the message…')).toExist(),
       expect(tryButton).toBeDisabled(),
       Command.resolve(
         TryClassifier,
@@ -554,8 +540,8 @@ describe('the try-it panel', () => {
           maybeAnswer: Option.some(answer),
         }),
       ),
-      expect(text('Reading the message…')).not.toExist(),
       expect(tryButton).toBeEnabled(),
+      expectAll(bars).toHaveCount(2),
     )
   })
 
@@ -778,7 +764,7 @@ describe('Delete', () => {
       expect(dialogPanel).toExist(),
       expect(role('heading', { name: 'Delete this classifier?' })).toExist(),
       expect(
-        within(dialogPanel, text(/its tests and every answer it gave/)),
+        within(dialogPanel, text(/its tests and answers will be deleted/)),
       ).toExist(),
       expect(confirm).toHaveClass('text-destructive'),
       expect(dismiss).toHaveAttr('data-foldkit-dialog-initial-focus', ''),

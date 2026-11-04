@@ -1,4 +1,5 @@
 import { Option } from 'effect'
+import { inertHtml as ih } from 'foldkit/html'
 import {
   Command,
   Subscription,
@@ -134,10 +135,16 @@ const switchedOff = (classifier: Classifier): Classifier =>
 const chatHref = (classifierId: ClassifierId, target: Target): string =>
   `/chat?classifier=${classifierId}&target=${targetKey(target)}`
 
+const NO_CLASSIFIERS = 'The area has no classifier'
+
+const toNoClassifiers = () =>
+  ih.div([ih.Id('no-classifiers')], [NO_CLASSIFIERS])
+
 const sceneView = withViewInputs(view, {
   engine: READY,
   classification: ClassificationState.Idle(),
   toChatHref: chatHref,
+  toNoClassifiers,
 })
 
 const { DEFAULT_RANGE } = ClassificationRun
@@ -219,28 +226,21 @@ const cards = all.selector('[data-slot="card"]')
 const card = (index: number) => nth(cards, index)
 
 describe('the page', () => {
-  test('says what it is for', () => {
+  test('has a heading', () => {
     scene(
       { update, view: sceneView() },
       given(counted(3)),
-      expect(role('heading', { name: 'Test with history' })).toExist(),
-      expect(
-        text('See how your classifiers answer the messages you already have.'),
-      ).toExist(),
+      expect(role('heading', { name: 'Test in chats' })).toExist(),
     )
   })
 })
 
 describe('without a classifier to answer with', () => {
-  test('offers to define the first one when there is none, and shows nothing else', () => {
+  test('shows what the area shows for no classifier, and nothing else', () => {
     scene(
       { update, view: sceneView() },
       given(init([]).model),
-      expect(text('Define a classifier first')).toExist(),
-      expect(role('link', { name: 'Define a classifier' })).toHaveAttr(
-        'href',
-        '/classifiers/new',
-      ),
+      expect(text(NO_CLASSIFIERS)).toExist(),
       expect(rangeSelect).not.toExist(),
       expect(anyAnswerButton).not.toExist(),
       expect(text('Counting…')).not.toExist(),
@@ -257,7 +257,7 @@ describe('without a classifier to answer with', () => {
         'href',
         '/classifiers',
       ),
-      expect(text('Define a classifier first')).not.toExist(),
+      expect(text(NO_CLASSIFIERS)).not.toExist(),
       expect(rangeSelect).not.toExist(),
       expect(anyAnswerButton).not.toExist(),
       expectAll(cards).toHaveCount(0),
@@ -359,9 +359,7 @@ describe('what has no answer yet', () => {
       { update, view: sceneView() },
       given(counted(240)),
       expect(answerButton(240)).toBeEnabled(),
-      expect(
-        text('About 2 minutes. You can leave this page; it keeps going.'),
-      ).toExist(),
+      expect(text('About 2 minutes.')).toExist(),
       expect(text('Counting…')).not.toExist(),
     )
   })
@@ -371,9 +369,7 @@ describe('what has no answer yet', () => {
       { update, view: sceneView() },
       given(counted(1)),
       expect(role('button', { name: 'Answer 1 message' })).toBeEnabled(),
-      expect(
-        text('Under a minute. You can leave this page; it keeps going.'),
-      ).toExist(),
+      expect(text('Under a minute.')).toExist(),
     )
   })
 
@@ -381,7 +377,7 @@ describe('what has no answer yet', () => {
     scene(
       { update, view: sceneView() },
       given(counted(0)),
-      expect(text('Every message in this range has an answer.')).toExist(),
+      expect(text('Every message is answered.')).toExist(),
       expect(anyAnswerButton).not.toExist(),
     )
   })
@@ -402,8 +398,8 @@ describe('what has no answer yet', () => {
             }),
         }),
       ),
-      expect(text('There are no messages in this range yet.')).toExist(),
-      expect(text('Every message in this range has an answer.')).not.toExist(),
+      expect(text('No messages in this range.')).toExist(),
+      expect(text('Every message is answered.')).not.toExist(),
     )
   })
 
@@ -429,7 +425,7 @@ describe('the engine', () => {
       given(counted(128)),
       expect(answerButton()).toBeDisabled(),
       expect(text('The engine is starting.')).toExist(),
-      expect(text(/You can leave this page/)).not.toExist(),
+      expect(text(/minute/)).not.toExist(),
     )
   })
 
@@ -450,7 +446,7 @@ describe('the engine', () => {
       { update, view: sceneView({ engine: EngineState.Starting() }) },
       given(counted(0)),
       expect(text('The engine is starting.')).not.toExist(),
-      expect(text('Every message in this range has an answer.')).toExist(),
+      expect(text('Every message is answered.')).toExist(),
     )
   })
 
@@ -522,9 +518,7 @@ describe('where the answering stands', () => {
     scene(
       { update, view: sceneView() },
       given(counted(3)),
-      expect(
-        text('Up to date. New messages are answered as they arrive.'),
-      ).toExist(),
+      expect(text('Up to date.')).toExist(),
     )
   })
 
@@ -578,9 +572,7 @@ describe('where the answering stands', () => {
     scene(
       { update, view: sceneView() },
       given(init([]).model),
-      expect(
-        text('Up to date. New messages are answered as they arrive.'),
-      ).not.toExist(),
+      expect(text('Up to date.')).not.toExist(),
     )
   })
 })
@@ -598,7 +590,7 @@ describe('a run in progress', () => {
       ),
       expect(stopButton).toBeEnabled(),
       expect(anyAnswerButton).not.toExist(),
-      expect(text('Every message in this range has an answer.')).not.toExist(),
+      expect(text('Every message is answered.')).not.toExist(),
       expect(text(/Last run/)).not.toExist(),
     )
   })
@@ -987,7 +979,7 @@ describe('the answers', () => {
           ],
         ),
       ),
-      expect(text('No answers in this range yet.')).toExist(),
+      expect(text('No answers yet.')).toExist(),
       expect(within(card(0), text('0 answers'))).toExist(),
       expectAll(all.role('link')).toHaveCount(0),
     )
@@ -998,10 +990,8 @@ describe('the answers', () => {
       { update, view: sceneView() },
       given(answered(ENABLED, [areaAnswers])),
       expectAll(cards).toHaveCount(2),
-      expect(within(card(0), text('No answers in this range yet.'))).toExist(),
-      expect(
-        within(card(1), text('No answers in this range yet.')),
-      ).not.toExist(),
+      expect(within(card(0), text('No answers yet.'))).toExist(),
+      expect(within(card(1), text('No answers yet.'))).not.toExist(),
       expect(within(card(1), role('link', { name: /ventas/ }))).toExist(),
     )
   })

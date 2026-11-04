@@ -55,7 +55,7 @@ const useHereButton = (isTakingOver: boolean, h: HtmlBuilder<Message>): Html =>
   isTakingOver
     ? Button.view(
         {
-          size: 'lg',
+          size: Empty.ACTION_SIZE,
           isDisabled: true,
           children: [
             Spinner.view({ size: 'sm', label: 'Taking over' }, h),
@@ -66,7 +66,7 @@ const useHereButton = (isTakingOver: boolean, h: HtmlBuilder<Message>): Html =>
       )
     : Button.view(
         {
-          size: 'lg',
+          size: Empty.ACTION_SIZE,
           onClick: Message.ClickedUseHere(),
           children: ['Use here'],
         },
@@ -80,18 +80,11 @@ export const elsewhere = (
 ): Html =>
   notice(
     'Robotina is open in another tab',
-    [
-      'Robotina runs in one tab at a time, so this one stays idle. Use it here and the other tab lets go.',
-    ],
+    ['Robotina runs in one tab at a time.'],
     [useHereButton(isTakingOver, h)],
     h,
   )
 
 /** The browser gave this tab no lock, so it cannot tell whether another tab runs Robotina. */
 export const failed = (reason: string, h: HtmlBuilder<Message>): Html =>
-  notice(
-    'Robotina cannot run in this tab',
-    [reason, 'Reload the page to try again.'],
-    [],
-    h,
-  )
+  notice('Robotina cannot run in this tab', [reason], [], h)

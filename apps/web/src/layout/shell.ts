@@ -457,11 +457,6 @@ const sheet = (
 const connectivityLabel = (connectivity: Connectivity.Connectivity): string =>
   Connectivity.isOnline(connectivity) ? 'Online' : 'Offline'
 
-const connectivityTip = (connectivity: Connectivity.Connectivity): string =>
-  Connectivity.isOnline(connectivity)
-    ? 'Online'
-    : 'Offline. Downloads wait for a connection.'
-
 const connectivityIcon = (connectivity: Connectivity.Connectivity): Html =>
   Connectivity.isOnline(connectivity)
     ? Icon.wifi('text-brand')
@@ -478,7 +473,7 @@ const engineTip = (engine: EngineState): string =>
   EngineState.match(engine, {
     Starting: () => 'Starting the engine…',
     Ready: ({ runtime }) => `Engine ready · ${describeRuntime(runtime)}`,
-    Failed: ({ reason }) => `Engine failed: ${reason}. Click to start again.`,
+    Failed: ({ reason }) => `Engine failed: ${reason}. Click to retry.`,
   })
 
 const engineIcon = (engine: EngineState): Html =>
@@ -519,7 +514,7 @@ const connectivityStatus = (
           [...attributes, h.Class(className)],
           [connectivityIcon(connectivity)],
         ),
-      content: [connectivityTip(connectivity)],
+      content: [connectivityLabel(connectivity)],
     },
     toParentMessage: message => Message.GotConnectivityTipMessage({ message }),
   })

@@ -242,18 +242,7 @@ export const view = Submodel.defineView<Model, Message, ViewInputs>(
     h.div(
       [h.Class('@container flex flex-col gap-6 p-4 md:p-6')],
       [
-        h.div(
-          [h.Class('flex flex-col gap-1')],
-          [
-            h.h1([h.Class(Typography.h4)], ['Settings']),
-            h.p(
-              [h.Class(Typography.muted)],
-              [
-                'Choose the models Robotina runs, link your WhatsApp, and see what this browser keeps.',
-              ],
-            ),
-          ],
-        ),
+        h.h1([h.Class(Typography.h4)], ['Settings']),
         h.div(
           [
             h.Class(

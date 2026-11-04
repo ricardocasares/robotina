@@ -27,7 +27,6 @@ import {
   Alert,
   Button,
   Card,
-  Empty,
   Icon,
   Progress,
   Select,
@@ -53,12 +52,13 @@ import {
 import * as ClassifierColor from '../../domain/classifierColor'
 import { Target } from '../../domain/classifierFilter'
 import { clock, longDate } from '../../domain/messageTime'
-import { classifierNewRouter, classifiersRouter } from '../../route'
+import * as EmptyState from '../../layout/emptyState'
+import { classifiersRouter } from '../../route'
 import { Database, type DatabaseService } from '../../whatsapp/database'
 import * as Status from './status'
 
 /**
- * The Test with history page: how the classifiers answer the stored
+ * The Test in chats page: how the classifiers answer the stored
  * messages. It belongs to no classifier. The range picks the messages and
  * every answer already given for them shows at once, whatever produced it
  * (the worker as messages came in, or an earlier run); what has no answer
@@ -637,6 +637,8 @@ export type ViewInputs = Readonly<{
   classification: ClassificationState
   /** The chat list, filtered to one answer of one classifier. */
   toChatHref: (classifierId: ClassifierId, target: Target) => string
+  /** The area's state for no classifier at all, drawn by the parent that can load the examples. */
+  toNoClassifiers: () => Html
 }>
 
 const NOTE_CLASS_NAME = 'text-xs/relaxed text-muted-foreground'
@@ -708,7 +710,7 @@ const answerButton = (
 
 const durationNote = (count: number, h: HtmlBuilder<Message>): Html =>
   note(
-    `${String.capitalize(ClassificationRun.describeDuration(ClassificationRun.estimateSeconds(count)))}. You can leave this page; it keeps going.`,
+    `${String.capitalize(ClassificationRun.describeDuration(ClassificationRun.estimateSeconds(count)))}.`,
     h,
   )
 
@@ -763,8 +765,8 @@ const offer = (
                 [h.Class(`${NOTE_CLASS_NAME} pb-1.5`)],
                 [
                   hasNoAnswers(model)
-                    ? 'There are no messages in this range yet.'
-                    : 'Every message in this range has an answer.',
+                    ? 'No messages in this range.'
+                    : 'Every message is answered.',
                 ],
               )
             : h.div(
@@ -919,7 +921,7 @@ const answersOf = (
   const total = ClassificationRun.totalOf(buckets)
 
   return total === 0
-    ? note('No answers in this range yet.', h)
+    ? note('No answers yet.', h)
     : h.ul(
         [h.Class('flex flex-col gap-1')],
         Array.map(buckets, (bucket, index) =>
@@ -1058,67 +1060,24 @@ const lastRun = (model: Model, h: HtmlBuilder<Message>): Html =>
     },
   )
 
-const emptyState = (
-  config: Readonly<{
-    title: string
-    description: string
-    action: string
-    href: string
-  }>,
+const blocked = (
+  model: Model,
+  inputs: ViewInputs,
   h: HtmlBuilder<Message>,
 ): Html =>
-  Empty.view(
-    {
-      className: 'border',
-      children: [
-        Empty.header(
-          {
-            children: [
-              Empty.media({ variant: 'icon', children: [Icon.clock('')] }, h),
-              Empty.title({ children: [config.title] }, h),
-              Empty.description({ children: [config.description] }, h),
-            ],
-          },
-          h,
-        ),
-        Empty.content(
-          {
-            children: [
-              h.a(
-                [
-                  h.Href(config.href),
-                  h.Class(Button.className({ variant: 'default', size: 'sm' })),
-                ],
-                [config.action],
-              ),
-            ],
-          },
-          h,
-        ),
-      ],
-    },
-    h,
-  )
-
-const blocked = (model: Model, h: HtmlBuilder<Message>): Html =>
   Array.isReadonlyArrayEmpty(model.classifiers)
-    ? emptyState(
+    ? inputs.toNoClassifiers()
+    : EmptyState.view(
         {
-          title: 'Define a classifier first',
-          description:
-            'A classifier is a question Robotina answers about every message. Define one to see how it answers the messages you already have.',
-          action: 'Define a classifier',
-          href: classifierNewRouter(),
-        },
-        h,
-      )
-    : emptyState(
-        {
+          className: 'border',
+          icon: Icon.tags(''),
           title: 'Every classifier is off',
-          description:
-            'Turn one on to see how it answers the messages you already have.',
-          action: 'Go to your classifiers',
-          href: classifiersRouter(),
+          actions: [
+            EmptyState.link(
+              { href: classifiersRouter(), label: 'Go to your classifiers' },
+              h,
+            ),
+          ],
         },
         h,
       )
@@ -1150,7 +1109,7 @@ const body = (
   h: HtmlBuilder<Message>,
 ): Html =>
   Array.match(enabledIn(model), {
-    onEmpty: () => blocked(model, h),
+    onEmpty: () => blocked(model, inputs, h),
     onNonEmpty: enabled => answering(model, enabled, inputs, h),
   })
 
@@ -1159,18 +1118,7 @@ export const view = Submodel.defineView<Model, Message, ViewInputs>(
     h.div(
       [h.Class('flex flex-col gap-4')],
       [
-        h.div(
-          [h.Class('flex flex-col gap-1')],
-          [
-            h.h2([h.Class(Typography.large)], ['Test with history']),
-            h.p(
-              [h.Class(Typography.muted)],
-              [
-                'See how your classifiers answer the messages you already have.',
-              ],
-            ),
-          ],
-        ),
+        h.h2([h.Class(Typography.large)], ['Test in chats']),
         body(model, inputs, h),
       ],
     ),

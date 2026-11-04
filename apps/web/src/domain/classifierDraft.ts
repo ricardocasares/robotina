@@ -343,20 +343,18 @@ const listNoun = (kind: ListKind): string =>
 
 export const describeIssue = (issue: Issue): string =>
   Issue.match(issue, {
-    MissingName: () => 'Give the classifier a name.',
-    MissingQuestion: () => 'Write the question.',
+    MissingName: () => 'Add a name.',
+    MissingQuestion: () => 'Add a question.',
     TooFewOptions: ({ kind, minimum }) =>
-      `Add at least ${minimum} ${listNoun(kind)}s.`,
-    TooManyLevels: ({ maximum }) => `A scale has at most ${maximum} levels.`,
-    MissingLabel: ({ kind, index }) =>
-      `${listNoun(kind) === 'option' ? 'Option' : 'Level'} ${index + 1} needs a label.`,
+      `At least ${minimum} ${listNoun(kind)}s.`,
+    TooManyLevels: ({ maximum }) => `At most ${maximum} levels.`,
+    MissingLabel: () => 'Add a label.',
     DuplicateLabel: ({ label }) => `"${label}" is used twice.`,
   })
 
 export const describeWarning = (warning: Warning): string =>
   Warning.match(warning, {
-    CatchAllLabel: ({ label }) =>
-      `"${label}" reads as a catch-all, and Robotina tends to pick it too often. It works better without it.`,
+    CatchAllLabel: ({ label }) => `"${label}" gets picked too often.`,
   })
 
 // TO A CLASSIFIER

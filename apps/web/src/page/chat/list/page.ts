@@ -47,6 +47,7 @@ import * as ClassifierFilter from '../../../domain/classifierFilter'
 import * as Directory from '../../../domain/directory'
 import * as MessageTime from '../../../domain/messageTime'
 import * as Verdict from '../../../domain/verdict'
+import * as EmptyState from '../../../layout/emptyState'
 import { chatThreadRouter } from '../../../route'
 
 /**
@@ -657,74 +658,31 @@ const chatRows = (
     Array.map(chats, chat => chatRow(chat, inputs, maybeActiveFilter, h)),
   )
 
-const clearSearchButton = (model: Model, h: HtmlBuilder<Message>): Html =>
-  String.isEmpty(model.query)
-    ? h.empty
-    : Empty.content(
-        {
-          children: [
+const noMatchesState = (model: Model, h: HtmlBuilder<Message>): Html =>
+  EmptyState.view(
+    {
+      icon: Icon.search(''),
+      title: 'No chats match',
+      actions: String.isEmpty(model.query)
+        ? []
+        : [
             Button.view(
               {
                 variant: 'link',
+                size: Empty.ACTION_SIZE,
                 onClick: Message.ClickedClearQuery(),
                 children: ['Clear search'],
               },
               h,
             ),
           ],
-        },
-        h,
-      )
-
-const noMatchesState = (model: Model, h: HtmlBuilder<Message>): Html =>
-  Empty.view(
-    {
-      children: [
-        Empty.header(
-          {
-            children: [
-              Empty.media({ variant: 'icon', children: [Icon.search('')] }, h),
-              Empty.title({ children: ['No chats match'] }, h),
-              Empty.description(
-                { children: ['Try another filter or search.'] },
-                h,
-              ),
-            ],
-          },
-          h,
-        ),
-        clearSearchButton(model, h),
-      ],
     },
     h,
   )
 
 const emptyDirectoryState = (h: HtmlBuilder<Message>): Html =>
-  Empty.view(
-    {
-      children: [
-        Empty.header(
-          {
-            children: [
-              Empty.media(
-                { variant: 'icon', children: [Icon.messageCircle('')] },
-                h,
-              ),
-              Empty.title({ children: ['Your chats will appear here'] }, h),
-              Empty.description(
-                {
-                  children: [
-                    'Once your phone has sent them. This can take a minute after linking.',
-                  ],
-                },
-                h,
-              ),
-            ],
-          },
-          h,
-        ),
-      ],
-    },
+  EmptyState.view(
+    { icon: Icon.messageCircle(''), title: 'Your chats will appear here' },
     h,
   )
 

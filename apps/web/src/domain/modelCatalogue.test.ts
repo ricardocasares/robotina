@@ -8,7 +8,6 @@ import {
   ModelKind,
   capabilityLabel,
   findById,
-  kindDescription,
   kindLabel,
   kindTask,
   ofKind,
@@ -287,24 +286,6 @@ describe('kindLabel', () => {
   test('gives every kind a different label', () => {
     expect(new Set(Array.map(MODEL_KINDS, kindLabel)).size).toBe(
       MODEL_KINDS.length,
-    )
-  })
-})
-
-describe('kindDescription', () => {
-  test('describes language models by what they do', () => {
-    expect(kindDescription('language')).toContain('Chat')
-  })
-
-  test('describes decision models by what they do', () => {
-    expect(kindDescription('decision')).toContain('Classify')
-  })
-
-  test('gives every kind a different, non-empty description', () => {
-    const descriptions = Array.map(MODEL_KINDS, kindDescription)
-    expect(new Set(descriptions).size).toBe(MODEL_KINDS.length)
-    expect(Array.every(descriptions, description => description !== '')).toBe(
-      true,
     )
   })
 })

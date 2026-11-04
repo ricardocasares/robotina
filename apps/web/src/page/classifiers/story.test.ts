@@ -572,7 +572,7 @@ describe('the re-run', () => {
       model(current => {
         expect(current.busy).toEqual([])
         expect(current.maybeNotice).toEqual(
-          Option.some(Notice.Queued({ id: 'area', count: 312 })),
+          Option.some(Notice.Queued({ count: 312 })),
         )
         expect(
           Loaded.matchOrElse<Record<string, number>>(
@@ -648,8 +648,7 @@ describe('the re-run', () => {
       update,
       given(
         modifyFields(stale, {
-          maybeNotice: () =>
-            Option.some(Notice.Queued({ id: 'area', count: 1 })),
+          maybeNotice: () => Option.some(Notice.Queued({ count: 1 })),
         }),
       ),
       message(Message.ClickedDismissNotice()),
@@ -756,7 +755,7 @@ describe('the editor', () => {
       message(completedSave(fresh)),
       model(current => {
         expect(current.maybeNotice).toEqual(
-          Option.some(Notice.Saved({ classifier: fresh, isNew: true })),
+          Option.some(Notice.Saved({ classifier: fresh })),
         )
       }),
       Command.resolve(
@@ -777,7 +776,7 @@ describe('the editor', () => {
       message(completedSave(saved)),
       model(current => {
         expect(current.maybeNotice).toEqual(
-          Option.some(Notice.Saved({ classifier: saved, isNew: false })),
+          Option.some(Notice.Saved({ classifier: saved })),
         )
       }),
       Command.resolve(
@@ -804,7 +803,7 @@ describe('the editor', () => {
     ).model
 
     expect(read.maybeNotice).toEqual(
-      Option.some(Notice.Saved({ classifier: saved, isNew: false })),
+      Option.some(Notice.Saved({ classifier: saved })),
     )
   })
 
@@ -974,7 +973,7 @@ describe('the fresh editor outlives a walk around the area', () => {
     )
 
     expect(completed.model.maybeNotice).toEqual(
-      Option.some(Notice.Saved({ classifier: fresh, isNew: true })),
+      Option.some(Notice.Saved({ classifier: fresh })),
     )
   })
 })
@@ -982,8 +981,7 @@ describe('the fresh editor outlives a walk around the area', () => {
 describe('the notices belong to the list', () => {
   const noticed = (): Model =>
     modifyFields(withLoaded([area, urgent]), {
-      maybeNotice: () =>
-        Option.some(Notice.Saved({ classifier: area, isNew: true })),
+      maybeNotice: () => Option.some(Notice.Saved({ classifier: area })),
     })
 
   const others: ReadonlyArray<readonly [string, ClassifiersRoute]> = [
@@ -1002,7 +1000,7 @@ describe('the notices belong to the list', () => {
 
   test('entering the list keeps it, so a save, a delete or a failure is read there', () => {
     expect(enterRoute(noticed(), listRoute).model.maybeNotice).toEqual(
-      Option.some(Notice.Saved({ classifier: area, isNew: true })),
+      Option.some(Notice.Saved({ classifier: area })),
     )
     expect(
       enterRoute(
@@ -1296,6 +1294,49 @@ describe('the other pages', () => {
     expect(
       Option.map(reloaded.model.maybeHistory, history => history.classifiers),
     ).toEqual(Option.some([renamed, urgent]))
+  })
+
+  test('a list that was empty builds the pages again, so they read what the examples stored', () => {
+    const onTests = enterRoute(withLoaded([]), noTestsFilter)
+    const onHistory = enterRoute(withLoaded([]), historyRoute)
+    const loaded = (model: Model) =>
+      update(
+        model,
+        Message.CompletedLoadClassifiers({
+          classifiers: [area, urgent],
+          staleCounts: {},
+          tests: [],
+        }),
+      )
+
+    const tests = loaded(onTests.model)
+    const history = loaded(onHistory.model)
+
+    expect(
+      Option.map(tests.model.maybeTests, page => page.classifiers),
+    ).toEqual(Option.some([area, urgent]))
+    expect(
+      Option.map(tests.model.maybeTests, page => page.loaded._tag),
+    ).toEqual(Option.some('Loading'))
+    expect(tests.commands?.length ?? 0).toBeGreaterThan(0)
+    expect(
+      Option.map(history.model.maybeHistory, page => page.classifiers),
+    ).toEqual(Option.some([area, urgent]))
+    expect(history.commands?.length ?? 0).toBeGreaterThan(0)
+  })
+
+  test('a list that already had classifiers keeps the pages it hands the list to', () => {
+    const entered = enterRoute(withLoaded([area]), historyRoute).model
+    const reloaded = update(
+      entered,
+      Message.CompletedLoadClassifiers({
+        classifiers: [area, urgent],
+        staleCounts: {},
+        tests: [],
+      }),
+    )
+
+    expect(reloaded.commands).toEqual([])
   })
 
   test('leaving the history drops its page, and a later entry builds a new one', () => {

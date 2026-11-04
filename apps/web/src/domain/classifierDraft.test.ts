@@ -435,11 +435,11 @@ describe('issues', () => {
     )
 
     expect(sentences).toEqual([
-      'Give the classifier a name.',
-      'Write the question.',
-      'Add at least 2 options.',
-      'A scale has at most 5 levels.',
-      'Level 1 needs a label.',
+      'Add a name.',
+      'Add a question.',
+      'At least 2 options.',
+      'At most 5 levels.',
+      'Add a label.',
       '"x" is used twice.',
     ])
   })
@@ -498,7 +498,7 @@ describe('warnings', () => {
           label: 'otro',
         }),
       ),
-    ).toContain('"otro" reads as a catch-all')
+    ).toBe('"otro" gets picked too often.')
   })
 })
 

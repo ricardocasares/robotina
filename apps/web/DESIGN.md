@@ -52,7 +52,7 @@ app adds are:
 | `src/entry.ts`, `src/main.ts`               | root        | `Runtime.makeApplication`; `Flags` and `init`.                                               |
 | `src/model.ts`, `src/message.ts`            | root        | The root Model and Message union.                                                            |
 | `src/update.ts`, `src/subscription.ts`      | root        | Routing, folds, the Engine Managed Resource, lifted subscriptions.                           |
-| `src/view.ts`, `src/layout/**`              | root        | The document, the shell (sidebar, top bar, sheet), the logo.                                 |
+| `src/view.ts`, `src/layout/**`              | root        | The document, the shell (sidebar, top bar, sheet), the logo, the empty state.                |
 | `src/page/home.ts`, `src/page/notFound.ts`  | root        | The landing page and the fallback.                                                           |
 | `src/page/settings/page.ts`                 | root        | The settings area: section nav and the Models and WhatsApp page slots.                       |
 | `src/page/otherTab.ts`                      | root        | The notice a tab shows instead of the app while Robotina runs in another tab.                |
@@ -1634,9 +1634,11 @@ classifier })` from the loaded list unless an editor for that id is
   `kindLabel`, the `Switch` (`Enabled`, disabled while busy) in the
   actions slot, and, when `staleCounts` has the id, an `Item.footer` with
   "312 messages scored with the previous version" and a `Re-run` button
-  (a spinner while busy); an empty list is an `Empty` ("No classifiers
-  yet", "Write a question about your messages and Robotina scores every
-  incoming one.", the `New classifier` link); `Loading`/`Idle` → a
+  (a spinner while busy); an empty list is an `EmptyState` ("No classifiers
+  yet", the `Define your first classifier` link and `Load the Dunder Mifflin
+examples`), which Run tests and Test in chats draw too through their
+  `toNoClassifiers` view input, so a failed load shows above it and a list that
+  goes from empty to something builds those pages again; `Loading`/`Idle` → a
   `Skeleton` list; `Failed` → an `Alert` with `Try again`
   (`ClickedRetryLoad`). On `SettingsClassifierNew` and
   `SettingsClassifier`: a back link to the list (`Icon.arrowLeft`,
@@ -2567,13 +2569,13 @@ the rest of them (the editor, the domain types, the store) still holds.
 (`Chat`, `Home`, `Classifiers`, `Settings`). The area
 (`src/page/classifiers/page.ts`) has a heading and a second sidebar:
 
-| Sidebar item      | URL                                  | Route                            | Page                                          |
-| ----------------- | ------------------------------------ | -------------------------------- | --------------------------------------------- |
-| Classifiers       | `/classifiers`                       | `Classifiers`                    | The list                                      |
-| Classifiers       | `/classifiers/<id>`                  | `ClassifierEdit { id }`          | The editor of a stored classifier             |
-| Define new        | `/classifiers/new`                   | `ClassifierNew`                  | The editor of a fresh classifier              |
-| Run tests         | `/classifiers/tests[?classifier=id]` | `ClassifierTests { classifier }` | Every classifier's tests, optionally filtered |
-| Test with history | `/classifiers/history`               | `ClassifierHistory`              | Every enabled classifier over stored messages |
+| Sidebar item  | URL                                  | Route                            | Page                                          |
+| ------------- | ------------------------------------ | -------------------------------- | --------------------------------------------- |
+| Classifiers   | `/classifiers`                       | `Classifiers`                    | The list                                      |
+| Classifiers   | `/classifiers/<id>`                  | `ClassifierEdit { id }`          | The editor of a stored classifier             |
+| Define new    | `/classifiers/new`                   | `ClassifierNew`                  | The editor of a fresh classifier              |
+| Run tests     | `/classifiers/tests[?classifier=id]` | `ClassifierTests { classifier }` | Every classifier's tests, optionally filtered |
+| Test in chats | `/classifiers/history`               | `ClassifierHistory`              | Every enabled classifier over stored messages |
 
 Tests and history belong to no classifier: a test names its classifier, and a
 run over history scores every enabled classifier anyway, because the worker
@@ -2645,7 +2647,10 @@ export const init: (
 ) => UpdateReturn
 export const receiveClassifiers: (model, classifiers) => Model // the list was read again
 export const receiveFilter: (model, maybeFilter) => Model // the route's ?classifier
-export type ViewInputs = Readonly<{ engine: EngineState }>
+export type ViewInputs = Readonly<{
+  engine: EngineState
+  toNoClassifiers: () => Html // the area's state for no classifier, drawn by the parent
+}>
 ```
 
 The page holds every test of every classifier. A filter naming no classifier
@@ -2671,10 +2676,9 @@ that exists reads as no filter.
 - **Run.** One load of the decision model; each test scored against its own
   classifier as it is now, whether on or off. `RunFailure.ModelNotDownloaded`
   keeps its alert and link to the Models page.
-- **Empty states.** No classifier: "Define a classifier first" and a link to
-  `classifierNewRouter()`. No test (under the filter): "No tests yet" (or "No
-  tests for Área yet"), the two actions, and a hint about _Use as test example_
-  in a chat.
+- **Empty states.** No classifier: `inputs.toNoClassifiers()` (the list's "No
+  classifiers yet", the same on Test in chats). No test (under the filter): "No
+  tests yet" (or "No tests for Área yet") and the two actions.
 - **Add a test** is a dialog (`classifier-add-test-dialog`, `sm:max-w-lg`):
   Classifier (`Select`, the filter's or the first by name), Message, Should answer
   (`Select`, follows the classifier), and the Earlier messages disclosure. `Add
@@ -2709,7 +2713,7 @@ over several classifiers), `describeSummary(rate)`;
 it is downloaded, else the first of `GENERATOR_PREFERENCE` downloaded) and
 `setAllKept(candidates, isKept)`.
 
-#### Test with history (`src/page/classifiers/history.ts`, history task)
+#### Test in chats (`src/page/classifiers/history.ts`, history task)
 
 ```ts
 export const init: (classifiers: ReadonlyArray<Classifier>) => UpdateReturn
@@ -2719,6 +2723,7 @@ export type ViewInputs = Readonly<{
   engine: EngineState
   classification: ClassificationState
   toChatHref: (classifierId: ClassifierId, target: Target) => string
+  toNoClassifiers: () => Html // the area's state for no classifier, drawn by the parent
 }>
 ```
 
@@ -2727,11 +2732,11 @@ messages?_ The range picks the messages; the answers show at once, whatever
 produced them (the worker, or a run). What has no answer yet is a count and an
 offer.
 
-- **Header.** `h2` "Test with history" and "See how your classifiers answer the
-  messages you already have."
-- **No enabled classifier.** An `Empty`: with none at all "Define a classifier
-  first" and a link to `classifierNewRouter()`; with all off "Every classifier is
-  off" and a link to `classifiersRouter()`. Nothing else shows.
+- **Header.** `h2` "Test in chats".
+- **No enabled classifier.** An `EmptyState`: with none at all
+  `inputs.toNoClassifiers()` (the list's "No classifiers yet", the same on Run
+  tests); with all off "Every classifier is off" and a link to
+  `classifiersRouter()`. Nothing else shows.
 - **The bar.** `Select` "Messages from" over `RANGES`, then the offer:
   - counting → spinner and `Counting…`;
   - some unanswered → primary `Answer 142 messages` (play) and a note `About 2

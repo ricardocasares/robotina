@@ -26,9 +26,8 @@ export const label = (state: ClassificationState): string =>
 export const describe = (state: ClassificationState): string =>
   ClassificationState.match(state, {
     Off: ({ reason }) => `Classification off: ${reason}`,
-    Idle: () => 'Classification idle · every message is scored',
-    Working: ({ pending }) =>
-      `Classifying messages · ${pending} ${pending === 1 ? 'message' : 'messages'} to go`,
+    Idle: () => 'Classification idle',
+    Working: ({ pending }) => `Classifying messages · ${pending} to go`,
     Failed: ({ reason }) => `Classification failed: ${reason}`,
   })
 

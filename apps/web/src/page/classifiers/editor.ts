@@ -45,7 +45,6 @@ import {
   ClassifierId,
   KIND_TAGS,
   KindTag,
-  tagDescription,
   tagLabel,
 } from '../../domain/classifier'
 import * as ClassifierColor from '../../domain/classifierColor'
@@ -897,25 +896,15 @@ const nameField = (model: Model, h: HtmlBuilder<Message>): Html =>
       onInput: value => Message.UpdatedName({ value }),
       placeholder: 'Area',
       label: ['Name'],
-      description: ['Short. It shows on the coloured chip in your chats.'],
       error: errorOf(shownIssues(model), 'name'),
     },
     h,
   )
 
 const questionHint = (h: HtmlBuilder<Message>): Content => [
-  h.span(
-    [h.Class('block')],
-    [
-      'Call the text ',
-      h.em([], ['message']),
-      ' in your question: ',
-      h.em([], ['Which part of the business is message for?']),
-      ' ',
-      h.em([], ['Does message need a person to answer today?']),
-    ],
-  ),
-  h.span([h.Class('block')], ['Write it in the language of the messages.']),
+  'Refer to the text as ',
+  h.em([], ['message']),
+  '.',
 ]
 
 const questionField = (model: Model, h: HtmlBuilder<Message>): Html =>
@@ -956,7 +945,6 @@ const kindRadio = (model: Model, h: HtmlBuilder<Message>): Html =>
       selectedValue: Option.some(model.draft.kind),
       ariaLabel: 'Kind of answer',
       optionToLabel: kind => [tagLabel(kind)],
-      optionToDescription: kind => [tagDescription(kind)],
     },
     toParentMessage: message => Message.GotKindRadioMessage({ message }),
   })
@@ -1135,26 +1123,6 @@ const optionRow = (
   )
 }
 
-const choiceNote = (h: HtmlBuilder<Message>): Html =>
-  note(
-    [
-      'Leave out an ',
-      h.em([], ['other']),
-      ' option: Robotina tends to pick it too often. A message that fits none simply gets no strong answer.',
-    ],
-    h,
-  )
-
-const scoreNote = (h: HtmlBuilder<Message>): Html =>
-  note(
-    [
-      'Three levels work better than five. If a yes/no says the same thing (',
-      h.em([], ['does this need an answer today?']),
-      '), it works better still.',
-    ],
-    h,
-  )
-
 const listEditor = (
   model: Model,
   kind: ClassifierDraft.ListKind,
@@ -1198,7 +1166,6 @@ const listEditor = (
           ),
         ],
       ),
-      kind === 'Choice' ? choiceNote(h) : scoreNote(h),
     ],
   )
 }
@@ -1214,7 +1181,6 @@ const yesNoEditor = (model: Model, h: HtmlBuilder<Message>): Html =>
           onInput: value => Message.UpdatedYes({ value }),
           rows: 2,
           label: ['What a yes looks like'],
-          description: ['Optional. A sentence or two helps the model.'],
         },
         h,
       ),
@@ -1225,7 +1191,6 @@ const yesNoEditor = (model: Model, h: HtmlBuilder<Message>): Html =>
           onInput: value => Message.UpdatedNo({ value }),
           rows: 2,
           label: ['What a no looks like'],
-          description: ['Optional.'],
         },
         h,
       ),
@@ -1262,9 +1227,7 @@ const versionNote = (model: Model, h: HtmlBuilder<Message>): Html =>
             {
               role: 'status',
               icon: Icon.info(''),
-              description: [
-                'You changed the question. Past messages keep their old answers until you update them from the list.',
-              ],
+              description: ['Earlier answers will need updating.'],
             },
             h,
           )
@@ -1368,7 +1331,6 @@ const saveSection = (
           isChecked: model.draft.isEnabled,
           onToggle: isEnabled => Message.ToggledEnabled({ isEnabled }),
           label: ['On'],
-          description: ['Robotina answers this for every incoming message.'],
         },
         h,
       ),
@@ -1378,7 +1340,6 @@ const saveSection = (
           isChecked: model.draft.showsInChat,
           onToggle: showsInChat => Message.ToggledShowsInChat({ showsInChat }),
           label: ['Show in chat'],
-          description: ['A coloured chip under each message with its answer.'],
         },
         h,
       ),
@@ -1431,7 +1392,7 @@ const deleteDialog = (model: Model, h: HtmlBuilder<Message>): Html =>
                     {
                       attributes: description,
                       children: [
-                        `"${existing.name}", its tests and every answer it gave are deleted from this browser. This cannot be undone.`,
+                        `"${existing.name}", its tests and answers will be deleted.`,
                       ],
                     },
                     h,
@@ -1600,9 +1561,6 @@ const unansweredResult = (
         {
           icon: Icon.info(''),
           title: ['Robotina could not answer this question'],
-          description: [
-            'It read the message but gave no answer. Try fewer or shorter options, or a clearer question.',
-          ],
         },
         h,
       ),
@@ -1626,11 +1584,7 @@ const failedResult = (failure: TryFailure, h: HtmlBuilder<Message>): Html =>
         {
           icon: Icon.triangleAlert(''),
           title: [`${modelName(modelId)} is not downloaded`],
-          description: [
-            'Trying a message needs the decision model in this browser. ',
-            modelsLink(modelId, h),
-            '.',
-          ],
+          description: [modelsLink(modelId, h)],
         },
         h,
       ),
@@ -1658,11 +1612,7 @@ const failedResult = (failure: TryFailure, h: HtmlBuilder<Message>): Html =>
 const tryResult = (model: Model, h: HtmlBuilder<Message>): Html =>
   TryState.match<Html>(model.tryState, {
     Idle: () => h.empty,
-    Running: () =>
-      h.p(
-        [h.Role('status'), h.Class(NOTE_CLASS_NAME)],
-        ['Reading the message…'],
-      ),
+    Running: () => h.empty,
     Done: ({ input, answer }) => doneResult(model, input, answer, h),
     Unanswered: ({ input }) => unansweredResult(model, input, h),
     Failed: ({ failure }) => failedResult(failure, h),
@@ -1698,15 +1648,9 @@ const contextDisclosure = (model: Model, h: HtmlBuilder<Message>): Html =>
                   value: model.sample.context,
                   onInput: value => Message.UpdatedSampleContext({ value }),
                   rows: 3,
+                  placeholder: 'Lucía: got it, thanks\nYou: sure',
                   label: ['Earlier messages, one per line'],
                   className: '[&>label]:sr-only',
-                  description: [
-                    'One per line, as ',
-                    h.em([], ['Lucía: got it, thanks']),
-                    '; ',
-                    h.em([], ['You:']),
-                    ' for your side.',
-                  ],
                 },
                 h,
               ),
@@ -1753,14 +1697,6 @@ const tryPanel = (
                 {
                   className: 'flex items-center gap-1.5',
                   children: [Icon.flaskConical('size-4'), 'Try it'],
-                },
-                h,
-              ),
-              Card.description(
-                {
-                  children: [
-                    'See how Robotina would answer a message, even before you save.',
-                  ],
                 },
                 h,
               ),

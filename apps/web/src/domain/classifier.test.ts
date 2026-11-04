@@ -9,8 +9,8 @@ import {
   enabledOf,
   isCatchAllLabel,
   isSameDefinition,
+  kindLabel,
   setKeyOf,
-  tagDescription,
   tagLabel,
   tagOf,
   toDecision,
@@ -221,14 +221,14 @@ describe('the kind tags', () => {
     )
   })
 
-  it('names every tag and says when it fits, each differently', () => {
+  it('names every tag, the way a kind is named', () => {
     expect(Array.map(KIND_TAGS, tagLabel)).toEqual([
       'One of a list',
-      'A level on a scale',
+      'A scale',
       'Yes or no',
     ])
-    const descriptions = Array.map(KIND_TAGS, tagDescription)
-    expect(new Set(descriptions).size).toBe(3)
-    expect(Array.every(descriptions, text => text.endsWith('.'))).toBe(true)
+    expect(Array.map([area, urgency, human], c => kindLabel(c.kind))).toEqual(
+      Array.map(KIND_TAGS, tagLabel),
+    )
   })
 })

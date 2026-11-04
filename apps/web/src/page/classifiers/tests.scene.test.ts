@@ -1,4 +1,5 @@
 import { Array, Option } from 'effect'
+import { inertHtml as ih } from 'foldkit/html'
 import {
   Command,
   type Locator,
@@ -72,7 +73,12 @@ const gemma = 'onnx-community/gemma-4-E2B-it-ONNX'
 
 const qwen = 'onnx-community/Qwen3-0.6B-ONNX'
 
-const sceneView = withViewInputs(view, { engine: READY })
+const NO_CLASSIFIERS = 'The area has no classifier'
+
+const toNoClassifiers = () =>
+  ih.div([ih.Id('no-classifiers')], [NO_CLASSIFIERS])
+
+const sceneView = withViewInputs(view, { engine: READY, toNoClassifiers })
 
 const caseOf = (
   id: string,
@@ -153,16 +159,12 @@ const link = (name: string) => role('link', { name })
 const rowAt = (index: number): Locator => nth(rows, index)
 
 describe('the page', () => {
-  test('says what it is for', () => {
+  test('is titled Run tests and says no more', () => {
     scene(
       { update, view: sceneView() },
       given(loadedModel([caseOf('first', 1)])),
       expect(role('heading', { name: 'Run tests' })).toExist(),
-      expect(
-        text(
-          'Examples with the answer you expect. Run them to see if your classifiers still get them right.',
-        ),
-      ).toExist(),
+      expect(text(/Examples with the answer/)).not.toExist(),
     )
   })
 
@@ -178,15 +180,11 @@ describe('the page', () => {
 })
 
 describe('without a classifier', () => {
-  test('asks for one first and links to defining it', () => {
+  test('shows what the area shows for no classifier', () => {
     scene(
       { update, view: sceneView() },
       given(loadedModel([], [])),
-      expect(text('Define a classifier first')).toExist(),
-      expect(link('Define a classifier')).toHaveAttr(
-        'href',
-        '/classifiers/new',
-      ),
+      expect(text(NO_CLASSIFIERS)).toExist(),
       expect(addTest).not.toExist(),
       expect(generate).not.toExist(),
       expect(anyRun).not.toExist(),
@@ -227,12 +225,12 @@ describe('loading the tests', () => {
 })
 
 describe('without tests', () => {
-  test('invites an example with the two ways to get one, and has nothing to run', () => {
+  test('offers the two ways to get an example, and has nothing to run', () => {
     scene(
       { update, view: sceneView() },
       given(loadedModel([])),
       expect(text('No tests yet')).toExist(),
-      expect(text('Use as test example')).toExist(),
+      expect(text('Use as test example')).not.toExist(),
       expect(addTest).toBeEnabled(),
       expect(generate).toBeEnabled(),
       expectAll(rows).toHaveCount(0),
@@ -945,9 +943,7 @@ describe('Add a test', () => {
       expect(dialogPanel).not.toExist(),
       ...open(),
       expect(role('heading', { name: 'Add a test' })).toExist(),
-      expect(
-        text('A message and the answer the classifier should give for it.'),
-      ).toExist(),
+      expect(text(/the answer the classifier should give/)).not.toExist(),
       click(cancel),
       ...closeDialog(),
       expect(dialogPanel).not.toExist(),
@@ -997,20 +993,17 @@ describe('Add a test', () => {
     )
   })
 
-  test('Add test is off until there is a message, and says why', () => {
+  test('Add test is off until there is a message', () => {
     scene(
       { update, view: sceneView() },
       given(loadedModel([])),
       ...open(),
       expect(save).toBeDisabled(),
-      expect(text('Write the message to add the test.')).toExist(),
       typeInto(message, 'Quiero comprar'),
       expect(message).toHaveValue('Quiero comprar'),
       expect(save).toBeEnabled(),
-      expect(text('Write the message to add the test.')).not.toExist(),
       typeInto(message, '   '),
       expect(save).toBeDisabled(),
-      expect(text('Write the message to add the test.')).toExist(),
     )
   })
 
@@ -1205,7 +1198,7 @@ describe('Generate with AI', () => {
     )
   })
 
-  test('the business is optional, sits inside the options, and says what it is for', () => {
+  test('the business is optional and sits inside the options', () => {
     scene(
       { update, view: sceneView() },
       given(loadedModel([])),
@@ -1216,11 +1209,7 @@ describe('Generate with AI', () => {
       click(options(qwenOptions)),
       expect(selector('[inert] #classifier-generate-business')).not.toExist(),
       expect(business).toHaveValue(''),
-      expect(
-        text(
-          'Robotina already knows your question and its answers. Add this only if you want the examples to sound like your customers, for example a dental clinic whose patients write in Spanish.',
-        ),
-      ).toExist(),
+      expect(text(/Robotina already knows/)).not.toExist(),
     )
   })
 
@@ -1328,7 +1317,7 @@ describe('Generate with AI', () => {
     )
   })
 
-  test('refuses a count out of bounds and says why, whether the options are open or not', () => {
+  test('refuses a count out of bounds and says so, whether the options are open or not', () => {
     scene(
       { update, view: sceneView() },
       given(loadedModel([])),
@@ -1336,14 +1325,10 @@ describe('Generate with AI', () => {
       found(qwen),
       click(options(qwenOptions)),
       typeInto(perAnswer, '12'),
-      expect(
-        text('Examples per answer must be a whole number from 1 to 10.'),
-      ).toExist(),
+      expect(text('Use 1 to 10 examples per answer.')).toExist(),
       expect(start).toBeDisabled(),
       click(options('Options: Qwen3 0.6B, ? per answer, a few sentences')),
-      expect(
-        text('Examples per answer must be a whole number from 1 to 10.'),
-      ).toExist(),
+      expect(text('Use 1 to 10 examples per answer.')).toExist(),
       expect(start).toBeDisabled(),
     )
   })
@@ -1364,7 +1349,7 @@ describe('Generate with AI', () => {
       expect(role('progressbar')).toExist(),
       expect(text('Writing examples for "yes"')).toExist(),
       expect(text('1 of 2')).toExist(),
-      expect(text('This can take a minute.')).toExist(),
+      expect(text('This can take a minute.')).not.toExist(),
       expect(start).not.toExist(),
       Command.expectExact(
         request('yes', {
@@ -1382,7 +1367,7 @@ describe('Generate with AI', () => {
       expect(text('Writing examples for "no"')).toExist(),
       expect(text('2 of 2')).toExist(),
       answered('no', ['cuando puedan está bien']),
-      expect(text('Keep the ones that read right.')).toExist(),
+      expect(role('button', { name: 'Select all' })).toExist(),
       savedSettings(),
     )
   })
@@ -1413,7 +1398,7 @@ describe('Generate with AI', () => {
       click(start),
       ...writtenAll(),
       savedSettings(),
-      expect(text('Keep the ones that read right.')).toExist(),
+      expect(text('Keep the ones that read right.')).not.toExist(),
       expectAll(all.role('checkbox')).toHaveCount(3),
       expect(role('checkbox', { name: 'no me abre la app' })).toHaveAttr(
         'aria-checked',
@@ -1425,12 +1410,8 @@ describe('Generate with AI', () => {
       expect(role('button', { name: 'Add 3 tests' })).toBeEnabled(),
       click(role('button', { name: 'Clear' })),
       expect(role('button', { name: 'Add 0 tests' })).toBeDisabled(),
-      expect(text('Keep at least one example to add it as a test.')).toExist(),
       click(role('button', { name: 'Select all' })),
       expect(role('button', { name: 'Add 3 tests' })).toBeEnabled(),
-      expect(
-        text('Keep at least one example to add it as a test.'),
-      ).not.toExist(),
       click(role('checkbox', { name: 'mandame la factura' })),
       click(role('checkbox', { name: 'cuánto cuesta el plan?' })),
       expect(role('button', { name: 'Add 1 test' })).toBeEnabled(),
@@ -1524,7 +1505,7 @@ describe('Generate with AI', () => {
     )
   })
 
-  test('when no answer could be written, says so in plain words with the technical reason small below, and keeps the setup to change it', () => {
+  test('when no answer could be written, says so with the reason, and keeps the setup to change it', () => {
     scene(
       { update, view: sceneView() },
       given(loadedModel([])),
@@ -1536,14 +1517,8 @@ describe('Generate with AI', () => {
       unanswered('ventas', GenerateFailure.Other({ reason: 'out of memory' })),
       savedSettings(),
       expect(text('The examples could not be written')).toExist(),
-      expect(
-        text(
-          'The AI’s reply came back incomplete. Try again, or ask for fewer examples, shorter messages or another model.',
-        ),
-      ).toExist(),
       expect(text('out of memory')).toExist(),
-      expect(text('out of memory')).toHaveClass('text-xs'),
-      expect(text('out of memory')).toHaveClass('text-muted-foreground'),
+      expect(text(/Try again, or ask for fewer/)).not.toExist(),
       expect(text(/JSON|token/i)).not.toExist(),
       expect(selector('#classifier-generate-business')).toExist(),
       click(options(gemmaOptions)),

@@ -17,7 +17,7 @@ import { defineMessageUnion } from 'foldkit/message'
 import { defineTaggedUnion } from 'foldkit/schema'
 import { modifyFields } from 'foldkit/struct'
 
-import { Alert, Button, Empty, Icon, Spinner, cn } from '@robotina/ui'
+import { Alert, Button, Icon, Spinner, cn } from '@robotina/ui'
 import { MessageKey } from '@robotina/whatsapp'
 
 import { ChatJid } from '../../domain/chatJid'
@@ -35,6 +35,7 @@ import {
 } from '../../domain/directory'
 import { Link, SessionState } from '../../domain/session'
 import { Verdict } from '../../domain/verdict'
+import * as EmptyState from '../../layout/emptyState'
 import { type ChatRoute, chatListHref } from '../../route'
 import {
   Database,
@@ -925,31 +926,11 @@ const listColumn = (
 const noChatOpen = (h: HtmlBuilder<Message>): Html =>
   centred(
     [
-      Empty.view(
+      EmptyState.view(
         {
           className: 'max-w-sm',
-          children: [
-            Empty.header(
-              {
-                children: [
-                  Empty.media(
-                    { variant: 'icon', children: [Icon.messageCircle('')] },
-                    h,
-                  ),
-                  Empty.title({ children: ['Select a chat'] }, h),
-                  Empty.description(
-                    {
-                      children: [
-                        'Pick a conversation from the list to start reading.',
-                      ],
-                    },
-                    h,
-                  ),
-                ],
-              },
-              h,
-            ),
-          ],
+          icon: Icon.messageCircle(''),
+          title: 'Select a chat',
         },
         h,
       ),
@@ -960,43 +941,17 @@ const noChatOpen = (h: HtmlBuilder<Message>): Html =>
 const unknownChat = (h: HtmlBuilder<Message>): Html =>
   centred(
     [
-      Empty.view(
+      EmptyState.view(
         {
           className: 'max-w-sm',
-          children: [
-            Empty.header(
+          icon: Icon.messageCircle(''),
+          title: 'This chat is not here yet',
+          actions: [
+            EmptyState.link(
               {
-                children: [
-                  Empty.media(
-                    { variant: 'icon', children: [Icon.messageCircle('')] },
-                    h,
-                  ),
-                  Empty.title({ children: ['This chat is not here yet'] }, h),
-                  Empty.description(
-                    {
-                      children: [
-                        'Your phone has not sent it. It shows up in the list once it does.',
-                      ],
-                    },
-                    h,
-                  ),
-                ],
-              },
-              h,
-            ),
-            Empty.content(
-              {
-                children: [
-                  h.a(
-                    [
-                      h.Href(chatListHref()),
-                      h.Class(
-                        Button.className({ variant: 'outline', size: 'sm' }),
-                      ),
-                    ],
-                    ['Back to chats'],
-                  ),
-                ],
+                href: chatListHref(),
+                label: 'Back to chats',
+                variant: 'outline',
               },
               h,
             ),

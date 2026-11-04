@@ -1214,7 +1214,7 @@ describe("the phone's answer", () => {
     OlderMessages.AskingPhone({ before: BASE_SECONDS + 10 }),
   )
 
-  const PHONE_DID_NOT_ANSWER = 'Your phone did not answer. Try again.'
+  const PHONE_DID_NOT_ANSWER = 'Your phone did not answer.'
 
   test('a chunk the phone did not send on demand changes nothing', () => {
     expect(receiveHistoryChunk(askingPhone, [CHAT], false)).toEqual({
@@ -2214,7 +2214,7 @@ describe('DownloadMedia', () => {
     expect(await run([clip], Option.some(clientDownloading(unused)))).toEqual(
       Message.FailedDownloadMedia({
         messageId: 'them-P',
-        reason: 'Cannot be played in this browser',
+        reason: 'Cannot be played',
       }),
     )
   })

@@ -25,9 +25,7 @@ const line = <Message>(
 ): Html => h.p([h.Class(LINE_CLASS_NAME)], [icon, h.span([], [text])])
 
 const offLine = (reason: string): string =>
-  reason === NO_CLASSIFIER
-    ? 'Every classifier is off, so new messages are not being answered.'
-    : 'Getting ready to answer your messages…'
+  reason === NO_CLASSIFIER ? 'Every classifier is off.' : 'Getting ready…'
 
 export const view = <Message>(
   classification: ClassificationState,
@@ -43,7 +41,6 @@ export const view = <Message>(
               icon: Icon.triangleAlert(''),
               title: [`${name} is not downloaded`],
               description: [
-                'Robotina needs it to answer your questions. ',
                 h.a(
                   [
                     h.Href(settingsModelsRouter({ kind: 'decision' })),
@@ -51,18 +48,12 @@ export const view = <Message>(
                   ],
                   [`Download ${name}`],
                 ),
-                '.',
               ],
             },
             h,
           ),
       }),
-    Idle: () =>
-      line(
-        Icon.circleCheck('size-3.5 shrink-0'),
-        'Up to date. New messages are answered as they arrive.',
-        h,
-      ),
+    Idle: () => line(Icon.circleCheck('size-3.5 shrink-0'), 'Up to date.', h),
     Working: ({ pending }) =>
       line(
         Spinner.view({ size: 'sm', label: 'Answering messages' }, h),

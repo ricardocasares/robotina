@@ -50,8 +50,6 @@ const META_CLASS_NAME = 'text-xs/relaxed text-muted-foreground'
 
 const CAPABILITIES_CLASS_NAME = 'flex flex-wrap gap-1 pt-0.5'
 
-const HINT_CLASS_NAME = 'text-muted-foreground'
-
 const FAILURE_CLASS_NAME = 'flex items-center gap-1.5 text-destructive'
 
 const BUSY_CLASS_NAME = 'flex items-center gap-2 text-muted-foreground'
@@ -194,23 +192,12 @@ const footerLine = <Message>(
 ): ReadonlyArray<Html> => [Item.footer({ children }, h)]
 
 const footer = <Message>(
-  { state, connectivity }: RowInputs<Message>,
+  { state }: RowInputs<Message>,
   h: HtmlBuilder<Message>,
 ): ReadonlyArray<Html> =>
   DownloadState.match<ReadonlyArray<Html>>(state, {
     Unknown: () => [],
-    NotDownloaded: () =>
-      isOnline(connectivity)
-        ? []
-        : footerLine(
-            [
-              h.p(
-                [h.Class(HINT_CLASS_NAME)],
-                ['Connect to the internet to download.'],
-              ),
-            ],
-            h,
-          ),
+    NotDownloaded: () => [],
     Downloading: () => [],
     Downloaded: () => [],
     Removing: () => [],

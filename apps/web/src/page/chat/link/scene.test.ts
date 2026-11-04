@@ -42,8 +42,7 @@ const DIGITS = '5491112345678'
 
 const CODE = 'WXYZ1234'
 
-const SCAN_INSTRUCTIONS =
-  'Open WhatsApp on your phone, go to Settings, Linked devices, Link a device, and scan this code.'
+const SCAN_INSTRUCTIONS = 'Scan with WhatsApp > Linked devices.'
 
 const sceneView = withViewInputs(view, {
   session: SessionState.Pairing({ attempt: 1 }),
@@ -93,7 +92,7 @@ describe('the QR code', () => {
       expect(text(SCAN_INSTRUCTIONS)).toExist(),
       expect(countdown).toHaveAttr('aria-valuenow', '60'),
       expect(countdown).toHaveAttr('aria-valuemax', '60'),
-      expect(text('The code refreshes in')).toExist(),
+      expect(text('Refreshes in')).toExist(),
       expect(text('60s')).toExist(),
       expect(refresh).toExist(),
       expect(role('status')).not.toExist(),
@@ -139,7 +138,7 @@ describe('the QR code', () => {
       { update, view: sceneView() },
       given(init()),
       expect(role('status', { name: 'Getting a code' })).toExist(),
-      expect(text('Getting a code from WhatsApp…')).toExist(),
+      expect(text('Getting a code…')).toExist(),
       expect(qrImage).not.toExist(),
       expect(countdown).not.toExist(),
       expect(refresh).not.toExist(),
@@ -225,11 +224,6 @@ describe('the phone number panel', () => {
       expect(closedPhoneField).not.toExist(),
       expect(phoneField).toExist(),
       expect(text('+')).toExist(),
-      expect(
-        text(
-          'The number your phone is registered with, with the country code.',
-        ),
-      ).toExist(),
       click(phoneToggle),
       expect(phoneToggle).toHaveAttr('aria-expanded', 'false'),
       expect(closedPhoneField).toExist(),
@@ -242,10 +236,10 @@ describe('the phone number panel', () => {
       given(phonePanelOpen(showingCode)),
       expect(getCode).toBeDisabled(),
       typeInto(phoneField, '123'),
-      expect(text('Use 7 to 15 digits, with the country code.')).toExist(),
+      expect(text('Use 7 to 15 digits with country code.')).toExist(),
       expect(getCode).toBeDisabled(),
       typeInto(phoneField, TYPED_NUMBER),
-      expect(text('Use 7 to 15 digits, with the country code.')).not.toExist(),
+      expect(text('Use 7 to 15 digits with country code.')).not.toExist(),
       expect(getCode).toBeEnabled(),
     )
   })
@@ -256,7 +250,7 @@ describe('the phone number panel', () => {
       given(phonePanelOpen(showingCode)),
       typeInto(phoneField, '5'),
       typeInto(phoneField, ''),
-      expect(text('Enter the number your WhatsApp account uses.')).toExist(),
+      expect(text('Enter your number.')).toExist(),
       expect(getCode).toBeDisabled(),
     )
   })
@@ -280,11 +274,7 @@ describe('the phone number panel', () => {
       ),
       expect(pairingCodeGroup).toExist(),
       expectAll(all.selector('kbd')).toHaveCount(8),
-      expect(
-        text(
-          `Enter this code in WhatsApp on +${DIGITS}: Linked devices, Link with phone number.`,
-        ),
-      ).toExist(),
+      expect(text('Enter this code in WhatsApp > Linked devices.')).toExist(),
       expect(role('button', { name: 'Copy' })).toExist(),
       expect(getCode).toBeEnabled(),
     )
@@ -330,12 +320,10 @@ describe('the phone number panel', () => {
         RequestPairingCode,
         Message.FailedRequestPairingCode({
           phoneNumber: DIGITS,
-          reason: 'Not ready to pair yet. Refresh and try again.',
+          reason: 'Not ready to pair yet.',
         }),
       ),
-      expect(text('Not ready to pair yet. Refresh and try again.')).toHaveClass(
-        'text-destructive',
-      ),
+      expect(text('Not ready to pair yet.')).toHaveClass('text-destructive'),
       expect(getCode).toBeEnabled(),
       click(getCode),
       Command.expectExact(RequestPairingCode({ phoneNumber: DIGITS })),
@@ -347,9 +335,7 @@ describe('the phone number panel', () => {
         }),
       ),
       expect(pairingCodeGroup).toExist(),
-      expect(
-        text('Not ready to pair yet. Refresh and try again.'),
-      ).not.toExist(),
+      expect(text('Not ready to pair yet.')).not.toExist(),
     )
   })
 
@@ -379,7 +365,7 @@ describe('the session', () => {
         view: sceneView({ session: SessionState.Expired({ attempt: 1 }) }),
       },
       given(showingCode),
-      expect(text('The code expired. Get a new one.')).toExist(),
+      expect(text('The code expired')).toExist(),
       expect(qrImage).not.toExist(),
       expect(countdown).not.toExist(),
       expect(refresh).toExist(),
@@ -412,11 +398,7 @@ describe('the session', () => {
         view: sceneView({ session: SessionState.Replaced({ attempt: 1 }) }),
       },
       given(init()),
-      expect(
-        text(
-          'WhatsApp is open in another browser or app. Reconnect to use it here.',
-        ),
-      ).toExist(),
+      expect(text('Open in another browser or app.')).toExist(),
       expect(role('button', { name: 'Reconnect' })).toExist(),
       click(role('button', { name: 'Reconnect' })),
       expectOutMessage(OutMessage.RequestedRefresh()),

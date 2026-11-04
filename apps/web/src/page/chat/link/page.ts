@@ -105,7 +105,7 @@ const NO_QR_INDEX = -1
 
 const PHONE_NUMBER_MIN_DIGITS = 7
 
-const NOT_READY_TO_PAIR = 'Not ready to pair yet. Refresh and try again.'
+const NOT_READY_TO_PAIR = 'Not ready to pair yet.'
 
 /** The digits of what a person typed (`+54 9 11 1234-5678`), when there are 7 to 15 of them. */
 const digitsOf = (raw: string): Option.Option<string> =>
@@ -115,11 +115,11 @@ const digitsOf = (raw: string): Option.Option<string> =>
   )
 
 const phoneNumberRules = makeRules({
-  required: 'Enter the number your WhatsApp account uses.',
+  required: 'Enter your number.',
   rules: [
     [
       value => Option.isSome(digitsOf(value)),
-      'Use 7 to 15 digits, with the country code.',
+      'Use 7 to 15 digits with country code.',
     ],
   ],
   isEmpty: value => pipe(value, String.trim, String.isEmpty),
@@ -461,8 +461,7 @@ export type ViewInputs = Readonly<{
   session: SessionState
 }>
 
-const SCAN_INSTRUCTIONS =
-  'Open WhatsApp on your phone, go to Settings, Linked devices, Link a device, and scan this code.'
+const SCAN_INSTRUCTIONS = 'Scan with WhatsApp > Linked devices.'
 
 const QR_ARIA_LABEL = 'QR code to link this browser'
 
@@ -536,13 +535,10 @@ const description = (model: Model, session: SessionState): string =>
     {
       Pairing: () =>
         QrDisplay.match<string>(model.qr, {
-          Waiting: () => 'Getting a code from WhatsApp…',
+          Waiting: () => 'Getting a code…',
           Showing: () => SCAN_INSTRUCTIONS,
         }),
-      Expired: () => 'The code expired. Get a new one.',
-      Replaced: () =>
-        'WhatsApp is open in another browser or app. Reconnect to use it here.',
-      Reconnecting: () => 'Reconnecting…',
+      Replaced: () => 'Open in another browser or app.',
     },
     () => describe(session),
   )
@@ -551,7 +547,7 @@ const refreshButton = (label: string, h: HtmlBuilder<Message>): Html =>
   Button.view(
     {
       variant: 'outline',
-      size: 'sm',
+      size: Empty.ACTION_SIZE,
       onClick: Message.ClickedRefresh(),
       children: [Icon.refreshCw(''), label],
     },
@@ -567,7 +563,7 @@ const countdown = (
       id: 'chat-link-qr-countdown',
       value: qr.secondsRemaining,
       max: qr.lifetimeSeconds,
-      label: ['The code refreshes in'],
+      label: ['Refreshes in'],
       valueLabel: [`${qr.secondsRemaining}s`],
       valueText: (value, max) => `${value} of ${max} seconds left`,
     },
@@ -623,6 +619,7 @@ const getCodeButton = (model: Model, h: HtmlBuilder<Message>): Html =>
       Requesting: () =>
         Button.view(
           {
+            size: Empty.ACTION_SIZE,
             isDisabled: true,
             children: [
               Spinner.view({ size: 'sm', label: 'Requesting a code' }, h),
@@ -635,6 +632,7 @@ const getCodeButton = (model: Model, h: HtmlBuilder<Message>): Html =>
     () =>
       Button.view(
         {
+          size: Empty.ACTION_SIZE,
           onClick: Message.ClickedGetCode(),
           isDisabled:
             !isValid(phoneNumberRules)(model.phoneNumber) ||
@@ -656,7 +654,7 @@ const copyButton = (status: CopyStatus, h: HtmlBuilder<Message>): Html =>
   Button.view(
     {
       variant: 'outline',
-      size: 'sm',
+      size: Empty.ACTION_SIZE,
       onClick: Message.ClickedCopyCode(),
       children: [
         CopyStatus.match<Html>(status, {
@@ -702,15 +700,13 @@ const pairingResult = (model: Model, h: HtmlBuilder<Message>): Html =>
         [h.Role('status'), h.Class(MUTED_CLASS_NAME)],
         ['Getting a new code…'],
       ),
-    Issued: ({ phoneNumber, code }) =>
+    Issued: ({ code }) =>
       h.div(
         [h.Role('status'), h.Class('flex flex-col gap-2')],
         [
           h.p(
             [h.Class(MUTED_CLASS_NAME)],
-            [
-              `Enter this code in WhatsApp on +${phoneNumber}: Linked devices, Link with phone number.`,
-            ],
+            ['Enter this code in WhatsApp > Linked devices.'],
           ),
           h.div(
             [h.Class('flex flex-wrap items-center gap-3')],
@@ -745,9 +741,6 @@ const phonePanel = (model: Model, h: HtmlBuilder<Message>): Html =>
                       onInput: value => Message.UpdatedPhoneNumber({ value }),
                       placeholder: '54 9 11 1234 5678',
                       label: ['WhatsApp number'],
-                      description: [
-                        'The number your phone is registered with, with the country code.',
-                      ],
                       inlineStart: [InputGroup.text({ children: ['+'] }, h)],
                       inputAttributes: [
                         h.OnKeyDownPreventDefault(submitOnEnter),

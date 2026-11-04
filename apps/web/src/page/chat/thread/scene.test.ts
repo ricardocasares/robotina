@@ -537,7 +537,7 @@ describe('older messages', () => {
       measured(),
       scrolledOnce,
       expect(text('Loading older messages…')).not.toExist(),
-      expect(text('This is the beginning of the conversation')).not.toExist(),
+      expect(text('Start of the conversation')).not.toExist(),
       expect(role('button', { name: 'Try again' })).not.toExist(),
     )
   })
@@ -561,7 +561,7 @@ describe('older messages', () => {
       ),
       measured(),
       scrolledOnce,
-      expect(text('Asking your phone for older messages…')).toExist(),
+      expect(text('Asking your phone…')).toExist(),
     )
   })
 
@@ -574,7 +574,7 @@ describe('older messages', () => {
       expect(
         within(
           role('list', { name: 'Messages with Ana Souza' }),
-          text('This is the beginning of the conversation'),
+          text('Start of the conversation'),
         ),
       ).toExist(),
     )
@@ -614,7 +614,7 @@ describe('older messages', () => {
           before: BASE_SECONDS,
         }),
       ),
-      expect(text('Asking your phone for older messages…')).toExist(),
+      expect(text('Asking your phone…')).toExist(),
       Command.resolve(
         WaitForHistoryAnswer,
         Message.CompletedWaitForHistoryAnswer({ chatJid: ANA, before: -1 }),
@@ -628,7 +628,7 @@ describe('a thread without messages', () => {
     scene(
       { update, view: sceneView() },
       given(open([], OlderMessages.Exhausted())),
-      expect(text('No messages yet. Say hello.')).toExist(),
+      expect(text('No messages yet.')).toExist(),
       expect(role('list')).not.toExist(),
     )
   })
@@ -638,7 +638,7 @@ describe('a thread without messages', () => {
       { update, view: sceneView() },
       given(open([], OlderMessages.Loading())),
       expect(role('status', { name: 'Loading messages' })).toExist(),
-      expect(text('No messages yet. Say hello.')).not.toExist(),
+      expect(text('No messages yet.')).not.toExist(),
     )
   })
 
@@ -665,7 +665,7 @@ describe('the composer', () => {
       scrolledOnce,
       expect(composer).toBeDisabled(),
       expect(send).toBeDisabled(),
-      expect(text('Connect to send messages.')).toExist(),
+      expect(text('Not connected.')).toExist(),
     )
   })
 
@@ -678,7 +678,7 @@ describe('the composer', () => {
       expect(composer).toBeEnabled(),
       expect(composer).toHaveAttr('placeholder', 'Type a message'),
       expect(send).toBeDisabled(),
-      expect(text('Connect to send messages.')).not.toExist(),
+      expect(text('Not connected.')).not.toExist(),
     )
   })
 
@@ -1026,7 +1026,7 @@ describe('media', () => {
       ),
       measured(),
       scrolledOnce,
-      expect(text('Waiting for the connection')).toExist(),
+      expect(text('Waiting for connection')).toExist(),
     )
   })
 

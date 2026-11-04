@@ -64,6 +64,7 @@ import {
   passRate,
 } from '../../domain/classifierTest'
 import * as ExampleSet from '../../domain/exampleSet'
+import * as EmptyState from '../../layout/emptyState'
 import {
   type ClassifiersRoute,
   chatFilteredHref,
@@ -91,7 +92,7 @@ import * as Tests from './tests'
  *   in plain words, and the decision model tucked away under Advanced.
  * - **Define new**, and a stored classifier's own address: the editor.
  * - **Run tests**: every classifier's tests (`Tests`).
- * - **Test with history**: every enabled classifier over stored messages
+ * - **Test in chats**: every enabled classifier over stored messages
  *   (`History`).
  *
  * The list is read from the store on entry and after every change the page
@@ -127,12 +128,12 @@ export type Loaded = typeof Loaded.Type
 
 /** A short line the list shows after an action, dismissable. */
 export const Notice = defineTaggedUnion({
-  /** Saved from the editor; the list says what to do next. */
-  Saved: { classifier: Classifier, isNew: Schema.Boolean },
+  /** Saved from the editor. */
+  Saved: { classifier: Classifier },
   Deleted: { name: Schema.String },
-  /** The ready-made set is in; the list says where to look. */
+  /** The ready-made set is in. */
   ExamplesLoaded: {},
-  Queued: { id: ClassifierId, count: Schema.Int },
+  Queued: { count: Schema.Int },
   Failed: { reason: Schema.String },
 })
 export type Notice = typeof Notice.Type
@@ -618,12 +619,26 @@ const syncTests: UpdateStep = model =>
       }),
   })
 
+/**
+ * Run tests and Test in chats read their tests and counts when they are built,
+ * and the list only changed from other pages. They now offer to load the
+ * examples while there is no classifier, so a list that goes from empty to
+ * something drops them, and the sync builds them again from what is stored.
+ */
+const rebuildChildPagesFromNothing = (next: Model, previous: Model): Model =>
+  Array.isReadonlyArrayEmpty(classifiersOf(previous))
+    ? modifyFields(next, {
+        maybeTests: () => Option.none(),
+        maybeHistory: () => Option.none(),
+      })
+    : next
+
 const isHistoryTarget = (model: Model): boolean =>
   Option.exists(model.maybeTarget, target =>
     Target.matchOrElse<boolean>(target, { History: () => true }, () => false),
   )
 
-/** The Test with history page's Model for the target, as `syncTests` keeps the Run tests page's. */
+/** The Test in chats page's Model for the target, as `syncTests` keeps the Run tests page's. */
 const syncHistory: UpdateStep = model => {
   if (!isHistoryTarget(model) || !isListLoaded(model)) {
     return {
@@ -713,10 +728,7 @@ const savedClassifier =
           upsertClassifier(classifiers, classifier),
         ),
       ),
-      Notice.Saved({
-        classifier,
-        isNew: Option.isSome(maybeFreshEditor(stepModel)),
-      }),
+      Notice.Saved({ classifier }),
     ),
     commands: [LoadClassifiers()],
     outMessage: OutMessage.RequestedNavigate({ href: listAddress }),
@@ -843,10 +855,13 @@ export const update = (model: Model, message: Message) =>
 
     CompletedLoadClassifiers: ({ classifiers, staleCounts, tests }) =>
       Update.combine(
-        modifyFields(model, {
-          loaded: () => Loaded.Loaded({ classifiers, staleCounts }),
-          tests: () => tests,
-        }),
+        rebuildChildPagesFromNothing(
+          modifyFields(model, {
+            loaded: () => Loaded.Loaded({ classifiers, staleCounts }),
+            tests: () => tests,
+          }),
+          model,
+        ),
         [syncEditor, syncTests, syncHistory],
       ),
 
@@ -883,7 +898,7 @@ export const update = (model: Model, message: Message) =>
           ),
           id,
         ),
-        Notice.Queued({ id, count }),
+        Notice.Queued({ count }),
       ),
     }),
 
@@ -1017,9 +1032,6 @@ export type ViewInputs = Readonly<{
   engine: EngineState
 }>
 
-const AREA_DESCRIPTION =
-  'The questions Robotina answers about every incoming message.'
-
 const TEXT_LINK_CLASS_NAME =
   'font-medium text-primary underline-offset-4 hover:underline'
 
@@ -1048,7 +1060,7 @@ const Section = Schema.Literals([
   'Classifiers',
   'Define new',
   'Run tests',
-  'Test with history',
+  'Test in chats',
 ])
 type Section = typeof Section.Type
 
@@ -1060,7 +1072,7 @@ const sectionOf = (route: ClassifiersRoute): Section =>
     Match.tag('Classifiers', 'ClassifierEdit', () => 'Classifiers'),
     Match.tag('ClassifierNew', () => 'Define new'),
     Match.tag('ClassifierTests', () => 'Run tests'),
-    Match.tag('ClassifierHistory', () => 'Test with history'),
+    Match.tag('ClassifierHistory', () => 'Test in chats'),
     Match.exhaustive,
   )
 
@@ -1069,7 +1081,7 @@ const sectionHref = (section: Section): string =>
     Match.when('Classifiers', () => classifiersRouter()),
     Match.when('Define new', () => classifierNewRouter()),
     Match.when('Run tests', () => classifierTestsHref()),
-    Match.when('Test with history', () => classifierHistoryRouter()),
+    Match.when('Test in chats', () => classifierHistoryRouter()),
     Match.exhaustive,
   )
 
@@ -1079,7 +1091,7 @@ const sectionIcon = (section: Section): Html =>
     Match.when('Classifiers', () => Icon.tags('')),
     Match.when('Define new', () => Icon.plus('')),
     Match.when('Run tests', () => Icon.flaskConical('')),
-    Match.when('Test with history', () => Icon.clock('')),
+    Match.when('Test in chats', () => Icon.clock('')),
     Match.exhaustive,
   )
 
@@ -1123,46 +1135,17 @@ const queuedTitle = (count: number): string =>
     Match.orElse(() => `Updating ${count} answers`),
   )
 
-const queuedDescription = (
-  model: Model,
-  id: ClassifierId,
-  count: number,
-): string =>
-  count === 0
-    ? `Every answer of ${nameOf(model, id)} is up to date.`
-    : `Robotina is answering them again with the new version of ${nameOf(model, id)}.`
-
-/** After a save the person's next question is whether it works, so the notice points at the two ways to find out. */
-const savedDescription = (
-  classifier: Classifier,
-  isNew: boolean,
-  h: HtmlBuilder<Message>,
-): ReadonlyArray<Html | string> => [
-  isNew
-    ? 'New messages get an answer from now on. See if it answers well: '
-    : 'See if it still answers well: ',
-  textLink(
-    classifierTestsHref(Option.some(classifier.id)),
-    isNew ? 'add some tests' : 'run its tests',
-    h,
-  ),
-  ' or ',
-  textLink(classifierHistoryRouter(), 'try it on your past messages', h),
-  '.',
-]
-
 const notice = (model: Model, h: HtmlBuilder<Message>): Html =>
   Option.match(model.maybeNotice, {
     onNone: () => h.empty,
     onSome: current =>
       Notice.match<Html>(current, {
-        Saved: ({ classifier, isNew }) =>
+        Saved: ({ classifier }) =>
           Alert.view(
             {
               role: 'status',
               icon: Icon.check(''),
               title: [`${classifier.name} is saved`],
-              description: savedDescription(classifier, isNew, h),
               action: dismissButton(h),
             },
             h,
@@ -1173,17 +1156,6 @@ const notice = (model: Model, h: HtmlBuilder<Message>): Html =>
               role: 'status',
               icon: Icon.check(''),
               title: ['The Dunder Mifflin examples are ready'],
-              description: [
-                'One classifier of each kind, with their tests. ',
-                textLink(classifierTestsHref(), 'Run the tests', h),
-                ' or ',
-                textLink(
-                  classifierEditRouter({ id: ExampleSet.FIRST_ID }),
-                  'open Department',
-                  h,
-                ),
-                ' to see how one is written. Delete them whenever you like.',
-              ],
               action: dismissButton(h),
             },
             h,
@@ -1198,13 +1170,12 @@ const notice = (model: Model, h: HtmlBuilder<Message>): Html =>
             },
             h,
           ),
-        Queued: ({ id, count }) =>
+        Queued: ({ count }) =>
           Alert.view(
             {
               role: 'status',
               icon: Icon.check(''),
               title: [queuedTitle(count)],
-              description: [queuedDescription(model, id, count)],
               action: dismissButton(h),
             },
             h,
@@ -1259,17 +1230,13 @@ const modelDescription = (
   Option.match(model.maybeDownloaded, {
     onNone: () => [
       isEngineReady(inputs.engine)
-        ? 'Checking which models are downloaded…'
-        : 'Waiting for the engine to say which models are downloaded.',
+        ? 'Checking downloaded models…'
+        : 'Waiting for the engine…',
     ],
     onSome: downloaded =>
       Array.isReadonlyArrayEmpty(downloaded)
         ? ['Download one on the ', modelsLink('Models page', h), '.']
-        : [
-            'The model that answers your questions. kev 0.6B answers in well under a second; kev 4B is more accurate and needs a capable GPU. Download others on the ',
-            modelsLink('Models page', h),
-            '.',
-          ],
+        : ['Download more on the ', modelsLink('Models page', h), '.'],
   })
 
 const modelSelect = (
@@ -1366,7 +1333,7 @@ const advanced = (
 // THE LIST
 
 const staleLine = (count: number): string =>
-  `You changed this question. ${count} past ${count === 1 ? 'message still has its answer' : 'messages still have their answers'} from before.`
+  `${count} ${count === 1 ? 'answer is' : 'answers are'} out of date.`
 
 const rerunButton = (
   classifier: Classifier,
@@ -1536,6 +1503,7 @@ const loadExamplesButton = (model: Model, h: HtmlBuilder<Message>): Html =>
   Button.view(
     {
       variant: 'outline',
+      size: Empty.ACTION_SIZE,
       isDisabled: model.isLoadingExamples,
       ...(model.isLoadingExamples
         ? {}
@@ -1550,49 +1518,23 @@ const loadExamplesButton = (model: Model, h: HtmlBuilder<Message>): Html =>
     h,
   )
 
-const emptyList = (model: Model, h: HtmlBuilder<Message>): Html =>
-  Empty.view(
+/** What the list, Run tests and Test in chats show while there is no classifier. */
+const noClassifiers = (model: Model, h: HtmlBuilder<Message>): Html =>
+  EmptyState.view(
     {
       className: 'border',
-      children: [
-        Empty.header(
+      icon: Icon.tags(''),
+      title: 'No classifiers yet',
+      actions: [
+        EmptyState.link(
           {
-            children: [
-              Empty.media({ variant: 'icon', children: [Icon.tags('')] }, h),
-              Empty.title({ children: ['No classifiers yet'] }, h),
-              Empty.description(
-                {
-                  children: [
-                    'A classifier is a question about your messages, like “Which department is this for?” or “Is this urgent?”. Robotina answers it for every message that comes in.',
-                  ],
-                },
-                h,
-              ),
-            ],
+            href: classifierNewRouter(),
+            icon: Icon.plus(''),
+            label: 'Define your first classifier',
           },
           h,
         ),
-        Empty.content(
-          {
-            children: [
-              h.a(
-                [
-                  h.Href(classifierNewRouter()),
-                  h.Class(Button.className({ variant: 'default' })),
-                ],
-                [Icon.plus(''), 'Define your first classifier'],
-              ),
-              loadExamplesButton(model, h),
-              h.p(
-                [h.Class(Typography.muted)],
-                [
-                  'Not sure where to start? The examples show how it all works.',
-                ],
-              ),
-            ],
-          },
-          h,
-        ),
+        loadExamplesButton(model, h),
       ],
     },
     h,
@@ -1642,11 +1584,21 @@ const listContent = (model: Model, h: HtmlBuilder<Message>): Html =>
     Loading: () => loadingList(h),
     Loaded: ({ classifiers, staleCounts }) =>
       Array.match(classifiers, {
-        onEmpty: () => emptyList(model, h),
+        onEmpty: () => noClassifiers(model, h),
         onNonEmpty: nonEmpty => rows(model, nonEmpty, staleCounts, h),
       }),
     Failed: ({ reason }) => loadFailure(reason, h),
   })
+
+/** The child pages have no notice of their own, so a failed load of the examples shows above the state. */
+const noClassifiersOnChildPage = (
+  model: Model,
+  h: HtmlBuilder<Message>,
+): Html =>
+  h.div(
+    [h.Class('flex flex-col gap-4')],
+    [notice(model, h), noClassifiers(model, h)],
+  )
 
 const hasClassifiers = (model: Model): boolean =>
   Array.isReadonlyArrayNonEmpty(classifiersOf(model))
@@ -1688,10 +1640,7 @@ const notFound = (h: HtmlBuilder<Message>): Html =>
     {
       icon: Icon.triangleAlert(''),
       title: ['This classifier no longer exists'],
-      description: [
-        'It may have been deleted. ',
-        textLink(listAddress, 'See all classifiers', h),
-      ],
+      description: [textLink(listAddress, 'See all classifiers', h)],
     },
     h,
   )
@@ -1730,18 +1679,7 @@ const newPage = (
   h.div(
     [h.Class('flex flex-col gap-4')],
     [
-      h.div(
-        [h.Class('flex flex-col gap-1')],
-        [
-          h.h2([h.Class(Typography.large)], ['Define new']),
-          h.p(
-            [h.Class(Typography.muted)],
-            [
-              'Write a question and the answers it can have. Try it on a message before you save it.',
-            ],
-          ),
-        ],
-      ),
+      h.h2([h.Class(Typography.large)], ['Define new']),
       editorContent(model, inputs, h),
     ],
   )
@@ -1790,7 +1728,10 @@ const testsPage = (
         slotId: 'classifier-tests',
         model: tests,
         view: Tests.view,
-        viewInputs: { engine: inputs.engine },
+        viewInputs: {
+          engine: inputs.engine,
+          toNoClassifiers: () => noClassifiersOnChildPage(model, h),
+        },
         toParentMessage: toTestsMessage,
       }),
     onNone: () => missingContent(model, h),
@@ -1811,6 +1752,7 @@ const historyPage = (
           engine: inputs.engine,
           classification: inputs.classification,
           toChatHref: chatFilteredHref,
+          toNoClassifiers: () => noClassifiersOnChildPage(model, h),
         },
         toParentMessage: toHistoryMessage,
       }),
@@ -1837,13 +1779,7 @@ export const view = Submodel.defineView<Model, Message, ViewInputs>(
     h.div(
       [h.Class('@container flex flex-col gap-6 p-4 md:p-6')],
       [
-        h.div(
-          [h.Class('flex flex-col gap-1')],
-          [
-            h.h1([h.Class(Typography.h4)], ['Classifiers']),
-            h.p([h.Class(Typography.muted)], [AREA_DESCRIPTION]),
-          ],
-        ),
+        h.h1([h.Class(Typography.h4)], ['Classifiers']),
         h.div(
           [
             h.Class(

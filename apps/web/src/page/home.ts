@@ -33,7 +33,7 @@ export const view = (h: HtmlBuilder<Message>): Html =>
                   h.p(
                     [h.Class(Typography.muted)],
                     [
-                      'Pick a language model to chat and draft replies and a decision model to triage your chats. Each one is downloaded once, kept in this browser, and answers without sending your messages anywhere.',
+                      'Models download once and never send your messages anywhere.',
                     ],
                   ),
                 ],

@@ -262,18 +262,14 @@ describe('routes', () => {
         AppRoute.ClassifierTests({ classifier: Option.some('area') }),
         'Run tests',
       ],
-      [
-        'the run over history',
-        AppRoute.ClassifierHistory(),
-        'Test with history',
-      ],
+      ['the run over history', AppRoute.ClassifierHistory(), 'Test in chats'],
     ]
 
     const SECTION_NAMES = [
       'Classifiers',
       'Define new',
       'Run tests',
-      'Test with history',
+      'Test in chats',
     ]
 
     test.each(routes)(
@@ -313,7 +309,7 @@ describe('routes', () => {
           'href',
           '/classifiers/tests',
         ),
-        expect(sectionLink('Test with history')).toHaveAttr(
+        expect(sectionLink('Test in chats')).toHaveAttr(
           'href',
           '/classifiers/history',
         ),
@@ -478,13 +474,13 @@ describe('status icons in the top bar', () => {
     )
   })
 
-  test('the connectivity tooltip explains what offline means', () => {
+  test('the connectivity tooltip names the state', () => {
     scene(
       { update, view },
       given(offlineModel),
       focus(connectivityButton('Offline')),
       anchorTooltip,
-      expect(text('Offline. Downloads wait for a connection.')).toExist(),
+      expect(text('Offline')).toExist(),
     )
   })
 
@@ -527,7 +523,7 @@ describe('status icons in the top bar', () => {
       ),
       focus(engineButton('Engine failed')),
       anchorTooltip,
-      expect(text('Engine failed: no worker. Click to start again.')).toExist(),
+      expect(text('Engine failed: no worker. Click to retry.')).toExist(),
     )
   })
 
@@ -670,11 +666,7 @@ describe('one tab at a time', () => {
       expect(mainNavigation).toExist(),
       ManagedResource.failAcquire(managedResources.tabLock, new TabLockHeld()),
       expect(notice).toExist(),
-      expect(
-        text(
-          'Robotina runs in one tab at a time, so this one stays idle. Use it here and the other tab lets go.',
-        ),
-      ).toExist(),
+      expect(text('Robotina runs in one tab at a time.')).toExist(),
       expect(useHere).not.toBeDisabled(),
       expect(mainNavigation).toBeAbsent(),
     )
@@ -725,7 +717,6 @@ describe('one tab at a time', () => {
         role('heading', { name: 'Robotina cannot run in this tab' }),
       ).toExist(),
       expect(text('This browser has no Web Locks.')).toExist(),
-      expect(text('Reload the page to try again.')).toExist(),
       expect(useHere).toBeAbsent(),
     )
   })

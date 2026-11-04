@@ -59,6 +59,7 @@ import {
   update,
   view,
 } from './page'
+import * as Tests from './tests'
 
 const option = (label: string) => ({
   label,
@@ -192,19 +193,16 @@ describe('the area', () => {
         AppRoute.ClassifierTests({ classifier: Option.some('area') }),
         'Run tests',
       ],
-      ['the history', historyRoute, 'Test with history'],
+      ['the history', historyRoute, 'Test in chats'],
     ]
 
   test.each(everyRoute)(
-    'has the heading, its description and the second sidebar on %s',
+    'has the heading and the second sidebar on %s',
     (_name, route) => {
       scene(
         { update, view: sceneAt(route) },
         given(enterRoute(withLoaded([area]), route).model),
         expect(role('heading', { name: 'Classifiers', level: 1 })).toExist(),
-        expect(
-          text('The questions Robotina answers about every incoming message.'),
-        ).toExist(),
         expect(sectionNav).toExist(),
         expectAll(
           all.selector('nav[aria-label="Classifiers sections"] a'),
@@ -220,7 +218,7 @@ describe('the area', () => {
       expect(sectionLink('Classifiers')).toHaveAttr('href', '/classifiers'),
       expect(sectionLink('Define new')).toHaveAttr('href', '/classifiers/new'),
       expect(sectionLink('Run tests')).toHaveAttr('href', '/classifiers/tests'),
-      expect(sectionLink('Test with history')).toHaveAttr(
+      expect(sectionLink('Test in chats')).toHaveAttr(
         'href',
         '/classifiers/history',
       ),
@@ -230,12 +228,7 @@ describe('the area', () => {
   test.each(everyRoute)(
     'marks the item of %s as the current one, and only that',
     (_name, route, current) => {
-      const names = [
-        'Classifiers',
-        'Define new',
-        'Run tests',
-        'Test with history',
-      ]
+      const names = ['Classifiers', 'Define new', 'Run tests', 'Test in chats']
 
       scene(
         { update, view: sceneAt(route) },
@@ -378,21 +371,12 @@ describe('the list', () => {
     scene(
       { update, view: sceneView() },
       given(loaded),
-      expect(
-        inRow(
-          'Área',
-          text(
-            'You changed this question. 312 past messages still have their answers from before.',
-          ),
-        ),
-      ).toExist(),
+      expect(inRow('Área', text('312 answers are out of date.'))).toExist(),
       expect(
         inRow('Área', role('button', { name: 'Update the answers of Área' })),
       ).toBeEnabled(),
       expect(inRow('Área', text('Update answers'))).toExist(),
-      expect(
-        inRow('Urgente', text(/still have their answers? from before/)),
-      ).not.toExist(),
+      expect(inRow('Urgente', text(/out of date/))).not.toExist(),
       expect(
         inRow('Urgente', role('button', { name: /Update the answers/ })),
       ).not.toExist(),
@@ -400,18 +384,11 @@ describe('the list', () => {
     )
   })
 
-  test('says message, not messages, for one', () => {
+  test('says answer, not answers, for one', () => {
     scene(
       { update, view: sceneView() },
       given(withLoaded([area], { area: 1 })),
-      expect(
-        inRow(
-          'Área',
-          text(
-            'You changed this question. 1 past message still has its answer from before.',
-          ),
-        ),
-      ).toExist(),
+      expect(inRow('Área', text('1 answer is out of date.'))).toExist(),
     )
   })
 
@@ -443,7 +420,7 @@ describe('an empty list', () => {
       { update, view: sceneView() },
       given(withLoaded([])),
       expect(text('No classifiers yet')).toExist(),
-      expect(text(/A classifier is a question about your messages/)).toExist(),
+      expect(text(/A classifier is a question/)).not.toExist(),
       expectAll(
         all.role('link', { name: 'Define your first classifier' }),
       ).toHaveCount(1),
@@ -516,9 +493,7 @@ describe('the status line', () => {
     scene(
       { update, view: statusView(ClassificationState.Idle()) },
       given(withLoaded([area])),
-      expect(
-        text('Up to date. New messages are answered as they arrive.'),
-      ).toExist(),
+      expect(text('Up to date.')).toExist(),
       expect(text('Idle')).not.toExist(),
     )
   })
@@ -542,11 +517,7 @@ describe('the status line', () => {
         view: statusView(ClassificationState.Off({ reason: NO_CLASSIFIER })),
       },
       given(withLoaded([area])),
-      expect(
-        text(
-          'Every classifier is off, so new messages are not being answered.',
-        ),
-      ).toExist(),
+      expect(text('Every classifier is off.')).toExist(),
       expect(role('link', { name: 'Download kev 0.6B' })).not.toExist(),
     )
   })
@@ -558,7 +529,7 @@ describe('the status line', () => {
         view: statusView(ClassificationState.Off({ reason: 'starting' })),
       },
       given(withLoaded([area])),
-      expect(text('Getting ready to answer your messages…')).toExist(),
+      expect(text('Getting ready…')).toExist(),
     )
   })
 
@@ -687,13 +658,8 @@ describe('the update button', () => {
         RequeueStale,
         Message.CompletedRequeueStale({ id: 'area', count: 312 }),
       ),
-      expect(
-        inRow('Área', text(/still have their answers from before/)),
-      ).not.toExist(),
+      expect(inRow('Área', text(/out of date/))).not.toExist(),
       expect(text('Updating 312 answers')).toExist(),
-      expect(
-        text('Robotina is answering them again with the new version of Área.'),
-      ).toExist(),
     )
   })
 
@@ -702,8 +668,7 @@ describe('the update button', () => {
       { update, view: sceneView() },
       given(
         modifyFields(stale, {
-          maybeNotice: () =>
-            Option.some(Notice.Queued({ id: 'area', count: 1 })),
+          maybeNotice: () => Option.some(Notice.Queued({ count: 1 })),
         }),
       ),
       expect(text('Updating 1 answer')).toExist(),
@@ -720,7 +685,6 @@ describe('the update button', () => {
         Message.CompletedRequeueStale({ id: 'area', count: 0 }),
       ),
       expect(text('Nothing to update')).toExist(),
-      expect(text('Every answer of Área is up to date.')).toExist(),
     )
   })
 
@@ -734,9 +698,7 @@ describe('the update button', () => {
         Message.FailedRequeueStale({ id: 'area', reason: 'disk full' }),
       ),
       expect(text('Could not re-run Área. disk full')).toExist(),
-      expect(
-        inRow('Área', text(/still have their answers from before/)),
-      ).toExist(),
+      expect(inRow('Área', text(/out of date/))).toExist(),
       expect(rerun).toBeEnabled(),
     )
   })
@@ -746,8 +708,7 @@ describe('the update button', () => {
       { update, view: sceneView() },
       given(
         modifyFields(stale, {
-          maybeNotice: () =>
-            Option.some(Notice.Queued({ id: 'area', count: 1 })),
+          maybeNotice: () => Option.some(Notice.Queued({ count: 1 })),
         }),
       ),
       expect(text('Updating 1 answer')).toExist(),
@@ -770,40 +731,17 @@ describe('the notices of the list', () => {
       maybeNotice: () => Option.some(notice),
     })
 
-  test('a new classifier that was saved says it answers from now on and links to its tests and to the history', () => {
+  test('a classifier that was saved is named, new or edited', () => {
     scene(
       { update, view: sceneView() },
-      given(withNotice(Notice.Saved({ classifier: fresh, isNew: true }))),
+      given(withNotice(Notice.Saved({ classifier: fresh }))),
       expect(role('status', { name: /Nuevo is saved/ })).toExist(),
       expect(text('Nuevo is saved')).toExist(),
-      expect(text(/New messages get an answer from now on/)).toExist(),
-      expect(role('link', { name: 'add some tests' })).toHaveAttr(
-        'href',
-        '/classifiers/tests?classifier=fresh',
-      ),
-      expect(role('link', { name: 'try it on your past messages' })).toHaveAttr(
-        'href',
-        '/classifiers/history',
-      ),
-      expect(role('link', { name: 'run its tests' })).not.toExist(),
     )
-  })
-
-  test('an edited classifier that was saved links to its tests and to the history', () => {
     scene(
       { update, view: sceneView() },
-      given(withNotice(Notice.Saved({ classifier: area, isNew: false }))),
+      given(withNotice(Notice.Saved({ classifier: area }))),
       expect(text('Área is saved')).toExist(),
-      expect(text(/See if it still answers well/)).toExist(),
-      expect(role('link', { name: 'run its tests' })).toHaveAttr(
-        'href',
-        '/classifiers/tests?classifier=area',
-      ),
-      expect(role('link', { name: 'try it on your past messages' })).toHaveAttr(
-        'href',
-        '/classifiers/history',
-      ),
-      expect(role('link', { name: 'add some tests' })).not.toExist(),
     )
   })
 
@@ -827,7 +765,7 @@ describe('the notices of the list', () => {
   test('each goes away when dismissed', () => {
     scene(
       { update, view: sceneView() },
-      given(withNotice(Notice.Saved({ classifier: area, isNew: false }))),
+      given(withNotice(Notice.Saved({ classifier: area }))),
       expect(text('Área is saved')).toExist(),
       click(role('button', { name: 'Dismiss' })),
       expect(text('Área is saved')).not.toExist(),
@@ -888,10 +826,6 @@ describe('the notices of the list', () => {
       { update, view: sceneAt(listRoute) },
       given(enterRoute(afterSave, listRoute).model),
       expect(text('Área nueva is saved')).toExist(),
-      expect(role('link', { name: 'run its tests' })).toHaveAttr(
-        'href',
-        '/classifiers/tests?classifier=area',
-      ),
     )
   })
 })
@@ -899,7 +833,7 @@ describe('the notices of the list', () => {
 describe('the other pages', () => {
   const testsHeading = role('heading', { name: 'Run tests', level: 2 })
   const historyHeading = role('heading', {
-    name: 'Test with history',
+    name: 'Test in chats',
     level: 2,
   })
 
@@ -932,13 +866,84 @@ describe('the other pages', () => {
     )
   })
 
-  test('the history route shows the Test with history page once the list is read', () => {
+  test('the history route shows the Test in chats page once the list is read', () => {
     scene(
       { update, view: sceneAt(historyRoute) },
       given(enterRoute(withLoaded([area, urgent]), historyRoute).model),
       expect(historyHeading).toExist(),
       expect(testsHeading).not.toExist(),
       expectAll(rows).toBeEmpty(),
+    )
+  })
+
+  const noClassifierRoutes = [
+    ['the list', listRoute],
+    ['Run tests', testsRoute],
+    ['Test in chats', historyRoute],
+  ] as const
+
+  test.each(noClassifierRoutes)(
+    'shows the same state with no classifier on %s, with a way to define one and to load the examples',
+    (_name, route) => {
+      scene(
+        { update, view: sceneAt(route) },
+        given(enterRoute(withLoaded([]), route).model),
+        expect(text('No classifiers yet')).toExist(),
+        expect(
+          role('link', { name: 'Define your first classifier' }),
+        ).toHaveAttr('href', '/classifiers/new'),
+        expect(
+          role('button', { name: 'Load the Dunder Mifflin examples' }),
+        ).toExist(),
+        expect(text('Every classifier is off')).not.toExist(),
+      )
+    },
+  )
+
+  test('loading the examples from Run tests fills the page', () => {
+    scene(
+      { update, view: sceneAt(testsRoute) },
+      given(enterRoute(withLoaded([]), testsRoute).model),
+      click(role('button', { name: 'Load the Dunder Mifflin examples' })),
+      Command.resolve(LoadExamples, Message.CompletedLoadExamples()),
+      Command.resolve(
+        LoadClassifiers,
+        Message.CompletedLoadClassifiers({
+          classifiers: ExampleSet.build(0).classifiers,
+          staleCounts: {},
+          tests: ExampleSet.build(0).tests,
+        }),
+      ),
+      Command.resolve(
+        Tests.LoadTests,
+        Tests.Message.CompletedLoadTests({ tests: ExampleSet.build(0).tests }),
+      ),
+      Command.resolve(
+        Tests.LoadSettings,
+        Tests.Message.CompletedLoadSettings({
+          business: '',
+          maybeGeneratorModelId: Option.none(),
+        }),
+      ),
+      expect(text('No classifiers yet')).not.toExist(),
+      expect(testsHeading).toExist(),
+      expect(role('button', { name: 'Add a test' })).toExist(),
+      expectAll(all.role('row')).not.toHaveCount(0),
+    )
+  })
+
+  test('a failed load of the examples shows on the page it was asked from', () => {
+    scene(
+      { update, view: sceneAt(historyRoute) },
+      given(enterRoute(withLoaded([]), historyRoute).model),
+      click(role('button', { name: 'Load the Dunder Mifflin examples' })),
+      Command.resolve(
+        LoadExamples,
+        Message.FailedLoadExamples({ reason: 'disk full' }),
+      ),
+      expect(text('Something went wrong')).toExist(),
+      expect(text('Could not load the examples. disk full')).toExist(),
+      expect(text('No classifiers yet')).toExist(),
     )
   })
 
@@ -988,7 +993,6 @@ describe('the editor routes', () => {
       { update, view: sceneAt(newRoute) },
       given(enterRoute(init(), newRoute).model),
       expect(role('heading', { name: 'Define new' })).toExist(),
-      expect(text(/Write a question and the answers it can have/)).toExist(),
       expectAll(backLinks).toHaveCount(1),
       expect(text('No classifiers yet')).not.toExist(),
       expectAll(skeletons).toBeEmpty(),
@@ -1274,7 +1278,7 @@ describe('the examples', () => {
     loaded: () => Loaded.Loaded({ classifiers: [], staleCounts: {} }),
   })
 
-  test('the empty list offers them, and the notice says where to look', () => {
+  test('the empty list offers them, and the notice says they are ready', () => {
     scene(
       { update, view: sceneView() },
       given(empty),
@@ -1292,14 +1296,6 @@ describe('the examples', () => {
         }),
       ),
       expect(text('The Dunder Mifflin examples are ready')).toExist(),
-      expect(role('link', { name: 'Run the tests' })).toHaveAttr(
-        'href',
-        '/classifiers/tests',
-      ),
-      expect(role('link', { name: 'open Department' })).toHaveAttr(
-        'href',
-        '/classifiers/example-department',
-      ),
       expect(
         role('button', { name: 'Load the Dunder Mifflin examples' }),
       ).not.toExist(),

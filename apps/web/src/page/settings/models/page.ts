@@ -587,14 +587,7 @@ const tabContent = (
 const heading = (
   kind: ModelCatalogue.ModelKind,
   h: HtmlBuilder<Message>,
-): Html =>
-  h.div(
-    [h.Class('flex flex-col gap-1')],
-    [
-      h.h2([h.Class(Typography.large)], [ModelCatalogue.kindLabel(kind)]),
-      h.p([h.Class(Typography.muted)], [ModelCatalogue.kindDescription(kind)]),
-    ],
-  )
+): Html => h.h2([h.Class(Typography.large)], [ModelCatalogue.kindLabel(kind)])
 
 const engineLine = (engine: EngineState, h: HtmlBuilder<Message>): Html =>
   EngineState.match<Html>(engine, {
@@ -671,7 +664,7 @@ const storageLine = (model: Model, h: HtmlBuilder<Message>): Html =>
       Icon.hardDrive('size-3.5 shrink-0'),
       h.span(
         [h.Class('font-medium text-foreground')],
-        [`Models use ${formatBytes(storageTotal(model))} on this device`],
+        [`Models use ${formatBytes(storageTotal(model))}`],
       ),
       ...quotaLabel(model.maybeStorageEstimate, h),
     ],
@@ -688,9 +681,6 @@ const offlineNotice = (
           role: 'status',
           icon: Icon.wifiOff(''),
           title: ["You're offline"],
-          description: [
-            'Downloaded models still work; new downloads wait for a connection.',
-          ],
         },
         h,
       )
