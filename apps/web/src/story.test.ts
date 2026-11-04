@@ -11,6 +11,7 @@ import { Menu } from '@robotina/ui'
 import { EngineState } from './ai/engine'
 import { FIXTURE_CLASSIFIERS } from './classification/fixture'
 import { decode as decodeJid } from './domain/chatJid'
+import * as ClassificationRun from './domain/classificationRun'
 import { ClassificationState } from './domain/classificationState'
 import { Ownership } from './domain/ownership'
 import { ConnectionSnapshot, Link, SessionState } from './domain/session'
@@ -21,8 +22,10 @@ import { Message } from './message'
 import type { Model } from './model'
 import * as ChatArea from './page/chat/page'
 import * as Classifiers from './page/classifiers/page'
+import * as Dashboard from './page/dashboard/page'
 import * as Settings from './page/settings/page'
 import { AppRoute, type ClassifiersRoute } from './route'
+import { subscriptions } from './subscription'
 import {
   EvictOtherTab,
   ForgetAccount,
@@ -67,6 +70,7 @@ const startingModel: Model = {
   database: DatabaseState.Starting(),
   session: SessionState.Idle(),
   shell: Shell.init({ isCollapsed: false }),
+  dashboard: Dashboard.init(),
   maybeSettings: Option.none(),
   maybeClassifiers: Option.none(),
   chat: ChatArea.init(),
@@ -78,6 +82,12 @@ const readyModel: Model = modifyFields(startingModel, {
 
 const failedModel: Model = modifyFields(startingModel, {
   engine: () => EngineState.Failed({ reason: 'worker did not answer' }),
+})
+
+const dashboardAnswers = Dashboard.Message.CompletedLoadAnswers({
+  range: ClassificationRun.DEFAULT_RANGE,
+  classifiers: [],
+  answers: [],
 })
 
 const languageRoute = AppRoute.SettingsModels({ kind: 'language' })
@@ -624,7 +634,10 @@ describe('database and session', () => {
           SessionState.Connecting({ attempt: 1 }),
         )
       }),
-      Command.expectNone(),
+      Command.expectExact(
+        Dashboard.LoadAnswers({ range: ClassificationRun.DEFAULT_RANGE }),
+      ),
+      Command.resolve(Dashboard.LoadAnswers, dashboardAnswers),
     )
   })
 
@@ -1191,6 +1204,7 @@ describe('one tab at a time', () => {
         )
         expect(wantsSession(model)).toBe(true)
       }),
+      Command.resolve(Dashboard.LoadAnswers, dashboardAnswers),
     )
   })
 
@@ -1550,5 +1564,90 @@ describe('the chat list filter in the address', () => {
 
     expect(unknownClassifier.model.chat.list.classifierFilters).toEqual([])
     expect(unknownTarget.model.chat.list.classifierFilters).toEqual([])
+  })
+})
+
+describe('the dashboard', () => {
+  const opened: Model = modifyFields(startingModel, {
+    database: () => DatabaseState.Ready({ link: Link.Unlinked() }),
+  })
+
+  const settingsRoute = AppRoute.SettingsWhatsApp()
+
+  test('is read when it is entered and the database can answer', () => {
+    const entered = enterRoute(
+      modifyFields(opened, { route: () => settingsRoute }),
+      AppRoute.Home(),
+    )
+
+    expect(entered.model.route).toStrictEqual(AppRoute.Home())
+    expect(commandNames(entered.commands)).toStrictEqual(['LoadAnswers'])
+  })
+
+  test('waits for the database when it is entered before that opens', () => {
+    expect(
+      commandNames(enterRoute(startingModel, AppRoute.Home()).commands),
+    ).toStrictEqual([])
+  })
+
+  test('is read when the database opens under it, and not from another page', () => {
+    const shown = update(
+      enterRoute(startingModel, AppRoute.Home()).model,
+      Message.StartedDatabase({ link: Link.Unlinked() }),
+    )
+    const elsewhere = update(
+      enterRoute(startingModel, AppRoute.NotFound({ path: '/nowhere' })).model,
+      Message.StartedDatabase({ link: Link.Unlinked() }),
+    )
+
+    expect(commandNames(shown.commands)).toContain('LoadAnswers')
+    expect(commandNames(elsewhere.commands)).not.toContain('LoadAnswers')
+  })
+
+  test('follows the settled verdicts only while it is shown and the database is ready', () => {
+    const isFollowing = (current: Model): boolean =>
+      Option.isSome(
+        subscriptions.newAnswers.modelToDependencies(current).maybeDependencies,
+      )
+
+    expect(isFollowing(opened)).toBe(true)
+    expect(isFollowing(startingModel)).toBe(false)
+    expect(
+      isFollowing(modifyFields(opened, { route: () => settingsRoute })),
+    ).toBe(false)
+  })
+
+  test('keeps its range and what it read across visits', () => {
+    const range = ClassificationRun.Range.All()
+    const chosen = update(
+      enterRoute(opened, AppRoute.Home()).model,
+      Message.GotDashboardMessage({
+        message: Dashboard.Message.SelectedRange({
+          key: ClassificationRun.rangeKey(range),
+        }),
+      }),
+    )
+    const answered = update(
+      chosen.model,
+      Message.GotDashboardMessage({
+        message: Dashboard.Message.CompletedLoadAnswers({
+          range,
+          classifiers: [],
+          answers: [],
+        }),
+      }),
+    )
+    const away = enterRoute(
+      answered.model,
+      AppRoute.NotFound({ path: '/nowhere' }),
+    )
+    const back = enterRoute(away.model, AppRoute.Home())
+
+    expect(back.model.dashboard.range).toStrictEqual(range)
+    expect(back.model.dashboard.results).toStrictEqual(
+      answered.model.dashboard.results,
+    )
+    expect(commandNames(away.commands)).toStrictEqual([])
+    expect(commandNames(back.commands)).toStrictEqual(['LoadAnswers'])
   })
 })

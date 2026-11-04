@@ -8,7 +8,7 @@ import { Message } from './message'
 import type { Model } from './model'
 import * as ChatArea from './page/chat/page'
 import * as Classifiers from './page/classifiers/page'
-import * as Home from './page/home'
+import * as Dashboard from './page/dashboard/page'
 import * as NotFound from './page/notFound'
 import * as OtherTab from './page/otherTab'
 import * as Settings from './page/settings/page'
@@ -55,7 +55,7 @@ const documentTitle = (route: AppRoute): string =>
 
 const pageTitle = (route: AppRoute): string =>
   Match.value(route).pipe(
-    Match.tag('Home', () => 'Home'),
+    Match.tag('Home', () => 'Dashboard'),
     Match.tag(
       'Settings',
       'SettingsModels',
@@ -135,6 +135,18 @@ const classifiers = (
       }),
   })
 
+const dashboard = (model: Model, h: HtmlBuilder<Message>): Html =>
+  h.submodel({
+    slotId: 'dashboard',
+    model: model.dashboard,
+    view: Dashboard.view,
+    viewInputs: {
+      database: model.database,
+      classification: model.classification,
+    },
+    toParentMessage: message => Message.GotDashboardMessage({ message }),
+  })
+
 const chat = (model: Model, route: ChatRoute, h: HtmlBuilder<Message>): Html =>
   h.submodel({
     slotId: 'chat',
@@ -151,7 +163,7 @@ const chat = (model: Model, route: ChatRoute, h: HtmlBuilder<Message>): Html =>
 const page = (model: Model, h: HtmlBuilder<Message>): Html =>
   Match.value(model.route).pipe(
     Match.tagsExhaustive({
-      Home: () => Home.view(h),
+      Home: () => dashboard(model, h),
       Settings: route => settings(model, route, h),
       SettingsModels: route => settings(model, route, h),
       SettingsWhatsApp: route => settings(model, route, h),

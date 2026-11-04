@@ -5,8 +5,16 @@ import type { MessageStore, MessageStoreError } from '@robotina/whatsapp'
 import type { ChatJid, ChatKind } from '../domain/chatJid'
 import { type ChatMessage, fromStored } from '../domain/chatMessage'
 import { isEligible } from '../domain/classificationInput'
+import * as ClassificationRun from '../domain/classificationRun'
+import type { Classifier } from '../domain/classifier'
 import * as Directory from '../domain/directory'
-import { type Job, jobKeyOf, jobOfMessage } from './store'
+import {
+  type ClassificationStoreError,
+  type ClassificationStoreService,
+  type Job,
+  jobKeyOf,
+  jobOfMessage,
+} from './store'
 
 /**
  * The messages a run over history scores: every eligible message (incoming,
@@ -91,6 +99,24 @@ export const jobsSince = (
   Effect.forEach(jidsOf(directory), jid =>
     jobsOfJid(messages, jid, since),
   ).pipe(Effect.map(Array.flatten))
+
+/** How each classifier answered the messages since `since`, at its current version. */
+export const answersSince = (
+  store: ClassificationStoreService,
+  classifiers: ReadonlyArray<Classifier>,
+  since: number,
+): Effect.Effect<
+  ReadonlyArray<ClassificationRun.Answers>,
+  ClassificationStoreError
+> =>
+  Effect.forEach(classifiers, classifier =>
+    store.labelCounts(classifier.id, classifier.version, since).pipe(
+      Effect.map(counts => ({
+        classifierId: classifier.id,
+        buckets: ClassificationRun.distribution(counts, classifier.kind),
+      })),
+    ),
+  )
 
 /**
  * The jobs that at least one classifier has not scored: a job drops out only

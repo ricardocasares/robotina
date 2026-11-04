@@ -5,10 +5,12 @@ import {
   ManagedResource,
   Mount,
   Subscription,
+  all,
   click,
   expect,
   focus,
   given,
+  nth,
   role,
   scene,
   selector,
@@ -37,6 +39,7 @@ import { managedResources } from './managedResource'
 import { Message } from './message'
 import type { Model } from './model'
 import * as ChatArea from './page/chat/page'
+import * as Dashboard from './page/dashboard/page'
 import { AppRoute } from './route'
 import { EvictOtherTab, NavigateInternal, enterRoute, update } from './update'
 import { view } from './view'
@@ -92,6 +95,7 @@ const startingModel: Model = {
   database: DatabaseState.Starting(),
   session: SessionState.Idle(),
   shell: Shell.init({ isCollapsed: false }),
+  dashboard: Dashboard.init(),
   maybeSettings: Option.none(),
   maybeClassifiers: Option.none(),
   chat: ChatArea.init(),
@@ -107,19 +111,25 @@ const modelsModel: Model = enterRoute(
 ).model
 
 describe('routes', () => {
-  test('the home route shows the welcome card and a link to the models', () => {
+  test('the home route shows the dashboard', () => {
+    scene(
+      { update, view },
+      given(startingModel),
+      expect(role('heading', { name: 'Dashboard' })).toExist(),
+      expect(role('combobox', { name: 'Messages from' })).toExist(),
+      expect(role('status', { name: 'Loading the answers' })).toExist(),
+      expect(role('navigation', { name: 'Main' })).toExist(),
+      expect(role('button', { name: 'Theme' })).toExist(),
+    )
+  })
+
+  test('the dashboard is the first destination of the sidebar', () => {
     scene(
       { update, view },
       given(startingModel),
       expect(
-        role('heading', { name: 'Robotina runs its models in your browser' }),
-      ).toExist(),
-      expect(role('link', { name: 'Choose models' })).toHaveAttr(
-        'href',
-        '/settings/models/language',
-      ),
-      expect(role('navigation', { name: 'Main' })).toExist(),
-      expect(role('button', { name: 'Theme' })).toExist(),
+        within(role('navigation', { name: 'Main' }), nth(all.role('link'), 0)),
+      ).toHaveAttr('href', '/'),
     )
   })
 
@@ -127,7 +137,10 @@ describe('routes', () => {
     scene(
       { update, view },
       given(startingModel),
-      expect(role('link', { name: 'Home' })).toHaveAttr('aria-current', 'page'),
+      expect(role('link', { name: 'Dashboard' })).toHaveAttr(
+        'aria-current',
+        'page',
+      ),
       expect(role('link', { name: 'Settings' })).toHaveAttr(
         'href',
         '/settings/models/language',
@@ -408,7 +421,7 @@ describe('shell', () => {
         Shell.Message.CompletedSaveCollapsed(),
       ),
       expect(role('button', { name: 'Expand sidebar' })).toExist(),
-      expect(role('link', { name: 'Home' })).toExist(),
+      expect(role('link', { name: 'Dashboard' })).toExist(),
       click(role('button', { name: 'Expand sidebar' })),
       Command.expectExact(Shell.SaveCollapsed({ isCollapsed: false })),
       Command.resolve(
@@ -649,7 +662,7 @@ describe('the unread badge', () => {
         Shell.Message.CompletedSaveCollapsed(),
       ),
       expect(role('link', { name: 'Chat, 5 unread' })).toExist(),
-      expect(role('link', { name: 'Home' })).toExist(),
+      expect(role('link', { name: 'Dashboard' })).toExist(),
     )
   })
 })

@@ -13,6 +13,7 @@ import { Message } from './message'
 import type { Model } from './model'
 import * as ChatArea from './page/chat/page'
 import * as Classifiers from './page/classifiers/page'
+import * as Dashboard from './page/dashboard/page'
 import * as Settings from './page/settings/page'
 import { Database, type DatabaseService } from './whatsapp/database'
 import { SessionEvent, toSessionEvent } from './whatsapp/events'
@@ -73,6 +74,19 @@ const classifiersSubscriptions = Subscription.lift(Classifiers.subscriptions)<
   toParentMessage: message => Message.GotClassifiersMessage({ message }),
   when: {
     runProgress: model => model.database._tag === 'Ready',
+  },
+})
+
+/** The dashboard follows the settled verdicts only while it is shown, so the rest of the app pays nothing for its reads. */
+const dashboardSubscriptions = Subscription.lift(Dashboard.subscriptions)<
+  Model,
+  Message
+>({
+  read: model => Option.some(model.dashboard),
+  toParentMessage: message => Message.GotDashboardMessage({ message }),
+  when: {
+    newAnswers: model =>
+      model.route._tag === 'Home' && model.database._tag === 'Ready',
   },
 })
 
@@ -223,6 +237,7 @@ const classification = Subscription.make<
 export const subscriptions = Subscription.aggregate(
   systemTheme,
   connectivity,
+  dashboardSubscriptions,
   settingsSubscriptions,
   classifiersSubscriptions,
   tabLock,

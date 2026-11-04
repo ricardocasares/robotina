@@ -14,6 +14,7 @@ import * as Shell from './layout/shell'
 import { Message } from './message'
 import type { Model } from './model'
 import * as ChatArea from './page/chat/page'
+import * as Dashboard from './page/dashboard/page'
 import { AppRoute, urlToAppRoute } from './route'
 import { enterRoute } from './update'
 import { type DatabaseService, DatabaseState } from './whatsapp/database'
@@ -62,6 +63,7 @@ export const init: Runtime.RoutingApplicationInit<
     database: DatabaseState.Starting(),
     session: SessionState.Idle(),
     shell: Shell.init(flags.shell),
+    dashboard: Dashboard.init(),
     maybeSettings: Option.none(),
     maybeClassifiers: Option.none(),
     chat: ChatArea.init(),

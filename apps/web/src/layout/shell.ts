@@ -37,9 +37,9 @@ import { mark } from './logo'
  * The app frame: a sidebar in the `sidebar-*` tokens that collapses to an
  * icon rail, a top bar, and a slot for the page. Below 768px the sidebar
  * leaves the layout and opens as a Dialog sheet from the left. The sidebar
- * holds the brand and the `Nav` of destinations, Chat first with the
- * inbox's unread total as a badge on its right (the collapsed rail puts the
- * count in the link's label instead). The top bar holds the page title and,
+ * holds the brand and the `Nav` of destinations, the Dashboard first and Chat
+ * with the inbox's unread total as a badge on its right (the collapsed rail
+ * puts the count in the link's label instead). The top bar holds the page title and,
  * on the right, two status icon buttons (connectivity and the
  * engine, each the trigger of a `Tooltip` with the longer text) followed by
  * the header actions.
@@ -57,7 +57,12 @@ import { mark } from './logo'
 
 // DOMAIN
 
-const Destination = Schema.Literals(['Chat', 'Home', 'Classifiers', 'Settings'])
+const Destination = Schema.Literals([
+  'Dashboard',
+  'Chat',
+  'Classifiers',
+  'Settings',
+])
 type Destination = typeof Destination.Type
 
 const DESTINATIONS: ReadonlyArray<Destination> = Destination.literals
@@ -253,8 +258,8 @@ const NAV_ITEM_CLASS_NAME =
 
 const destinationHref = (destination: Destination): string =>
   Match.value(destination).pipe(
+    Match.when('Dashboard', () => homeRouter()),
     Match.when('Chat', () => chatListHref()),
-    Match.when('Home', () => homeRouter()),
     Match.when('Classifiers', () => classifiersRouter()),
     Match.when('Settings', () => settingsModelsRouter({ kind: DEFAULT_KIND })),
     Match.exhaustive,
@@ -263,8 +268,8 @@ const destinationHref = (destination: Destination): string =>
 const destinationIcon = (destination: Destination): Html =>
   Match.value(destination).pipe(
     Match.withReturnType<Html>(),
+    Match.when('Dashboard', () => Icon.layoutDashboard('')),
     Match.when('Chat', () => Icon.messageCircle('')),
-    Match.when('Home', () => Icon.house('')),
     Match.when('Classifiers', () => Icon.tags('')),
     Match.when('Settings', () => Icon.settings('')),
     Match.exhaustive,
@@ -277,10 +282,10 @@ const destinationCount = (
 ): Option.Option<number> =>
   Match.value(destination).pipe(
     Match.withReturnType<Option.Option<number>>(),
+    Match.when('Dashboard', () => Option.none()),
     Match.when('Chat', () =>
       unreadCount > 0 ? Option.some(unreadCount) : Option.none(),
     ),
-    Match.when('Home', () => Option.none()),
     Match.when('Classifiers', () => Option.none()),
     Match.when('Settings', () => Option.none()),
     Match.exhaustive,
@@ -321,11 +326,11 @@ const isCurrentDestination = (
   route: AppRoute,
 ): boolean =>
   Match.value(destination).pipe(
+    Match.when('Dashboard', () => route._tag === 'Home'),
     Match.when(
       'Chat',
       () => route._tag === 'Chat' || route._tag === 'ChatThread',
     ),
-    Match.when('Home', () => route._tag === 'Home'),
     Match.when('Classifiers', () => Schema.is(ClassifiersRoute)(route)),
     Match.when('Settings', () => Schema.is(SettingsRoute)(route)),
     Match.exhaustive,
@@ -444,7 +449,9 @@ const sheet = (
           {
             attributes: description,
             className: 'sr-only',
-            children: ['Move between Chat, Home, Classifiers and Settings.'],
+            children: [
+              'Move between Dashboard, Chat, Classifiers and Settings.',
+            ],
           },
           h,
         ),

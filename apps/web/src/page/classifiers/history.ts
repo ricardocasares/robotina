@@ -9,7 +9,6 @@ import {
   Stream,
   String,
   SubscriptionRef,
-  pipe,
 } from 'effect'
 import {
   Command,
@@ -26,35 +25,35 @@ import { modifyFields } from 'foldkit/struct'
 import {
   Alert,
   Button,
-  Card,
   Icon,
   Progress,
-  Select,
   Skeleton,
   Spinner,
-  Tint,
   Typography,
 } from '@robotina/ui'
 import type { MessageStoreError } from '@robotina/whatsapp'
 
 import { EngineState } from '../../ai/engine'
-import { jobsSince, unansweredBy } from '../../classification/history'
+import {
+  answersSince,
+  jobsSince,
+  unansweredBy,
+} from '../../classification/history'
 import { ClassificationStoreError, type Job } from '../../classification/store'
 import * as ClassificationRun from '../../domain/classificationRun'
 import { ClassificationState } from '../../domain/classificationState'
 import {
   Classifier,
   ClassifierId,
-  Kind,
   byName,
   enabledOf,
 } from '../../domain/classifier'
-import * as ClassifierColor from '../../domain/classifierColor'
-import { Target } from '../../domain/classifierFilter'
+import type { Target } from '../../domain/classifierFilter'
 import { clock, longDate } from '../../domain/messageTime'
 import * as EmptyState from '../../layout/emptyState'
 import { classifiersRouter } from '../../route'
 import { Database, type DatabaseService } from '../../whatsapp/database'
+import * as Answers from './answers'
 import * as Status from './status'
 
 /**
@@ -296,16 +295,7 @@ export const LoadResults = Command.define('LoadResults', {
     Effect.gen(function* () {
       const { classification } = yield* Database.get
       const since = ClassificationRun.sinceOf(range, yield* nowSeconds)
-      const results = yield* Effect.forEach(classifiers, classifier =>
-        classification
-          .labelCounts(classifier.id, classifier.version, since)
-          .pipe(
-            Effect.map(counts => ({
-              classifierId: classifier.id,
-              buckets: ClassificationRun.distribution(counts, classifier.kind),
-            })),
-          ),
-      )
+      const results = yield* answersSince(classification, classifiers, since)
 
       return Message.CompletedLoadResults({ range, results })
     }).pipe(
@@ -645,11 +635,6 @@ const NOTE_CLASS_NAME = 'text-xs/relaxed text-muted-foreground'
 
 const FAILURE_CLASS_NAME = 'text-xs/relaxed text-destructive'
 
-const ROW_LINK_CLASS_NAME =
-  'block rounded-md px-2 py-1.5 outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/30'
-
-const PERCENT = 100
-
 const RANGE_ID = 'classifier-history-range'
 
 const RUN_PROGRESS_ID = 'classifier-history-progress'
@@ -662,27 +647,6 @@ const isEngineReady = (engine: EngineState): boolean =>
 
 const note = (text: string, h: HtmlBuilder<Message>): Html =>
   h.p([h.Class(NOTE_CLASS_NAME)], [text])
-
-const rangeSelect = (model: Model, h: HtmlBuilder<Message>): Html =>
-  Select.view(
-    {
-      id: RANGE_ID,
-      value: ClassificationRun.rangeKey(model.range),
-      onChange: key => Message.SelectedRange({ key }),
-      label: ['Messages from'],
-      className: 'w-48',
-      children: Array.map(ClassificationRun.RANGES, range =>
-        Select.option(
-          {
-            value: ClassificationRun.rangeKey(range),
-            children: [ClassificationRun.rangeLabel(range)],
-          },
-          h,
-        ),
-      ),
-    },
-    h,
-  )
 
 const answerButton = (
   model: Model,
@@ -851,143 +815,6 @@ const notice = (model: Model, h: HtmlBuilder<Message>): Html =>
       ),
   })
 
-const targetOf = (classifier: Classifier, label: string): Target =>
-  Kind.matchOrElse<Target>(
-    classifier.kind,
-    {
-      Score: ({ levels }) =>
-        pipe(
-          Array.findFirstIndex(levels, level => level.label === label),
-          Option.match({
-            onNone: () => Target.Label({ label }),
-            onSome: index =>
-              index === levels.length - 1
-                ? Target.Label({ label })
-                : Target.AtLeast({ level: label }),
-          }),
-        ),
-    },
-    () => Target.Label({ label }),
-  )
-
-const bucketRow = (
-  classifier: Classifier,
-  bucket: ClassificationRun.Bucket,
-  index: number,
-  total: number,
-  inputs: ViewInputs,
-  h: HtmlBuilder<Message>,
-): Html => {
-  const percent = Math.round((bucket.count / total) * PERCENT)
-
-  return h.keyed('li')(
-    bucket.label,
-    Tint.attributes(ClassifierColor.answerHue(classifier, bucket.label), h),
-    [
-      h.a(
-        [
-          h.Href(
-            inputs.toChatHref(
-              classifier.id,
-              targetOf(classifier, bucket.label),
-            ),
-          ),
-          h.Class(ROW_LINK_CLASS_NAME),
-        ],
-        [
-          Progress.view(
-            {
-              id: `classifier-history-bar-${classifier.id}-${index}`,
-              value: bucket.count,
-              max: total,
-              label: [bucket.label],
-              valueLabel: [`${bucket.count} · ${percent}%`],
-              indicatorClassName: 'bg-tint',
-            },
-            h,
-          ),
-        ],
-      ),
-    ],
-  )
-}
-
-const answersOf = (
-  classifier: Classifier,
-  buckets: ReadonlyArray<ClassificationRun.Bucket>,
-  inputs: ViewInputs,
-  h: HtmlBuilder<Message>,
-): Html => {
-  const total = ClassificationRun.totalOf(buckets)
-
-  return total === 0
-    ? note('No answers yet.', h)
-    : h.ul(
-        [h.Class('flex flex-col gap-1')],
-        Array.map(buckets, (bucket, index) =>
-          bucketRow(classifier, bucket, index, total, inputs, h),
-        ),
-      )
-}
-
-const classifierCard = (
-  classifier: Classifier,
-  buckets: ReadonlyArray<ClassificationRun.Bucket>,
-  inputs: ViewInputs,
-  h: HtmlBuilder<Message>,
-): Html =>
-  h.keyed('div')(
-    classifier.id,
-    [],
-    [
-      Card.view(
-        {
-          children: [
-            Card.header(
-              {
-                children: [
-                  Card.title(
-                    {
-                      className: 'flex items-center gap-2',
-                      children: [
-                        Tint.dot(classifier.hue, h),
-                        h.span([], [classifier.name]),
-                      ],
-                    },
-                    h,
-                  ),
-                  Card.description({ children: [classifier.question] }, h),
-                  Card.action(
-                    {
-                      children: [
-                        h.span(
-                          [h.Class(`${NOTE_CLASS_NAME} tabular-nums`)],
-                          [
-                            plural(
-                              ClassificationRun.totalOf(buckets),
-                              'answer',
-                            ),
-                          ],
-                        ),
-                      ],
-                    },
-                    h,
-                  ),
-                ],
-              },
-              h,
-            ),
-            Card.content(
-              { children: [answersOf(classifier, buckets, inputs, h)] },
-              h,
-            ),
-          ],
-        },
-        h,
-      ),
-    ],
-  )
-
 const loadingResults = (h: HtmlBuilder<Message>): Html =>
   h.div(
     [
@@ -1018,10 +845,12 @@ const resultsView = (
       h.div(
         [h.Class('flex flex-col gap-4')],
         Array.map(Array.sort(enabled, byName), classifier =>
-          classifierCard(
-            classifier,
-            ClassificationRun.bucketsOf(results, classifier.id),
-            inputs,
+          Answers.card(
+            {
+              classifier,
+              buckets: ClassificationRun.bucketsOf(results, classifier.id),
+              toChatHref: inputs.toChatHref,
+            },
             h,
           ),
         ),
@@ -1093,7 +922,17 @@ const answering = (
     [
       h.div(
         [h.Class('flex flex-wrap items-end gap-x-3 gap-y-2')],
-        [rangeSelect(model, h), offer(model, inputs, h)],
+        [
+          Answers.rangeSelect(
+            {
+              id: RANGE_ID,
+              range: model.range,
+              onChange: key => Message.SelectedRange({ key }),
+            },
+            h,
+          ),
+          offer(model, inputs, h),
+        ],
       ),
       runningSection(model, h),
       Status.view(inputs.classification, h),

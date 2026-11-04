@@ -10,6 +10,7 @@ import { SessionState } from './domain/session'
 import * as Shell from './layout/shell'
 import * as ChatArea from './page/chat/page'
 import * as Classifiers from './page/classifiers/page'
+import * as Dashboard from './page/dashboard/page'
 import * as Settings from './page/settings/page'
 import { AppRoute } from './route'
 import { DatabaseState } from './whatsapp/database'
@@ -25,6 +26,7 @@ export const Model = Schema.Struct({
   database: DatabaseState,
   session: SessionState,
   shell: Shell.Model,
+  dashboard: Dashboard.Model,
   maybeSettings: Schema.Option(Settings.Model),
   maybeClassifiers: Schema.Option(Classifiers.Model),
   chat: ChatArea.Model,

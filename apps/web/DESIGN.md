@@ -53,7 +53,8 @@ app adds are:
 | `src/model.ts`, `src/message.ts`            | root        | The root Model and Message union.                                                            |
 | `src/update.ts`, `src/subscription.ts`      | root        | Routing, folds, the Engine Managed Resource, lifted subscriptions.                           |
 | `src/view.ts`, `src/layout/**`              | root        | The document, the shell (sidebar, top bar, sheet), the logo, the empty state.                |
-| `src/page/home.ts`, `src/page/notFound.ts`  | root        | The landing page and the fallback.                                                           |
+| `src/page/notFound.ts`                      | root        | The fallback.                                                                                |
+| `src/page/dashboard/**`                     | dashboard   | The dashboard at `/`: one card per enabled classifier in a grid, and its tests.              |
 | `src/page/settings/page.ts`                 | root        | The settings area: section nav and the Models and WhatsApp page slots.                       |
 | `src/page/otherTab.ts`                      | root        | The notice a tab shows instead of the app while Robotina runs in another tab.                |
 | `src/scene.test.ts`, `src/story.test.ts`    | root        | Cross-page flows: routes, engine lifecycle, connectivity.                                    |
@@ -95,6 +96,7 @@ app adds are:
 | `src/domain/classifierFilter.ts`            | integrator  | `ClassifierFilter`, `Target`: what the chat list asks of a chat's latest verdict.            |
 | `src/page/classifiers/page.ts`              | classifiers | The Classifiers section: the list, the status line, the stale notice, the editor slot.       |
 | `src/page/classifiers/editor.ts`            | editor      | The classifier editor: the Define form, the try-it panel, save and delete.                   |
+| `src/page/classifiers/answers.ts`           | classifiers | The range `Select` and a classifier's card of answers, for history and the dashboard.        |
 | `src/page/chat/page.ts`                     | integrator  | The chat area: link page or list + thread, the forwarded events, the clock.                  |
 | `src/page/chat/link/**`                     | link        | The link page: QR code, countdown, pairing code, refresh.                                    |
 | `src/page/chat/list/**`                     | list        | The chat list: search, filter chips, rows.                                                   |
@@ -113,7 +115,7 @@ integrator.
 
 | URL                         | Route                            | Shows                                                                                                                              |
 | --------------------------- | -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `/`                         | `Home`                           | A welcome card that points at the models.                                                                                          |
+| `/`                         | `Home`                           | The dashboard: how the classifiers answered a range of messages, in a grid of cards.                                               |
 | `/settings`                 | `Settings`                       | The settings landing: the root replaces the URL with the default Models tab.                                                       |
 | `/settings/models/language` | `SettingsModels { kind }`        | The Models page, language tab.                                                                                                     |
 | `/settings/models/decision` | `SettingsModels { kind }`        | The Models page, decision tab.                                                                                                     |
@@ -306,7 +308,7 @@ the address on `RequestedNavigate`.
 
 The shell (`src/layout/shell.ts`) is a Submodel modelled on the design app's
 sidebar block: a sidebar in the `sidebar-*` tokens with the brand and a
-`Nav` of `Chat`, `Home`, `Classifiers` and `Settings`, the inbox's unread total as a badge
+`Nav` of `Dashboard`, `Chat`, `Classifiers` and `Settings`, the inbox's unread total as a badge
 on the right of `Chat` (`ChatArea.unreadCount`; the collapsed rail puts the
 count in the link's label instead); a top bar with the page title and, on
 the right, two status icon buttons and the theme menu; below `md` the sidebar
@@ -2591,7 +2593,7 @@ say about the settings section, the per-classifier tabs and the settings card;
 the rest of them (the editor, the domain types, the store) still holds.
 
 **The shape.** `Classifiers` is a destination of the shell's main sidebar
-(`Chat`, `Home`, `Classifiers`, `Settings`). The area
+(`Dashboard`, `Chat`, `Classifiers`, `Settings`). The area
 (`src/page/classifiers/page.ts`) has a heading and a second sidebar:
 
 | Sidebar item  | URL                                  | Route                            | Page                                          |
@@ -2908,6 +2910,69 @@ again (`refreshResults`, one at a time through `isRefreshingResults`), with no l
 state, so the bars and the counts grow in place. Its end reads them once more the same
 way, and a failed read leaves what shows. A range change still shows the loading state,
 so old answers never pass for the new range.
+
+## The dashboard
+
+`src/page/dashboard/page.ts` is the page at `/`: the route stays `Home`, the
+shell calls it `Dashboard` and lists it first. It shows what the Test in chats
+page shows, _how did my classifiers answer these messages?_, as a grid
+across the whole width. It only reads: answering what has no answer yet stays
+on that page, and an answer's bar links to the chats that got it.
+
+```ts
+export const Results = defineTaggedUnion({
+  Loading: {},
+  Loaded: {
+    classifiers: Schema.Array(Classifier),
+    answers: Schema.Array(Answers),
+  }, // classifiers: every one, on or off
+  Failed: { reason: Schema.String },
+})
+export const Reading = defineTaggedUnion({
+  Idle: {},
+  Out: {},
+  OutAndBehind: {},
+})
+export const Model = Schema.Struct({
+  range: Range,
+  results: Results,
+  reading: Reading,
+})
+export const init: () => Model // pure: nothing read, no read out
+export const refresh: Update.Step<Model, Message, DatabaseService> // reads, whatever is out
+export const subscriptions // `newAnswers`: every batch of settled verdicts → ReceivedVerdicts
+export type ViewInputs = Readonly<{
+  database: DatabaseState
+  classification: ClassificationState
+}>
+```
+
+- **The view.** An `h1` with the range `Select` on its right, `Status.view`, then
+  one `Answers.card` per enabled classifier (`byName`) in a grid of one column,
+  two from `@2xl`, three from `@5xl` and four from `@7xl` of the page's container,
+  so collapsing the sidebar can add a column. Cards on a row end level. Placeholders
+  while `Loading`; an `Alert` when the read failed, keeping the `Select`, or when the
+  database failed to open; an `EmptyState` with no classifier (`No classifiers yet`,
+  `Define your first classifier`) or with all of them off (`Every classifier is off`, `Go to
+your classifiers`), neither with a range to pick.
+- **`Answers`** (`src/page/classifiers/answers.ts`) is the `rangeSelect` and the
+  `card` this page shares with Test in chats, generic over the Message as
+  `Status` is. `answersSince` (`src/classification/history.ts`) is the count both
+  read.
+- **One Command.** `LoadAnswers { range }` reads the clock inside `execute`, the
+  classifiers from the store and `answersSince` for the enabled ones, so a card can
+  never show answers from another list. An answer for a range no longer current is
+  dropped whole and leaves the read of the current one out.
+- **When it reads.** The root keeps the Model from boot, so the range survives a
+  visit elsewhere. `refresh` runs on entering `Home` and on `StartedDatabase` while
+  `Home` is shown (`refreshDashboardWhenShown`, only with the database `Ready`). Only
+  `SelectedRange` and a read after a failure go back to `Loading`; every other read
+  leaves what shows until the answer arrives, and a failed one leaves it after.
+- **Filling up.** The root runs `newAnswers` only while `Home` is shown and the
+  database is `Ready`. A batch of verdicts starts a read when none is out. While one
+  is out it moves `Reading` to `OutAndBehind`, because that read may have missed the
+  batch, and one more read follows when it returns, so a run's last answers always
+  show and a busy worker never stacks reads up.
 
 ## The WhatsApp settings page
 

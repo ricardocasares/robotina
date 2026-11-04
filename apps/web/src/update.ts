@@ -30,6 +30,7 @@ import { Message } from './message'
 import type { Model } from './model'
 import * as ChatArea from './page/chat/page'
 import * as Classifiers from './page/classifiers/page'
+import * as Dashboard from './page/dashboard/page'
 import * as Settings from './page/settings/page'
 import {
   type AppRoute,
@@ -230,6 +231,30 @@ const foldShell = Update.foldChild({
     RequestedEngineRestart: () => restartEngine,
   }),
 })
+
+const dashboardFold = {
+  read: (model: Model) => Option.some(model.dashboard),
+  write: (model: Model, nextDashboard: Dashboard.Model): Model =>
+    modifyFields(model, { dashboard: () => nextDashboard }),
+  toParentMessage: (message: Dashboard.Message): Message =>
+    Message.GotDashboardMessage({ message }),
+}
+
+const foldDashboard = Update.foldChild({
+  update: Dashboard.update,
+  ...dashboardFold,
+})
+
+const foldDashboardRefresh: UpdateStep = Update.foldChildStep({
+  update: Dashboard.refresh,
+  ...dashboardFold,
+})
+
+/** The dashboard reads its answers while it is shown and the database can answer. */
+const refreshDashboardWhenShown: UpdateStep = model =>
+  model.route._tag === 'Home' && isDatabaseReady(model)
+    ? foldDashboardRefresh(model)
+    : { model }
 
 const settingsFold = {
   read: (model: Model) => model.maybeSettings,
@@ -566,7 +591,8 @@ const replaceWithDefaultSettings: UpdateStep = model => ({
  * the account's details each time it is entered. The Classifiers area keeps
  * its Model across visits too, reads its list each time one of its addresses
  * is entered and opens the page the address names. The chat area's Model is
- * there from boot; a `Chat*` route opens or closes the thread it names.
+ * there from boot; a `Chat*` route opens or closes the thread it names. So is
+ * the dashboard's, which reads its answers each time `Home` is entered.
  */
 export const enterRoute = (model: Model, route: AppRoute): UpdateReturn => {
   const refreshOnEntry = isSettingsRoute(model.route)
@@ -575,6 +601,9 @@ export const enterRoute = (model: Model, route: AppRoute): UpdateReturn => {
 
   return Match.value(route).pipe(
     Match.withReturnType<UpdateReturn>(),
+    Match.tag('Home', () =>
+      Update.combine(model, [setRoute(route), refreshDashboardWhenShown]),
+    ),
     Match.tag('Settings', () =>
       Update.combine(model, [
         setRoute(route),
@@ -766,6 +795,7 @@ export const update = (model: Model, message: Message) =>
         foldChatDatabaseReady,
         refreshWhatsAppWhenShown,
         refreshClassifiersWhenShown,
+        refreshDashboardWhenShown,
       ]),
 
     FailedStartDatabase: ({ reason }) =>
@@ -823,6 +853,9 @@ export const update = (model: Model, message: Message) =>
 
     GotShellMessage: ({ message: shellMessage }) =>
       foldShell(model, shellMessage),
+
+    GotDashboardMessage: ({ message: dashboardMessage }) =>
+      foldDashboard(model, dashboardMessage),
 
     GotSettingsMessage: ({ message: settingsMessage }) =>
       foldSettings(model, settingsMessage),
