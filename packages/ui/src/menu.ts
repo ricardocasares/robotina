@@ -21,6 +21,12 @@ import { cn } from './cn'
  * panel is a popover surface, and items style `data-active` and
  * `data-disabled`. Pass `isAnimated: true` to `init` and the panel fades and
  * scales through Foldkit's `data-closed` lifecycle.
+ *
+ * `ITEM_CLASS_NAME`, `HEADING_CLASS_NAME` and `SEPARATOR_CLASS_NAME` are the
+ * look of its parts, for a `Popover` that reads as a menu but holds what a
+ * menu's items cannot, such as a slider. A row styled so takes its own
+ * `hover:` and `focus-visible:` states, as Foldkit sets `data-active` only on
+ * a menu's own items.
  */
 
 export {
@@ -44,7 +50,7 @@ const WRAPPER_CLASS_NAME = 'relative inline-block'
 const ITEMS_CLASS_NAME =
   'z-50 min-w-32 overflow-x-hidden overflow-y-auto rounded-lg bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-hidden transition duration-100 ease-out data-closed:scale-95 data-closed:opacity-0'
 
-const ITEM_CLASS_NAME =
+export const ITEM_CLASS_NAME =
   "relative flex min-h-7 cursor-default items-center gap-2 rounded-md px-2 py-1 text-xs/relaxed outline-hidden select-none data-active:bg-accent data-active:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5"
 
 const ITEM_VARIANT_CLASS_NAME: Record<ItemVariant, string> = {
@@ -53,9 +59,9 @@ const ITEM_VARIANT_CLASS_NAME: Record<ItemVariant, string> = {
     'text-destructive data-active:bg-destructive/10 data-active:text-destructive dark:data-active:bg-destructive/20 [&_svg]:text-destructive',
 }
 
-const HEADING_CLASS_NAME = 'px-2 py-1.5 text-xs text-muted-foreground'
+export const HEADING_CLASS_NAME = 'px-2 py-1.5 text-xs text-muted-foreground'
 
-const SEPARATOR_CLASS_NAME = '-mx-1 my-1 h-px bg-border/50'
+export const SEPARATOR_CLASS_NAME = '-mx-1 my-1 h-px bg-border/50'
 
 const BACKDROP_CLASS_NAME = 'fixed inset-0 z-40'
 
