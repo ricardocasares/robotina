@@ -1,6 +1,6 @@
 import { Array, Option, Result } from 'effect'
 import type { Url } from 'foldkit/url'
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 
 import { decode as decodeJid } from './domain/chatJid'
 import { Target } from './domain/classifierFilter'
@@ -31,6 +31,37 @@ const makeUrl = (pathname: string, search?: string, hash?: string): Url => ({
   pathname,
   search: search === undefined ? Option.none() : Option.some(search),
   hash: hash === undefined ? Option.none() : Option.some(hash),
+})
+
+test('routers build and parse links under the Pages project path', async ({
+  onTestFinished,
+}) => {
+  vi.stubEnv('BASE_URL', '/robotina/')
+  vi.resetModules()
+  onTestFinished(() => {
+    vi.unstubAllEnvs()
+    vi.resetModules()
+  })
+  const routes = await import('./route')
+
+  expect(routes.urlToAppRoute(makeUrl('/robotina/'))).toStrictEqual(
+    AppRoute.Home(),
+  )
+  expect(routes.defaultSettingsHref()).toBe(
+    '/robotina/settings/models/language',
+  )
+  expect(routes.chatListHref()).toBe('/robotina/chat')
+  expect(routes.classifierTestsHref(Option.some('area'))).toBe(
+    '/robotina/classifiers/tests?classifier=area',
+  )
+  expect(
+    routes.urlToAppRoute(
+      makeUrl('/robotina/classifiers/tests', '?classifier=area'),
+    ),
+  ).toStrictEqual(AppRoute.ClassifierTests({ classifier: Option.some('area') }))
+  expect(routes.urlToAppRoute(makeUrl('/chat'))).toStrictEqual(
+    AppRoute.NotFound({ path: '/chat' }),
+  )
 })
 
 describe('urlToAppRoute', () => {

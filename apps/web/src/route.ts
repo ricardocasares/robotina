@@ -1,4 +1,4 @@
-import { Option, Schema, pipe } from 'effect'
+import { Array, Option, Schema, pipe } from 'effect'
 import {
   defineRouteUnion,
   literal,
@@ -86,45 +86,53 @@ export const ChatRoute = AppRoute.subset(['Chat', 'ChatThread'])
 
 export type ChatRoute = typeof ChatRoute.Type
 
-export const homeRouter = pipe(root, mapTo(AppRoute.Home))
+const baseSegments = import.meta.env.BASE_URL.split('/').filter(Boolean)
 
-export const settingsRouter = pipe(
-  literal('settings'),
-  mapTo(AppRoute.Settings),
-)
+const atBase = (path: typeof root) =>
+  Array.reduceRight(baseSegments, path, (rest, segment) =>
+    pipe(literal(segment), slash(rest)),
+  )
+
+const settingsPath = atBase(literal('settings'))
+const classifiersPath = atBase(literal('classifiers'))
+const chatPath = atBase(literal('chat'))
+
+export const homeRouter = pipe(atBase(root), mapTo(AppRoute.Home))
+
+export const settingsRouter = pipe(settingsPath, mapTo(AppRoute.Settings))
 
 export const settingsModelsRouter = pipe(
-  literal('settings'),
+  settingsPath,
   slash(literal('models')),
   slash(schemaSegment('kind', ModelKind)),
   mapTo(AppRoute.SettingsModels),
 )
 
 export const settingsWhatsAppRouter = pipe(
-  literal('settings'),
+  settingsPath,
   slash(literal('whatsapp')),
   mapTo(AppRoute.SettingsWhatsApp),
 )
 
 export const classifiersRouter = pipe(
-  literal('classifiers'),
+  classifiersPath,
   mapTo(AppRoute.Classifiers),
 )
 
 export const classifierNewRouter = pipe(
-  literal('classifiers'),
+  classifiersPath,
   slash(literal('new')),
   mapTo(AppRoute.ClassifierNew),
 )
 
 export const classifierEditRouter = pipe(
-  literal('classifiers'),
+  classifiersPath,
   slash(schemaSegment('id', ClassifierId)),
   mapTo(AppRoute.ClassifierEdit),
 )
 
 export const classifierTestsRouter = pipe(
-  literal('classifiers'),
+  classifiersPath,
   slash(literal('tests')),
   query(
     Schema.Struct({
@@ -140,13 +148,13 @@ export const classifierTestsHref = (
 ): string => classifierTestsRouter({ classifier: maybeClassifierId })
 
 export const classifierHistoryRouter = pipe(
-  literal('classifiers'),
+  classifiersPath,
   slash(literal('history')),
   mapTo(AppRoute.ClassifierHistory),
 )
 
 export const chatRouter = pipe(
-  literal('chat'),
+  chatPath,
   query(
     Schema.Struct({
       classifier: Schema.OptionFromOptional(ClassifierId),
@@ -171,7 +179,7 @@ export const chatFilteredHref = (
   })
 
 export const chatThreadRouter = pipe(
-  literal('chat'),
+  chatPath,
   slash(schemaSegment('jid', ChatJid)),
   query(
     Schema.Struct({

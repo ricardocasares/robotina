@@ -51,6 +51,18 @@ bun run format
 
 Target a single workspace with `bunx turbo run <task> --filter=@robotina/web`.
 
+## GitHub Pages
+
+After checks pass on `main`, [CI](.github/workflows/ci.yml) publishes
+[`apps/web`](apps/web) to [GitHub Pages](https://ricardocasares.github.io/robotina/).
+To redeploy, run **CI** from the **Actions** tab and select `main`.
+Pull requests only run checks.
+
+The workflow reads the site's base path from Pages and passes it to Vite
+for both assets and routes. It copies `index.html` to `404.html` so opening
+a nested link directly loads the app. Pages returns HTTP 404 for that
+initial request.
+
 ## Learn More
 
 - [Foldkit Documentation](https://foldkit.dev)

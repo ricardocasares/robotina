@@ -4,13 +4,15 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
+  pages: read
 
 jobs:
   check:
@@ -41,3 +43,36 @@ jobs:
 
       - name: Format, typecheck, lint and test
         run: bunx turbo run format:check typecheck lint test --continue
+
+      - uses: actions/configure-pages@v6
+        if: github.ref == 'refs/heads/main'
+        id: pages
+
+      - name: Build Robotina for GitHub Pages
+        if: github.ref == 'refs/heads/main'
+        env:
+          BASE_PATH: ${{ steps.pages.outputs.base_path }}
+        run: |
+          bunx turbo run build --filter=@robotina/web -- --base="${BASE_PATH}/"
+          cp apps/web/dist/index.html apps/web/dist/404.html
+
+      - uses: actions/upload-pages-artifact@v5
+        if: github.ref == 'refs/heads/main'
+        with:
+          path: apps/web/dist
+
+  deploy:
+    name: Deploy to GitHub Pages
+    if: github.ref == 'refs/heads/main'
+    needs: check
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v5
+        id: deployment
